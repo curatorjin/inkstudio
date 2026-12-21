@@ -6,8 +6,8 @@
 
 use crate::brush::procedural_tips::{cached_builtin_paper_mip_pyramid_r8, canonical_paper_id};
 use crate::compositor::lut::{
-    build_adjustment_lut_rgba8, evaluate_color_balance_pixel, parse_adjustment_data,
-    ParsedAdjustment,
+    build_adjustment_lut_rgba8, evaluate_black_and_white_pixel, evaluate_color_balance_pixel,
+    evaluate_hue_saturation_pixel, parse_adjustment_data, ParsedAdjustment,
 };
 use crate::document::{
     BlendMode, CanvasTextureConfig, Document, LayerNode, LayerNodeMeta, LayerType,
@@ -923,6 +923,23 @@ pub enum CompiledAdjustment {
         highlights: [f32; 3],
         preserve_luminosity: bool,
     },
+    HueSaturation {
+        hue: f32,
+        saturation: f32,
+        lightness: f32,
+        colorize: bool,
+    },
+    BlackAndWhite {
+        reds: f32,
+        yellows: f32,
+        greens: f32,
+        cyans: f32,
+        blues: f32,
+        magentas: f32,
+        tint_enabled: bool,
+        tint_hue: f32,
+        tint_saturation: f32,
+    },
 }
 
 impl CompiledAdjustment {
@@ -940,6 +957,38 @@ impl CompiledAdjustment {
                 midtones,
                 highlights,
                 preserve_luminosity,
+            }),
+            ParsedAdjustment::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+                colorize,
+            } => Some(Self::HueSaturation {
+                hue,
+                saturation,
+                lightness,
+                colorize,
+            }),
+            ParsedAdjustment::BlackAndWhite {
+                reds,
+                yellows,
+                greens,
+                cyans,
+                blues,
+                magentas,
+                tint_enabled,
+                tint_hue,
+                tint_saturation,
+            } => Some(Self::BlackAndWhite {
+                reds,
+                yellows,
+                greens,
+                cyans,
+                blues,
+                magentas,
+                tint_enabled,
+                tint_hue,
+                tint_saturation,
             }),
             other => {
                 let (mode, lut) = build_adjustment_lut_rgba8(&other);
@@ -1007,6 +1056,44 @@ impl CompiledAdjustment {
                     *midtones,
                     *highlights,
                     *preserve_luminosity,
+                ),
+                Self::HueSaturation {
+                    hue,
+                    saturation,
+                    lightness,
+                    colorize,
+                } => evaluate_hue_saturation_pixel(
+                    r,
+                    g,
+                    b,
+                    *hue,
+                    *saturation,
+                    *lightness,
+                    *colorize,
+                ),
+                Self::BlackAndWhite {
+                    reds,
+                    yellows,
+                    greens,
+                    cyans,
+                    blues,
+                    magentas,
+                    tint_enabled,
+                    tint_hue,
+                    tint_saturation,
+                } => evaluate_black_and_white_pixel(
+                    r,
+                    g,
+                    b,
+                    *reds,
+                    *yellows,
+                    *greens,
+                    *cyans,
+                    *blues,
+                    *magentas,
+                    *tint_enabled,
+                    *tint_hue,
+                    *tint_saturation,
                 ),
             };
 

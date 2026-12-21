@@ -1,8 +1,11 @@
-//! Non-destructive Adjustment Layer WGSL shader (`curves`, `levels`, `gradient-map`, `color-balance`).
+//! Non-destructive Adjustment Layer WGSL shader (`curves`, `levels`, `gradient-map`, `color-balance`,
+//! `hue-saturation`, `black-and-white`, `exposure`, `invert`).
 //!
-//! - Mode 0 (`curves`, `levels`): per-channel 256×1 RGBA8 LUT lookup
+//! - Mode 0 (`curves`, `levels`, `exposure`, `invert`): per-channel 256×1 RGBA8 LUT lookup
 //! - Mode 1 (`gradient-map`): BT.601 luminance 256×1 RGBA8 LUT lookup
 //! - Mode 2 (`color-balance`): exact analytic shadows/midtones/highlights shifts + `preserveLuminosity`
+//! - Mode 3 (`hue-saturation`): analytic HSL shift / colorize
+//! - Mode 4 (`black-and-white`): six-color channel mix with optional tint
 //! - Honors all 28 `layer.meta.blend_mode`s on adjustment output.
 
 use super::blend_modes::BLEND_MODES_WGSL;
@@ -25,6 +28,12 @@ struct AdjustmentUniforms {{
     cb_shadows: vec4<f32>,
     cb_midtones: vec4<f32>,
     cb_highlights: vec4<f32>,
+    // Hue/Saturation: [hue, saturation, lightness, colorize]
+    adj_params: vec4<f32>,
+    // Black & White: [reds, yellows, greens, cyans] / [blues, magentas, tintEnabled, tintSaturation]
+    adj_params2: vec4<f32>,
+    // [tintHue, 0, 0, 0]
+    adj_params3: vec4<f32>,
     // blend_flags = [blend_mode, 0, 0, 0]
     blend_flags: vec4<u32>,
 }};
@@ -90,6 +99,105 @@ fn evaluate_color_balance(rgb: vec3<f32>) -> vec3<f32> {{
     return out_rgb;
 }}
 
+fn adj_rgb_to_hsl(rgb: vec3<f32>) -> vec3<f32> {{
+    let maxc = max(rgb.r, max(rgb.g, rgb.b));
+    let minc = min(rgb.r, min(rgb.g, rgb.b));
+    let l = (maxc + minc) * 0.5;
+    if (maxc - minc) < 0.000001 {{
+        return vec3<f32>(0.0, 0.0, l);
+    }}
+    let d = maxc - minc;
+    let s = select(d / (maxc + minc), d / (2.0 - maxc - minc), l > 0.5);
+    var h = 0.0;
+    if (maxc == rgb.r) {{
+        h = ((rgb.g - rgb.b) / d) % 6.0;
+    }} else if (maxc == rgb.g) {{
+        h = (rgb.b - rgb.r) / d + 2.0;
+    }} else {{
+        h = (rgb.r - rgb.g) / d + 4.0;
+    }}
+    h = h / 6.0;
+    if (h < 0.0) {{
+        h = h + 1.0;
+    }}
+    return vec3<f32>(h, s, l);
+}}
+
+fn adj_hue_to_rgb(p: f32, q: f32, t_in: f32) -> f32 {{
+    var t = t_in;
+    if (t < 0.0) {{ t = t + 1.0; }}
+    if (t > 1.0) {{ t = t - 1.0; }}
+    if (t < (1.0 / 6.0)) {{ return p + (q - p) * 6.0 * t; }}
+    if (t < 0.5) {{ return q; }}
+    if (t < (2.0 / 3.0)) {{ return p + (q - p) * (2.0 / 3.0 - t) * 6.0; }}
+    return p;
+}}
+
+fn adj_hsl_to_rgb(hsl: vec3<f32>) -> vec3<f32> {{
+    if (hsl.y <= 0.000001) {{
+        return vec3<f32>(hsl.z, hsl.z, hsl.z);
+    }}
+    let q = select(hsl.z + hsl.y - hsl.z * hsl.y, hsl.z * (1.0 + hsl.y), hsl.z < 0.5);
+    let p = 2.0 * hsl.z - q;
+    return vec3<f32>(
+        adj_hue_to_rgb(p, q, hsl.x + 1.0 / 3.0),
+        adj_hue_to_rgb(p, q, hsl.x),
+        adj_hue_to_rgb(p, q, hsl.x - 1.0 / 3.0),
+    );
+}}
+
+fn evaluate_hue_saturation(rgb: vec3<f32>) -> vec3<f32> {{
+    var hsl = adj_rgb_to_hsl(rgb);
+    let hue = u.adj_params.x;
+    let saturation = u.adj_params.y / 100.0;
+    let lightness = u.adj_params.z / 100.0;
+    if (u.adj_params.w > 0.5) {{
+        hsl.x = fract(hue / 360.0);
+        hsl.y = clamp(saturation, 0.0, 1.0);
+        hsl.z = clamp(hsl.z + lightness, 0.0, 1.0);
+    }} else {{
+        hsl.x = fract(hsl.x + hue / 360.0);
+        let sat = clamp(saturation, -1.0, 1.0);
+        if (sat >= 0.0) {{
+            hsl.y = hsl.y + (1.0 - hsl.y) * sat;
+        }} else {{
+            hsl.y = hsl.y * (1.0 + sat);
+        }}
+        hsl.z = clamp(hsl.z + lightness, 0.0, 1.0);
+    }}
+    return clamp(adj_hsl_to_rgb(hsl), vec3<f32>(0.0), vec3<f32>(1.0));
+}}
+
+fn evaluate_black_and_white(rgb: vec3<f32>) -> vec3<f32> {{
+    let red = max(rgb.r - max(rgb.g, rgb.b), 0.0);
+    let green = max(rgb.g - max(rgb.r, rgb.b), 0.0);
+    let blue = max(rgb.b - max(rgb.r, rgb.g), 0.0);
+    let yellow = max(min(rgb.r, rgb.g) - rgb.b, 0.0);
+    let cyan = max(min(rgb.g, rgb.b) - rgb.r, 0.0);
+    let magenta = max(min(rgb.r, rgb.b) - rgb.g, 0.0);
+    let white = min(rgb.r, min(rgb.g, rgb.b));
+    let gray = clamp(
+        white
+            + red * u.adj_params.x / 100.0
+            + yellow * u.adj_params.y / 100.0
+            + green * u.adj_params.z / 100.0
+            + cyan * u.adj_params.w / 100.0
+            + blue * u.adj_params2.x / 100.0
+            + magenta * u.adj_params2.y / 100.0,
+        0.0,
+        1.0,
+    );
+    if (u.adj_params2.z > 0.5) {{
+        let tinted = adj_hsl_to_rgb(vec3<f32>(
+            fract(u.adj_params3.x / 360.0),
+            clamp(u.adj_params2.w / 100.0, 0.0, 1.0),
+            gray,
+        ));
+        return clamp(tinted, vec3<f32>(0.0), vec3<f32>(1.0));
+    }}
+    return vec3<f32>(gray, gray, gray);
+}}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
     let px_coord = clamp(
@@ -122,6 +230,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
     }} else if (u.flags.x == 2u) {{
         // Analytic Color Balance (shadows/midtones/highlights + optional preserveLuminosity)
         adjusted = evaluate_color_balance(unpremult);
+    }} else if (u.flags.x == 3u) {{
+        // Analytic Hue/Saturation
+        adjusted = evaluate_hue_saturation(unpremult);
+    }} else if (u.flags.x == 4u) {{
+        // Analytic Black & White
+        adjusted = evaluate_black_and_white(unpremult);
     }} else {{
         // Curves / Levels: per-channel LUT lookup
         let r = textureSampleLevel(lut_tex, linear_sampler, vec2<f32>(sample_lut_u(unpremult.r), 0.5), 0.0).r;

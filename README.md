@@ -44,7 +44,7 @@ If your graphics card can't run the canvas, the app draws on the processor inste
 
 **Making it your own.** Several themes (Ink Noir, Graphite Atelier, Obsidian OLED, Studio Neutral 18%, Warm Paper Light, Daylight Crisp) with fine-tuning for brightness, contrast, warmth and accent color, plus saving your own. Workspace presets in the style of Photoshop, Clip Studio and others, panels you can undock or split, a left-handed mirror layout, and Focus Mode on `Tab`. Every shortcut can be remapped, including toggling individual panels, and there's a visual keyboard map. Quick Access holds your favorite tools, brushes, panels and menu commands. `Ctrl+F` searches all commands. Touchscreens and gestures are supported.
 
-Languages: English, Japanese, Spanish.
+Languages: English, Simplified Chinese, Japanese, Spanish.
 
 ## Screenshots
 

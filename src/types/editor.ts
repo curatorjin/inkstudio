@@ -1286,11 +1286,49 @@ export interface ColorBalanceAdjustmentData {
   preserveLuminosity?: boolean;
 }
 
+export interface HueSaturationAdjustmentData {
+  type: 'hue-saturation';
+  hue: number;        // -180 to 180 (0 to 360 when colorize is on)
+  saturation: number; // -100 to 100 (0 to 100 when colorize is on)
+  lightness: number;  // -100 to 100
+  colorize?: boolean;
+}
+
+export interface ExposureAdjustmentData {
+  type: 'exposure';
+  exposure: number; // -5 to 5 EV
+  offset: number;   // -0.5 to 0.5
+  gamma: number;    // 0.1 to 10
+}
+
+export interface BlackAndWhiteAdjustmentData {
+  type: 'black-and-white';
+  reds: number;
+  yellows: number;
+  greens: number;
+  cyans: number;
+  blues: number;
+  magentas: number;
+  tintEnabled?: boolean;
+  tintHue?: number;        // 0 to 360
+  tintSaturation?: number; // 0 to 100
+}
+
+export interface InvertAdjustmentData {
+  type: 'invert';
+}
+
 export type AdjustmentLayerData =
   | CurvesAdjustmentData
   | GradientMapAdjustmentData
   | LevelsAdjustmentData
-  | ColorBalanceAdjustmentData;
+  | ColorBalanceAdjustmentData
+  | HueSaturationAdjustmentData
+  | ExposureAdjustmentData
+  | BlackAndWhiteAdjustmentData
+  | InvertAdjustmentData;
+
+export type AdjustmentType = AdjustmentLayerData['type'];
 
 export interface LayerStyleStroke {
   enabled: boolean;

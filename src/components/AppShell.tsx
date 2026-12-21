@@ -15,6 +15,7 @@ import {
   GradientMeshState,
   PenPathSession,
   ToneLayerSettings,
+  AdjustmentType,
 } from '../types/editor';
 import type { CloneSourceIndicator } from '../hooks/drawing/useRetouchTool';
 import type { QuickShapePreviewState } from '../utils/quickShapeEngine';
@@ -584,7 +585,7 @@ export interface AppShellProps {
   toggleMaskLinked: (layerId: string) => void;
   handleOpenAdjustmentModal: (
     layerId?: string,
-    initialType?: 'curves' | 'gradient-map' | 'levels' | 'color-balance'
+    initialType?: AdjustmentType
   ) => void;
   handleOpenLayerStylesModal: (layerId?: string) => void;
   onEditVectorLayer?: (layer: LayerItem) => void;

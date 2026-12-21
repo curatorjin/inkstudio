@@ -111,6 +111,7 @@ import {
 /** Native name of every UI language, shown as-is in the language picker. */
 const LANGUAGE_NATIVE_LABELS: Record<ResolvedLanguage, string> = {
   en: 'English',
+  zh: '简体中文',
   ja: '日本語',
   es: 'Español',
 };
@@ -730,11 +731,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-center gap-1.5">
                       <Globe className="w-3.5 h-3.5 text-ui-accent shrink-0" />
                       <h3 className="text-xs font-medium text-ui-primary">
-                        {lang === 'ja'
-                          ? '言語 (Language / Idioma)'
-                          : lang === 'es'
-                            ? 'Idioma (Language)'
-                            : 'Language / 言語 / Idioma'}
+                        {lang === 'zh'
+                          ? '语言 (Language / 言語 / Idioma)'
+                          : lang === 'ja'
+                            ? '言語 (Language / Idioma)'
+                            : lang === 'es'
+                              ? 'Idioma (Language)'
+                              : 'Language / 言語 / Idioma'}
                       </h3>
                     </div>
                     <p className="text-[11px] text-ui-muted mt-0.5">
@@ -751,6 +754,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }),
                         },
                         { value: 'en' as AppLanguage, label: LANGUAGE_NATIVE_LABELS.en },
+                        { value: 'zh' as AppLanguage, label: LANGUAGE_NATIVE_LABELS.zh },
                         { value: 'ja' as AppLanguage, label: LANGUAGE_NATIVE_LABELS.ja },
                         { value: 'es' as AppLanguage, label: LANGUAGE_NATIVE_LABELS.es },
                       ] as const

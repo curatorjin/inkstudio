@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import {
   AdjustmentLayerData,
+  AdjustmentType,
   BlendMode,
   LayerColorLabel,
   LayerItem,
@@ -455,7 +456,7 @@ export function useLayerPropertiesAndMasks(
 
   const addAdjustmentLayer = useCallback(
     (
-      type: 'curves' | 'gradient-map' | 'levels' | 'color-balance',
+      type: AdjustmentType,
       customData?: AdjustmentLayerData
     ): LayerItem => {
       const prev = layersRef.current;
@@ -510,6 +511,44 @@ export function useLayerPropertiesAndMasks(
             highlights: [0, 0, 0],
             preserveLuminosity: true,
           };
+          break;
+        case 'hue-saturation':
+          nameTemplate = 'Hue/Saturation {n}';
+          defaultData = customData || {
+            type: 'hue-saturation',
+            hue: 0,
+            saturation: 0,
+            lightness: 0,
+            colorize: false,
+          };
+          break;
+        case 'exposure':
+          nameTemplate = 'Exposure {n}';
+          defaultData = customData || {
+            type: 'exposure',
+            exposure: 0,
+            offset: 0,
+            gamma: 1,
+          };
+          break;
+        case 'black-and-white':
+          nameTemplate = 'Black & White {n}';
+          defaultData = customData || {
+            type: 'black-and-white',
+            reds: 40,
+            yellows: 60,
+            greens: 40,
+            cyans: 60,
+            blues: 20,
+            magentas: 80,
+            tintEnabled: false,
+            tintHue: 35,
+            tintSaturation: 25,
+          };
+          break;
+        case 'invert':
+          nameTemplate = 'Invert {n}';
+          defaultData = customData || { type: 'invert' };
           break;
       }
 

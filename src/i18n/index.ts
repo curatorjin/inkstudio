@@ -16,6 +16,7 @@ export type { AppLanguage, ImeKeyboardEventLike, ResolvedLanguage, TranslationPa
 type TranslatedLanguage = Exclude<ResolvedLanguage, 'en'>;
 
 const DICTIONARY_IMPORTERS: Record<TranslatedLanguage, () => Promise<TranslationDictionary>> = {
+  zh: () => import('./zh').then((mod) => mod.ZH_DICTIONARY),
   ja: () => import('./ja').then((mod) => mod.JA_DICTIONARY),
   es: () => import('./es').then((mod) => mod.ES_DICTIONARY),
 };
@@ -44,6 +45,10 @@ export function registerDictionary(
   publishDictionary(lang, dict);
 }
 
+export function registerZhDictionary(dict: TranslationDictionary): void {
+  registerDictionary('zh', dict);
+}
+
 export function registerJaDictionary(dict: TranslationDictionary): void {
   registerDictionary('ja', dict);
 }
@@ -70,6 +75,7 @@ export async function ensureLanguageLoaded(
 export const VALID_APP_LANGUAGES: ReadonlySet<AppLanguage> = new Set<AppLanguage>([
   'auto',
   'en',
+  'zh',
   'ja',
   'es',
 ]);
@@ -102,11 +108,22 @@ function isTestRuntime(): boolean {
 }
 
 export function sanitizeAppLanguage(raw: unknown): AppLanguage {
-  if (raw === 'auto' || raw === 'en' || raw === 'ja' || raw === 'es') {
+  if (raw === 'auto' || raw === 'en' || raw === 'zh' || raw === 'ja' || raw === 'es') {
     return raw;
   }
   if (typeof raw === 'string') {
     const lower = raw.trim().toLowerCase();
+    if (
+      lower === 'zh' ||
+      lower.startsWith('zh-') ||
+      lower.startsWith('zh_') ||
+      lower === 'cn' ||
+      lower === 'chinese' ||
+      lower === '简体中文' ||
+      lower === '中文'
+    ) {
+      return 'zh';
+    }
     if (lower === 'ja' || lower.startsWith('ja-') || lower === 'jp' || lower === 'japanese') {
       return 'ja';
     }
@@ -157,6 +174,15 @@ export function detectSystemLanguage(
   for (const tag of candidates) {
     const normalized = String(tag || '').trim().toLowerCase();
     if (!normalized) continue;
+    if (
+      normalized === 'zh' ||
+      normalized.startsWith('zh-') ||
+      normalized.startsWith('zh_') ||
+      normalized === 'zh-cn' ||
+      normalized === 'zh-hans'
+    ) {
+      return 'zh';
+    }
     if (normalized === 'ja' || normalized.startsWith('ja-') || normalized.startsWith('ja_')) {
       return 'ja';
     }
@@ -174,6 +200,7 @@ export function resolveLanguage(
   preference: AppLanguage,
   overrideNavigatorLanguages?: readonly string[]
 ): ResolvedLanguage {
+  if (preference === 'zh') return 'zh';
   if (preference === 'ja') return 'ja';
   if (preference === 'es') return 'es';
   if (preference === 'en') return 'en';
@@ -334,6 +361,7 @@ export function td(value: string, context?: string, langOverride?: ResolvedLangu
 }
 
 export function getLocaleTag(lang: ResolvedLanguage = currentState.resolved): string {
+  if (lang === 'zh') return 'zh-CN';
   if (lang === 'ja') return 'ja-JP';
   if (lang === 'es') return 'es-ES';
   return 'en-US';
@@ -443,6 +471,7 @@ export function useLanguagePreference(): AppLanguage {
 export interface I18nHookValue {
   readonly lang: ResolvedLanguage;
   readonly languagePreference: AppLanguage;
+  readonly isChinese: boolean;
   readonly isJapanese: boolean;
   readonly isSpanish: boolean;
   readonly t: (key: string, params?: TranslationParams, langOverride?: ResolvedLanguage) => string;
@@ -474,6 +503,7 @@ function getI18nBundleSnapshot(): I18nHookValue {
   const bundle: I18nHookValue = Object.freeze({
     lang,
     languagePreference: pref,
+    isChinese: lang === 'zh',
     isJapanese: lang === 'ja',
     isSpanish: lang === 'es',
     t: (key: string, params?: TranslationParams, langOverride?: ResolvedLanguage) =>

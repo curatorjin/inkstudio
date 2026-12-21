@@ -5,6 +5,10 @@
 //! - `levels`: input black/white point, gamma, output min/max, optional channel (`rgb`/`r`/`g`/`b`)
 //! - `gradient-map`: sorted hex color stops with `linear` or `smooth` (Hermite smoothstep) interpolation
 //! - `color-balance`: shadows/midtones/highlights shifts + `preserveLuminosity`
+//! - `hue-saturation`: analytic HSL hue/saturation/lightness shift and colorize
+//! - `black-and-white`: Photoshop-style six-color channel mix with optional tint
+//! - `exposure`: exposure value / offset / gamma correction
+//! - `invert`: simple color inversion
 
 use crate::tiles::parse_hex_rgba8;
 use std::collections::HashMap;
@@ -36,6 +40,29 @@ pub enum ParsedAdjustment {
         highlights: [f32; 3],
         preserve_luminosity: bool,
     },
+    HueSaturation {
+        hue: f32,
+        saturation: f32,
+        lightness: f32,
+        colorize: bool,
+    },
+    Exposure {
+        exposure: f32,
+        offset: f32,
+        gamma: f32,
+    },
+    BlackAndWhite {
+        reds: f32,
+        yellows: f32,
+        greens: f32,
+        cyans: f32,
+        blues: f32,
+        magentas: f32,
+        tint_enabled: bool,
+        tint_hue: f32,
+        tint_saturation: f32,
+    },
+    Invert,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +151,44 @@ pub fn parse_adjustment_data(val: &serde_json::Value) -> Option<ParsedAdjustment
                 .is_some_and(|s| s == "smooth");
             Some(ParsedAdjustment::GradientMap { stops, smooth })
         }
+        "hue-saturation" => {
+            let num = |key: &str, default: f32| -> f32 {
+                obj.get(key).and_then(|v| v.as_f64()).unwrap_or(default as f64) as f32
+            };
+            Some(ParsedAdjustment::HueSaturation {
+                hue: num("hue", 0.0),
+                saturation: num("saturation", 0.0),
+                lightness: num("lightness", 0.0),
+                colorize: obj.get("colorize").and_then(|v| v.as_bool()).unwrap_or(false),
+            })
+        }
+        "exposure" => {
+            let num = |key: &str, default: f32| -> f32 {
+                obj.get(key).and_then(|v| v.as_f64()).unwrap_or(default as f64) as f32
+            };
+            Some(ParsedAdjustment::Exposure {
+                exposure: num("exposure", 0.0),
+                offset: num("offset", 0.0),
+                gamma: num("gamma", 1.0).max(0.01),
+            })
+        }
+        "black-and-white" => {
+            let num = |key: &str, default: f32| -> f32 {
+                obj.get(key).and_then(|v| v.as_f64()).unwrap_or(default as f64) as f32
+            };
+            Some(ParsedAdjustment::BlackAndWhite {
+                reds: num("reds", 40.0),
+                yellows: num("yellows", 60.0),
+                greens: num("greens", 40.0),
+                cyans: num("cyans", 60.0),
+                blues: num("blues", 20.0),
+                magentas: num("magentas", 80.0),
+                tint_enabled: obj.get("tintEnabled").and_then(|v| v.as_bool()).unwrap_or(false),
+                tint_hue: num("tintHue", 35.0),
+                tint_saturation: num("tintSaturation", 25.0),
+            })
+        }
+        "invert" => Some(ParsedAdjustment::Invert),
         "color-balance" => {
             let parse_triple = |key: &str| -> [f32; 3] {
                 obj.get(key)
@@ -374,10 +439,157 @@ pub fn evaluate_color_balance_pixel(
     [nr.round() as u8, ng.round() as u8, nb.round() as u8]
 }
 
+fn rgb_to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    if (max - min).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let mut h = if max == r {
+        ((g - b) / d) % 6.0
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h /= 6.0;
+    if h < 0.0 {
+        h += 1.0;
+    }
+    (h, s, l)
+}
+
+fn hue_to_rgb(p: f32, q: f32, mut t: f32) -> f32 {
+    if t < 0.0 {
+        t += 1.0;
+    }
+    if t > 1.0 {
+        t -= 1.0;
+    }
+    if t < 1.0 / 6.0 {
+        p + (q - p) * 6.0 * t
+    } else if t < 0.5 {
+        q
+    } else if t < 2.0 / 3.0 {
+        p + (q - p) * (2.0 / 3.0 - t) * 6.0
+    } else {
+        p
+    }
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
+    if s <= 1e-6 {
+        return (l, l, l);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    (
+        hue_to_rgb(p, q, h + 1.0 / 3.0),
+        hue_to_rgb(p, q, h),
+        hue_to_rgb(p, q, h - 1.0 / 3.0),
+    )
+}
+
+/// Evaluates the Hue/Saturation adjustment on one 8-bit pixel.
+pub fn evaluate_hue_saturation_pixel(
+    r: u8,
+    g: u8,
+    b: u8,
+    hue: f32,
+    saturation: f32,
+    lightness: f32,
+    colorize: bool,
+) -> [u8; 3] {
+    let (mut h, mut s, mut l) = rgb_to_hsl(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    if colorize {
+        h = (hue / 360.0).rem_euclid(1.0);
+        s = (saturation / 100.0).clamp(0.0, 1.0);
+        l = (l + lightness / 100.0).clamp(0.0, 1.0);
+    } else {
+        h = (h + hue / 360.0).rem_euclid(1.0);
+        let sat = (saturation / 100.0).clamp(-1.0, 1.0);
+        s = if sat >= 0.0 {
+            s + (1.0 - s) * sat
+        } else {
+            s * (1.0 + sat)
+        };
+        l = (l + lightness / 100.0).clamp(0.0, 1.0);
+    }
+    let (or, og, ob) = hsl_to_rgb(h, s.clamp(0.0, 1.0), l);
+    [
+        (or.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (og.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (ob.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+/// Evaluates the Black & White six-color channel mix on one 8-bit pixel.
+pub fn evaluate_black_and_white_pixel(
+    r: u8,
+    g: u8,
+    b: u8,
+    reds: f32,
+    yellows: f32,
+    greens: f32,
+    cyans: f32,
+    blues: f32,
+    magentas: f32,
+    tint_enabled: bool,
+    tint_hue: f32,
+    tint_saturation: f32,
+) -> [u8; 3] {
+    let rf = r as f32 / 255.0;
+    let gf = g as f32 / 255.0;
+    let bf = b as f32 / 255.0;
+    let red = (rf - gf.max(bf)).max(0.0);
+    let green = (gf - rf.max(bf)).max(0.0);
+    let blue = (bf - rf.max(gf)).max(0.0);
+    let yellow = (rf.min(gf) - bf).max(0.0);
+    let cyan = (gf.min(bf) - rf).max(0.0);
+    let magenta = (rf.min(bf) - gf).max(0.0);
+    let white = rf.min(gf).min(bf);
+    let gray = (white
+        + red * reds / 100.0
+        + yellow * yellows / 100.0
+        + green * greens / 100.0
+        + cyan * cyans / 100.0
+        + blue * blues / 100.0
+        + magenta * magentas / 100.0)
+        .clamp(0.0, 1.0);
+    if tint_enabled {
+        let (or, og, ob) = hsl_to_rgb(
+            (tint_hue / 360.0).rem_euclid(1.0),
+            (tint_saturation / 100.0).clamp(0.0, 1.0),
+            gray,
+        );
+        [
+            (or * 255.0).round() as u8,
+            (og * 255.0).round() as u8,
+            (ob * 255.0).round() as u8,
+        ]
+    } else {
+        let v = (gray * 255.0).round() as u8;
+        [v, v, v]
+    }
+}
+
 /// Builds the 256×1 RGBA8 LUT bytes and returns `(adj_mode, lut_bytes)`:
-/// - `0`: per-channel LUT (`curves`, `levels`)
+/// - `0`: per-channel LUT (`curves`, `levels`, `exposure`, `invert`)
 /// - `1`: luminance LUT (`gradient-map`)
 /// - `2`: analytic color-balance (also populates a neutral LUT fallback)
+/// - `3`: analytic hue/saturation (neutral LUT fallback)
+/// - `4`: analytic black & white (neutral LUT fallback)
 pub fn build_adjustment_lut_rgba8(adj: &ParsedAdjustment) -> (u32, [u8; 1024]) {
     let mut out = [255u8; 1024];
     match adj {
@@ -449,6 +661,56 @@ pub fn build_adjustment_lut_rgba8(adj: &ParsedAdjustment) -> (u32, [u8; 1024]) {
                 out[o + 3] = 255;
             }
             (2, out)
+        }
+        ParsedAdjustment::Exposure {
+            exposure,
+            offset,
+            gamma,
+        } => {
+            let gain = 2.0f32.powf(*exposure);
+            for i in 0..256 {
+                let v = (i as f32 / 255.0) * gain + *offset;
+                let v = v.clamp(0.0, 1.0).powf(1.0 / gamma.max(0.01));
+                let o = v * 255.0;
+                let b = o.round().clamp(0.0, 255.0) as u8;
+                let idx = i * 4;
+                out[idx] = b;
+                out[idx + 1] = b;
+                out[idx + 2] = b;
+                out[idx + 3] = 255;
+            }
+            (0, out)
+        }
+        ParsedAdjustment::Invert => {
+            for i in 0..256 {
+                let b = 255 - i as u8;
+                let o = i * 4;
+                out[o] = b;
+                out[o + 1] = b;
+                out[o + 2] = b;
+                out[o + 3] = 255;
+            }
+            (0, out)
+        }
+        ParsedAdjustment::HueSaturation { .. } => {
+            for i in 0..256 {
+                let o = i * 4;
+                out[o] = i as u8;
+                out[o + 1] = i as u8;
+                out[o + 2] = i as u8;
+                out[o + 3] = 255;
+            }
+            (3, out)
+        }
+        ParsedAdjustment::BlackAndWhite { .. } => {
+            for i in 0..256 {
+                let o = i * 4;
+                out[o] = i as u8;
+                out[o + 1] = i as u8;
+                out[o + 2] = i as u8;
+                out[o + 3] = 255;
+            }
+            (4, out)
         }
     }
 }

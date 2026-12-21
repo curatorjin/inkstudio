@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import {
   AdjustmentLayerData,
+  AdjustmentType,
   CanvasTextureSettings,
   FilterType,
   LayerItem,
@@ -110,7 +111,7 @@ export interface ModalHostProps {
   ) => void;
   handleApplyFilter: (type: FilterType, params?: AnyFilterParams) => void;
   handleApplyAdjustment: (
-    type: 'curves' | 'gradient-map' | 'levels' | 'color-balance',
+    type: AdjustmentType,
     data: AdjustmentLayerData
   ) => void;
   handleApplyLayerStyles: (styles: LayerStyles) => void;

@@ -50,12 +50,34 @@ import {
   ExpressionColor,
   isFolderLikeLayer,
   isDedicatedToneLayer,
+  AdjustmentType,
 } from '../types/editor';
 import { HalftoneDotShape } from '../utils/screentoneEngine';
 import type { ToneLayerSettings } from '../types/editor';
 import { ToneSettingsPanel } from './tone/ToneSettingsPanel';
 import { BLEND_MODES } from '../utils/canvasUtils';
 import { isBackgroundLayerId } from '../hooks/layerManager/layerTreeOps';
+
+const ADJUSTMENT_TYPES: readonly AdjustmentType[] = [
+  'curves',
+  'levels',
+  'gradient-map',
+  'color-balance',
+  'hue-saturation',
+  'exposure',
+  'black-and-white',
+  'invert',
+];
+const ADJUSTMENT_TYPE_MENU_KEYS: Record<AdjustmentType, string> = {
+  curves: 'Curves...',
+  levels: 'Levels...',
+  'gradient-map': 'Gradient Map...',
+  'color-balance': 'Color Balance...',
+  'hue-saturation': 'Hue/Saturation...',
+  exposure: 'Exposure...',
+  'black-and-white': 'Black & White...',
+  invert: 'Invert',
+};
 import {
   DEFAULT_LAYER_FILTER_CRITERIA,
   LAYER_COLOR_LABEL_PRESETS,
@@ -213,7 +235,7 @@ export interface RightSidebarProps {
   onToggleMaskLinked?: (layerId: string) => void;
   onOpenAdjustmentModal?: (
     layerId?: string,
-    initialType?: 'curves' | 'gradient-map' | 'levels' | 'color-balance'
+    initialType?: AdjustmentType
   ) => void;
   onOpenLayerStylesModal?: (layerId: string) => void;
   onEditVectorLayer?: (layer: LayerItem) => void;
@@ -3254,7 +3276,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
 
               {onOpenAdjustmentModal && (
                 <>
-                  {(['curves', 'levels', 'gradient-map', 'color-balance'] as const).map((adjType) => (
+                  {ADJUSTMENT_TYPES.map((adjType) => (
                     <button
                       key={adjType}
                       type="button"
@@ -3262,9 +3284,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
                         onOpenAdjustmentModal(undefined, adjType);
                         setContextMenu(null);
                       }}
-                      className="w-full text-left px-2.5 py-1 rounded-ui-xs hover:bg-ui-control-hover capitalize cursor-pointer"
+                      className="w-full text-left px-2.5 py-1 rounded-ui-xs hover:bg-ui-control-hover cursor-pointer"
                     >
-                      {t(`New ${adjType.replace('-', ' ')}...`)}
+                      {t(ADJUSTMENT_TYPE_MENU_KEYS[adjType])}
                     </button>
                   ))}
                   <div className="my-0.5 border-t border-ui-subtle" />

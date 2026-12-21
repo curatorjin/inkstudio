@@ -2,6 +2,11 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import {
   AdjustmentLayerData,
+  AdjustmentType,
+  HueSaturationAdjustmentData,
+  ExposureAdjustmentData,
+  BlackAndWhiteAdjustmentData,
+  InvertAdjustmentData,
   CurvesAdjustmentData,
   GradientMapAdjustmentData,
   LevelsAdjustmentData,
@@ -19,8 +24,8 @@ import { isImeComposing, useI18n } from '../i18n';
 export interface AdjustmentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onApply: (type: 'curves' | 'gradient-map' | 'levels' | 'color-balance', data: AdjustmentLayerData) => void;
-  initialType?: 'curves' | 'gradient-map' | 'levels' | 'color-balance';
+  onApply: (type: AdjustmentType, data: AdjustmentLayerData) => void;
+  initialType?: AdjustmentType;
   initialData?: AdjustmentLayerData;
   editingLayerId?: string | null;
   onPreviewChange?: (data: AdjustmentLayerData | null, enabled: boolean) => void;
@@ -110,7 +115,7 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
   histogramImageData: _histogramImageData,
 }) => {
   const { t, tc, td } = useI18n();
-  const [activeTab, setActiveTab] = useState<'curves' | 'gradient-map' | 'levels' | 'color-balance'>(initialType);
+  const [activeTab, setActiveTab] = useState<AdjustmentType>(initialType);
   const [previewEnabled, setPreviewEnabled] = useState(true);
 
   // Curves State
@@ -154,6 +159,44 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
   });
   const [cbRange, setCbRange] = useState<'shadows' | 'midtones' | 'highlights'>('midtones');
 
+  // Hue/Saturation State
+  const [hueSaturation, setHueSaturation] = useState<{
+    hue: number;
+    saturation: number;
+    lightness: number;
+    colorize: boolean;
+  }>({ hue: 0, saturation: 0, lightness: 0, colorize: false });
+
+  // Exposure State
+  const [exposureAdj, setExposureAdj] = useState<{
+    exposure: number;
+    offset: number;
+    gamma: number;
+  }>({ exposure: 0, offset: 0, gamma: 1 });
+
+  // Black & White State
+  const [blackWhite, setBlackWhite] = useState<{
+    reds: number;
+    yellows: number;
+    greens: number;
+    cyans: number;
+    blues: number;
+    magentas: number;
+    tintEnabled: boolean;
+    tintHue: number;
+    tintSaturation: number;
+  }>({
+    reds: 40,
+    yellows: 60,
+    greens: 40,
+    cyans: 60,
+    blues: 20,
+    magentas: 80,
+    tintEnabled: false,
+    tintHue: 35,
+    tintSaturation: 25,
+  });
+
   // Load initial data
   useEffect(() => {
     if (initialType) {
@@ -181,6 +224,31 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
           highlights: [...initialData.highlights],
           preserveLuminosity: initialData.preserveLuminosity ?? true,
         });
+      } else if (initialData.type === 'hue-saturation') {
+        setHueSaturation({
+          hue: initialData.hue ?? 0,
+          saturation: initialData.saturation ?? 0,
+          lightness: initialData.lightness ?? 0,
+          colorize: initialData.colorize ?? false,
+        });
+      } else if (initialData.type === 'exposure') {
+        setExposureAdj({
+          exposure: initialData.exposure ?? 0,
+          offset: initialData.offset ?? 0,
+          gamma: initialData.gamma ?? 1,
+        });
+      } else if (initialData.type === 'black-and-white') {
+        setBlackWhite({
+          reds: initialData.reds ?? 40,
+          yellows: initialData.yellows ?? 60,
+          greens: initialData.greens ?? 40,
+          cyans: initialData.cyans ?? 60,
+          blues: initialData.blues ?? 20,
+          magentas: initialData.magentas ?? 80,
+          tintEnabled: initialData.tintEnabled ?? false,
+          tintHue: initialData.tintHue ?? 35,
+          tintSaturation: initialData.tintSaturation ?? 25,
+        });
       }
     }
   }, [initialType, initialData, isOpen]);
@@ -206,8 +274,35 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
           type: 'color-balance',
           ...colorBalance,
         } as ColorBalanceAdjustmentData;
+      case 'hue-saturation':
+        return {
+          type: 'hue-saturation',
+          ...hueSaturation,
+        } as HueSaturationAdjustmentData;
+      case 'exposure':
+        return {
+          type: 'exposure',
+          ...exposureAdj,
+        } as ExposureAdjustmentData;
+      case 'black-and-white':
+        return {
+          type: 'black-and-white',
+          ...blackWhite,
+        } as BlackAndWhiteAdjustmentData;
+      case 'invert':
+        return { type: 'invert' } as InvertAdjustmentData;
     }
-  }, [activeTab, curves, gradientStops, gradientInterpolation, levels, colorBalance]);
+  }, [
+    activeTab,
+    curves,
+    gradientStops,
+    gradientInterpolation,
+    levels,
+    colorBalance,
+    hueSaturation,
+    exposureAdj,
+    blackWhite,
+  ]);
 
   // Notify preview changes
   useEffect(() => {
@@ -466,6 +561,22 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
         highlights: [0, 0, 0],
         preserveLuminosity: true,
       });
+    } else if (activeTab === 'hue-saturation') {
+      setHueSaturation({ hue: 0, saturation: 0, lightness: 0, colorize: false });
+    } else if (activeTab === 'exposure') {
+      setExposureAdj({ exposure: 0, offset: 0, gamma: 1 });
+    } else if (activeTab === 'black-and-white') {
+      setBlackWhite({
+        reds: 40,
+        yellows: 60,
+        greens: 40,
+        cyans: 60,
+        blues: 20,
+        magentas: 80,
+        tintEnabled: false,
+        tintHue: 35,
+        tintSaturation: 25,
+      });
     }
   };
 
@@ -522,51 +633,33 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
         </div>
 
         {/* Tab Selector */}
-        <div className="flex border-b border-ui-subtle bg-ui-header p-1.5 gap-1">
-          <button
-            type="button"
-            onClick={() => setActiveTab('curves')}
-            className={`flex-1 py-1.5 px-2 rounded-ui-sm font-medium transition-colors cursor-pointer border ${
-              activeTab === 'curves'
-                ? 'bg-ui-control text-ui-primary border-ui-default'
-                : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover border-transparent'
-            }`}
-          >
-            {t('Tone Curves')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('gradient-map')}
-            className={`flex-1 py-1.5 px-2 rounded-ui-sm font-medium transition-colors cursor-pointer border ${
-              activeTab === 'gradient-map'
-                ? 'bg-ui-control text-ui-primary border-ui-default'
-                : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover border-transparent'
-            }`}
-          >
-            {t('Gradient Map')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('levels')}
-            className={`flex-1 py-1.5 px-2 rounded-ui-sm font-medium transition-colors cursor-pointer border ${
-              activeTab === 'levels'
-                ? 'bg-ui-control text-ui-primary border-ui-default'
-                : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover border-transparent'
-            }`}
-          >
-            {t('Levels')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('color-balance')}
-            className={`flex-1 py-1.5 px-2 rounded-ui-sm font-medium transition-colors cursor-pointer border ${
-              activeTab === 'color-balance'
-                ? 'bg-ui-control text-ui-primary border-ui-default'
-                : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover border-transparent'
-            }`}
-          >
-            {t('Color Balance')}
-          </button>
+        <div className="grid grid-cols-4 gap-1 border-b border-ui-subtle bg-ui-header p-1.5">
+          {(
+            [
+              { type: 'curves', label: 'Tone Curves' },
+              { type: 'levels', label: 'Levels' },
+              { type: 'gradient-map', label: 'Gradient Map' },
+              { type: 'color-balance', label: 'Color Balance' },
+              { type: 'hue-saturation', label: 'Hue/Saturation' },
+              { type: 'exposure', label: 'Exposure' },
+              { type: 'black-and-white', label: 'Black & White' },
+              { type: 'invert', label: 'Invert' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.type}
+              type="button"
+              data-testid={`adjustment-tab-${tab.type}`}
+              onClick={() => setActiveTab(tab.type)}
+              className={`py-1.5 px-1.5 rounded-ui-sm font-medium transition-colors cursor-pointer border text-[11px] truncate ${
+                activeTab === tab.type
+                  ? 'bg-ui-control text-ui-primary border-ui-default'
+                  : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover border-transparent'
+              }`}
+            >
+              {t(tab.label)}
+            </button>
+          ))}
         </div>
 
         {/* Body Content */}
@@ -1067,6 +1160,251 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
                 />
                 <span>{t('Preserve Luminosity')}</span>
               </label>
+            </div>
+          )}
+          {/* TAB 5: HUE/SATURATION */}
+          {activeTab === 'hue-saturation' && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-ui-muted">{t('Hue')}</span>
+                  <span className="font-ui-mono tabular-nums text-ui-primary">
+                    {hueSaturation.hue}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={hueSaturation.colorize ? 0 : -180}
+                  max={hueSaturation.colorize ? 360 : 180}
+                  value={hueSaturation.hue}
+                  onChange={(e) =>
+                    setHueSaturation((prev) => ({ ...prev, hue: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-ui-muted">{t('Saturation')}</span>
+                  <span className="font-ui-mono tabular-nums text-ui-primary">
+                    {hueSaturation.saturation}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={hueSaturation.colorize ? 0 : -100}
+                  max={100}
+                  value={hueSaturation.saturation}
+                  onChange={(e) =>
+                    setHueSaturation((prev) => ({ ...prev, saturation: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-ui-muted">{t('Lightness')}</span>
+                  <span className="font-ui-mono tabular-nums text-ui-primary">
+                    {hueSaturation.lightness}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={hueSaturation.lightness}
+                  onChange={(e) =>
+                    setHueSaturation((prev) => ({ ...prev, lightness: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+              <label className="flex items-center space-x-2 text-xs text-ui-secondary cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={hueSaturation.colorize}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setHueSaturation((prev) => {
+                      if (checked) {
+                        const h = ((prev.hue % 360) + 360) % 360;
+                        return {
+                          ...prev,
+                          colorize: true,
+                          hue: h,
+                          saturation: Math.max(0, prev.saturation),
+                        };
+                      }
+                      const h = prev.hue > 180 ? prev.hue - 360 : prev.hue;
+                      return { ...prev, colorize: false, hue: h };
+                    });
+                  }}
+                />
+                <span>{t('Colorize')}</span>
+              </label>
+            </div>
+          )}
+
+          {/* TAB 6: EXPOSURE */}
+          {activeTab === 'exposure' && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-ui-muted">{t('Exposure')}</span>
+                  <span className="font-ui-mono tabular-nums text-ui-primary">
+                    {exposureAdj.exposure.toFixed(2)} EV
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-5}
+                  max={5}
+                  step={0.05}
+                  value={exposureAdj.exposure}
+                  onChange={(e) =>
+                    setExposureAdj((prev) => ({ ...prev, exposure: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-ui-muted">{t('Offset')}</span>
+                  <span className="font-ui-mono tabular-nums text-ui-primary">
+                    {exposureAdj.offset.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.01}
+                  value={exposureAdj.offset}
+                  onChange={(e) =>
+                    setExposureAdj((prev) => ({ ...prev, offset: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-ui-muted">{t('Gamma Correction')}</span>
+                  <span className="font-ui-mono tabular-nums text-ui-primary">
+                    {exposureAdj.gamma.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={10}
+                  step={0.05}
+                  value={exposureAdj.gamma}
+                  onChange={(e) =>
+                    setExposureAdj((prev) => ({ ...prev, gamma: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: BLACK & WHITE */}
+          {activeTab === 'black-and-white' && (
+            <div className="space-y-3">
+              {(
+                [
+                  ['reds', 'Reds', '#ef4444'],
+                  ['yellows', 'Yellows', '#eab308'],
+                  ['greens', 'Greens', '#22c55e'],
+                  ['cyans', 'Cyans', '#06b6d4'],
+                  ['blues', 'Blues', '#3b82f6'],
+                  ['magentas', 'Magentas', '#d946ef'],
+                ] as const
+              ).map(([key, label, color]) => (
+                <div key={key} className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span style={{ color }}>{t(label)}</span>
+                    <span className="font-ui-mono tabular-nums text-ui-primary">
+                      {blackWhite[key]}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-200}
+                    max={300}
+                    value={blackWhite[key]}
+                    onChange={(e) =>
+                      setBlackWhite((prev) => ({ ...prev, [key]: Number(e.target.value) }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+              ))}
+              <div className="pt-2 border-t border-ui-subtle space-y-3">
+                <label className="flex items-center space-x-2 text-xs text-ui-secondary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={blackWhite.tintEnabled}
+                    onChange={(e) =>
+                      setBlackWhite((prev) => ({ ...prev, tintEnabled: e.target.checked }))
+                    }
+                  />
+                  <span>{t('Tint')}</span>
+                </label>
+                {blackWhite.tintEnabled && (
+                  <>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-ui-muted">{t('Tint Hue')}</span>
+                        <span className="font-ui-mono tabular-nums text-ui-primary">
+                          {blackWhite.tintHue}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={360}
+                        value={blackWhite.tintHue}
+                        onChange={(e) =>
+                          setBlackWhite((prev) => ({
+                            ...prev,
+                            tintHue: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-ui-muted">{t('Tint Saturation')}</span>
+                        <span className="font-ui-mono tabular-nums text-ui-primary">
+                          {blackWhite.tintSaturation}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={blackWhite.tintSaturation}
+                        onChange={(e) =>
+                          setBlackWhite((prev) => ({
+                            ...prev,
+                            tintSaturation: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 8: INVERT */}
+          {activeTab === 'invert' && (
+            <div className="py-6 text-center text-xs text-ui-muted">
+              {t('Inverts the layer colors.')}
             </div>
           )}
         </div>

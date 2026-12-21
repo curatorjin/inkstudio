@@ -5,6 +5,7 @@ import {
   CanvasSelection,
   CmykStandard,
   ExpressionColor,
+  AdjustmentType,
   FilterType,
   LayerItem,
   MenuSection,
@@ -132,7 +133,7 @@ export interface UseAppMenuSectionsParams {
   toggleTone?: (layerId: string) => void;
   handleOpenAdjustmentModal: (
     layerId?: string,
-    initialType?: 'curves' | 'gradient-map' | 'levels' | 'color-balance'
+    initialType?: AdjustmentType
   ) => void;
   addLayerMask: (layerId: string) => void;
   removeLayerMask: (layerId: string) => void;
@@ -878,6 +879,26 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
                 id: 'layer-adj-color-balance',
                 label: t('Color Balance...'),
                 onClick: () => handleOpenAdjustmentModal(undefined, 'color-balance'),
+              },
+              {
+                id: 'layer-adj-hue-saturation',
+                label: t('Hue/Saturation...'),
+                onClick: () => handleOpenAdjustmentModal(undefined, 'hue-saturation'),
+              },
+              {
+                id: 'layer-adj-exposure',
+                label: t('Exposure...'),
+                onClick: () => handleOpenAdjustmentModal(undefined, 'exposure'),
+              },
+              {
+                id: 'layer-adj-black-and-white',
+                label: t('Black & White...'),
+                onClick: () => handleOpenAdjustmentModal(undefined, 'black-and-white'),
+              },
+              {
+                id: 'layer-adj-invert',
+                label: t('Invert'),
+                onClick: () => handleOpenAdjustmentModal(undefined, 'invert'),
               },
             ],
           },

@@ -146,6 +146,9 @@ struct AdjustmentUniforms {
     cb_shadows: [f32; 4],
     cb_midtones: [f32; 4],
     cb_highlights: [f32; 4],
+    adj_params: [f32; 4],
+    adj_params2: [f32; 4],
+    adj_params3: [f32; 4],
     blend_flags: [u32; 4],
 }
 
@@ -7400,8 +7403,44 @@ fn render_adjustment_layer(
             [highlights[0], highlights[1], highlights[2], 0.0],
             u32::from(*preserve_luminosity),
         ),
+        ParsedAdjustment::HueSaturation { .. } => {
+            (3u32, [0.0; 4], [0.0; 4], [0.0; 4], 0u32)
+        }
+        ParsedAdjustment::BlackAndWhite { .. } => {
+            (4u32, [0.0; 4], [0.0; 4], [0.0; 4], 0u32)
+        }
         ParsedAdjustment::GradientMap { .. } => (1u32, [0.0; 4], [0.0; 4], [0.0; 4], 0u32),
         _ => (0u32, [0.0; 4], [0.0; 4], [0.0; 4], 0u32),
+    };
+
+    // Extra analytic parameters for Hue/Saturation (mode 3) and Black & White (mode 4).
+    let (adj_params, adj_params2, adj_params3) = match &parsed {
+        ParsedAdjustment::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+            colorize,
+        } => (
+            [*hue, *saturation, *lightness, if *colorize { 1.0 } else { 0.0 }],
+            [0.0; 4],
+            [0.0; 4],
+        ),
+        ParsedAdjustment::BlackAndWhite {
+            reds,
+            yellows,
+            greens,
+            cyans,
+            blues,
+            magentas,
+            tint_enabled,
+            tint_hue,
+            tint_saturation,
+        } => (
+            [*reds, *yellows, *greens, *cyans],
+            [*blues, *magentas, if *tint_enabled { 1.0 } else { 0.0 }, *tint_saturation],
+            [*tint_hue, 0.0, 0.0, 0.0],
+        ),
+        _ => ([0.0; 4], [0.0; 4], [0.0; 4]),
     };
 
     let has_mask = layer_has_active_mask(layer);
@@ -7440,6 +7479,9 @@ fn render_adjustment_layer(
         cb_shadows,
         cb_midtones,
         cb_highlights,
+        adj_params,
+        adj_params2,
+        adj_params3,
         blend_flags: [blend_mode_to_code(layer.meta.blend_mode), 0, 0, 0],
     };
     let u_off = ctx.arenas.push_uniform(ctx.device, ctx.queue, encoder, &uniforms);

@@ -373,7 +373,11 @@ export function sanitizeWireLayerPatch(raw: unknown): Partial<WireLayerItem> {
       (safeAdj.type === 'curves' ||
         safeAdj.type === 'gradient-map' ||
         safeAdj.type === 'levels' ||
-        safeAdj.type === 'color-balance')
+        safeAdj.type === 'color-balance' ||
+        safeAdj.type === 'hue-saturation' ||
+        safeAdj.type === 'exposure' ||
+        safeAdj.type === 'black-and-white' ||
+        safeAdj.type === 'invert')
     ) {
       out.adjustmentData = safeAdj;
     }
