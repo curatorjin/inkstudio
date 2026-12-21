@@ -1349,7 +1349,7 @@ export const AdjustmentModal: React.FC<AdjustmentModalProps> = ({
                       setBlackWhite((prev) => ({ ...prev, tintEnabled: e.target.checked }))
                     }
                   />
-                  <span>{t('Tint')}</span>
+                  <span>{t('Tint Color')}</span>
                 </label>
                 {blackWhite.tintEnabled && (
                   <>

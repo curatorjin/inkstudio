@@ -2,8 +2,8 @@ import { TranslationDictionary } from '../types';
 
 export const ZH_COMMON: TranslationDictionary = {
   // Common actions & buttons
-  'OK': 'OK',
-  'Ok': 'OK',
+  'OK': '确定',
+  'Ok': '确定',
   'Cancel': '取消',
   'Close': '关闭',
   'Apply': '应用',
@@ -33,8 +33,8 @@ export const ZH_COMMON: TranslationDictionary = {
   'None': '无',
   'Off': '关闭',
   'On': '开启',
-  'ON': 'ON',
-  'OFF': 'OFF',
+  'ON': '开',
+  'OFF': '关',
   'Yes': '是',
   'No': '否',
   'Add': '添加',
@@ -162,8 +162,8 @@ export const ZH_COMMON: TranslationDictionary = {
   'Saturation': '饱和度',
   'Hue': '色相',
   'Lightness': '明度',
-  'Luminosity': '亮度',
-  'Gamma': '伽马',
+  'Luminosity': '明度',
+  'Gamma': '灰度系数',
   'Threshold': '阈值',
   'Tolerance': '容差',
   'Feather': '羽化',
@@ -230,7 +230,7 @@ export const ZH_COMMON: TranslationDictionary = {
   'blendMode::Color': '颜色',
   'blendMode::Luminosity': '明度',
   'blendMode::Add (Glow)': '添加（发光）',
-  'blendMode::Glow Dodge': '减淡（发光）',
+  'blendMode::Glow Dodge': '颜色减淡（发光）',
   'blendMode::Linear Burn': '线性加深',
   'blendMode::Vivid Light': '亮光',
   'blendMode::Linear Light': '线性光',
@@ -291,8 +291,8 @@ export const ZH_COMMON: TranslationDictionary = {
   'Copied selection to new layer': '已将选区复制到新图层',
   'Select a layer to transform': '请选择要变换的图层',
   'Nothing to transform on selected layer': '所选图层没有可变换的内容',
-  'Mesh, Puppet and Cage warps need the graphics card (DirectX 12). In CPU Compatibility Mode use Free Transform or Perspective.': '网格、木偶和笼形变形需要显卡 (DirectX 12)。在 CPU 兼容模式下请使用自由变换或透视。',
-  'Mesh, Puppet and Cage warps need the graphics card (Vulkan). In CPU Compatibility Mode use Free Transform or Perspective.': '网格、木偶和笼形变形需要显卡 (Vulkan)。在 CPU 兼容模式下请使用自由变换或透视。',
+  'Mesh, Puppet and Cage warps need the graphics card (DirectX 12). In CPU Compatibility Mode use Free Transform or Perspective.': '网格变形、操控变形和笼式变形需要显卡 (DirectX 12)。在 CPU 兼容模式下请使用自由变换或透视。',
+  'Mesh, Puppet and Cage warps need the graphics card (Vulkan). In CPU Compatibility Mode use Free Transform or Perspective.': '网格变形、操控变形和笼式变形需要显卡 (Vulkan)。在 CPU 兼容模式下请使用自由变换或透视。',
   'Initializing Vulkan graphics engine...': '正在初始化 Vulkan 图形引擎...',
   'Vulkan renderer did not become active.': 'Vulkan 渲染器未能启用。',
   'The Vulkan canvas renderer stopped unexpectedly, so the canvas can no longer be drawn on. Save your work if you can, then restart Ink Studio. If it keeps happening, CPU Compatibility Mode draws the canvas without the graphics card and avoids GPU driver problems.': 'Vulkan 画布渲染器意外停止，画布已无法继续绘制。如有可能请保存您的工作，然后重启 Ink Studio。如果问题反复出现，CPU 兼容模式可在不依赖显卡的情况下绘制画布，从而避免 GPU 驱动问题。',
@@ -353,4 +353,19 @@ export const ZH_COMMON: TranslationDictionary = {
   'Copy Error Details': '复制错误详情',
   'Native image export requires the Windows desktop Rust engine.': '原生图像导出需要 Windows 桌面版 Rust 引擎。',
   'Use native Rust saveNativeInkDocument to save .ink project files.': '请使用原生 Rust 的 saveNativeInkDocument 保存 .ink 项目文件。',
+  // Platform / transform prompts
+  'Apply or cancel transform to use other tools': '请先应用或取消变换再使用其他工具',
+  'Transform Active': '变换进行中',
+  'Click any key badge to rebind. Supports Cmd, Shift, and Alt — including direct shortcuts for custom sub tools & groups.':
+    '点击任意按键标签即可重新绑定。支持 Cmd、Shift 和 Alt，也可为自定义子工具和分组设置直接快捷键。',
+  'Recording shortcut — press any key combo with Cmd, Shift, or Alt (Esc to cancel)':
+    '正在录制快捷键 — 请按 Cmd、Shift 或 Alt 组合键（Esc 取消）',
+  '⌘ Cmd, ⌥ Option = Alt · Click any key to inspect or rebind':
+    '⌘ Cmd，⌥ Option = Alt · 点击任意按键以查看或重新绑定',
+  'Hide Ink Studio': '隐藏 Ink Studio',
+  'Hide Others': '隐藏其他',
+  'Quit Ink Studio': '退出 Ink Studio',
+  'Services': '服务',
+  'Show All': '全部显示',
+  'Toggle Full Screen': '切换全屏',
 };

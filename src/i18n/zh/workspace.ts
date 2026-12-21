@@ -7,7 +7,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Tool': '工具',
   'Sub Tool': '子工具',
   'Tool Property': '工具属性',
-  'Brush Size': '笔刷大小',
+  'Brush Size': '画笔大小',
   'Navigator': '导航器',
   'References': '参考图',
   '3D Studio': '3D 工作室',
@@ -47,13 +47,13 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Manga Studio': '漫画工作室',
   'Minimalist Tablet': '极简（数位屏）',
   'Balanced Atelier layout with brushes left & color/layers right':
-    '左侧笔刷、右侧颜色/图层的均衡画室布局',
+    '左侧画笔、右侧颜色/图层的均衡画室布局',
   'Slim left tool rail, right Color/Brushes/Layers stack & top Options Bar':
-    '左侧窄工具栏，右侧颜色/笔刷/图层堆叠，顶部选项栏',
+    '左侧窄工具栏，右侧颜色/画笔/图层堆叠，顶部选项栏',
   'Classic CSP SubTool / Property / Size left + Navigator / Color / Layers right':
     '经典 CSP 布局：左侧子工具/属性/大小，右侧导航器/颜色/图层',
   'Inking-first panels with dedicated Quick Access & Brush Size stack':
-    '侧重勾线的面板，常驻快速访问与笔刷大小',
+    '侧重勾线的面板，常驻快速访问与画笔大小',
   'Collapsed icon rails for maximum pen-display canvas space':
     '折叠为图标栏，在数位屏上最大化画布空间',
 
@@ -76,7 +76,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Desel': '取消选择',
   'Reset Zoom': '重置缩放',
   'Fit': '适应',
-  'Reset Zoom to 100%': '缩放重置为 100%',
+  'Reset Zoom to 100%': '重置缩放至 100%',
   '100%': '100%',
   'Reset Rotation': '重置旋转',
   '0°': '0°',
@@ -90,7 +90,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Full': '全屏',
   'Focus Mode (Hide Palettes)': '专注模式（隐藏面板）',
   'Focus': '专注',
-  'Quick Brush Panel': '快速笔刷面板',
+  'Quick Brush Panel': '快速画笔面板',
   'Ink Black': '墨黑',
   'Paper White': '纸白',
   'Favorites': '收藏',
@@ -271,8 +271,8 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Height ({unit})': '高度 ({unit})',
   'Aspect ratio locked': '已锁定宽高比',
   'Lock aspect ratio': '锁定宽高比',
-  'Portrait orientation': '竖屏方向',
-  'Landscape orientation': '横屏方向',
+  'Portrait orientation': '纵向',
+  'Landscape orientation': '横向',
   'Large canvas ({mp} MP) — may increase memory usage.':
     '大画布（{mp} MP）— 可能会增加内存占用。',
   'Resolution (DPI)': '分辨率 (DPI)',
@@ -309,7 +309,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Shueisha A (Shonen Jump)': '集英社 A (少年 Jump)',
   'Shueisha B (Young Jump)': '集英社 B (Young Jump)',
   'Manga B5 Commercial': '漫画 B5 商业',
-  'Manga B5 Draft': '漫画 B5 草稿 / 网络',
+  'Manga B5 Draft': '漫画 B5 草稿',
   'Webtoon Episode': 'Webtoon 单话',
   'Mobile Story (9:16)': '移动端故事 (9:16)',
   'Custom Size': '自定义尺寸',
@@ -321,7 +321,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   // =========================================================================
   // Resize Canvas Modal & Overlay (ResizeCanvasModal.tsx, CanvasResizeOverlay.tsx)
   // =========================================================================
-  'Resize Canvas': '调整画布大小',
+  'Resize Canvas': '画布大小',
   'Apply Crop & Resize': '应用裁剪并调整大小',
   'Apply Resize / Crop (Enter)': '应用调整大小 / 裁剪 (Enter)',
   'Drag to move panel · Double-click to reset position':
@@ -339,7 +339,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Width (px)': '宽度 (px)',
   'Height (px)': '高度 (px)',
   'Swap Width and Height': '交换宽高',
-  'Swap Width and Height (Landscape ⇄ Portrait)': '交换宽高（横屏 ⇄ 竖屏）',
+  'Swap Width and Height (Landscape ⇄ Portrait)': '交换宽高（横向 ⇄ 纵向）',
   'Keep Aspect Ratio': '保持宽高比',
   'Ratio Free': '自由比例',
   'Keep aspect ratio locked (Shift also locks while dragging)':
@@ -451,7 +451,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Close about dialog': '关闭关于对话框',
   "Drawing software that doesn't charge you rent.": '不收租金的绘画软件。',
   "Built by Sora because paying a monthly subscription just to draw lines on a screen got old. It opens PSD and CSP files, loads .sut brushes, handles layers, manga tools, and multiplayer, and mostly behaves itself when you aren't looking.":
-    '由 Sora 打造，因为仅仅为了在屏幕上画线就每月付订阅费实在受够了。它支持打开 PSD 和 CSP 文件、加载 .sut 笔刷，具备图层、漫画工具和多人协作功能，而且在你没看着的时候基本表现良好。',
+    '由 Sora 打造，因为仅仅为了在屏幕上画线就每月付订阅费实在受够了。它支持打开 PSD 和 CSP 文件、加载 .sut 画笔，具备图层、漫画工具和多人协作功能，而且在你没看着的时候基本表现良好。',
   'No accounts, no telemetry, no forced AI slop, no cloud launcher eating your RAM. Hit Ctrl+S anyway. All software is held together by spite and duct tape.':
     '无需账号、无遥测、没有强推的 AI 垃圾功能、也没有吞噬内存的云端启动器。不过还是记得常按 Ctrl+S。所有软件都是靠执念和胶带勉强拼起来的。',
   'Build': '构建',
@@ -539,7 +539,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Atelier HUD': '画室 HUD',
   'Pure Canvas': '纯画布',
   'Tool Rail': '工具栏',
-  'Brush Sliders HUD': '笔刷滑块 HUD',
+  'Brush Sliders HUD': '画笔滑块 HUD',
   'Quick Action Dock': '快速动作停靠栏',
   'Floating Color Wheel': '浮动色轮',
   'Hide Top Header Bar': '隐藏顶部标题栏',
@@ -553,7 +553,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Focus Tool Rail': '专注工具栏',
   'Drag to move Tool Rail · Double-click to snap back':
     '拖动可移动工具栏 · 双击复位',
-  'Brush (B)': '笔刷 (B)',
+  'Brush (B)': '画笔 (B)',
   'Eraser (E)': '橡皮擦 (E)',
   'Eyedropper (I)': '吸管 (I)',
   'Fill (G)': '填充 (G)',
@@ -571,18 +571,18 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Swap colors': '交换颜色',
 
   // Focus Brush Sliders HUD
-  'Focus Brush Controls': '专注笔刷控制',
+  'Focus Brush Controls': '专注画笔控制',
   'Drag to move Brush Controls · Double-click to snap back':
-    '拖动可移动笔刷控制 · 双击复位',
-  'Expand Brush Controls': '展开笔刷控制',
-  'Collapse Brush Controls': '折叠笔刷控制',
-  'Brush Opacity': '笔刷不透明度',
-  'Brush Flow': '笔刷流量',
+    '拖动可移动画笔控制 · 双击复位',
+  'Expand Brush Controls': '展开画笔控制',
+  'Collapse Brush Controls': '折叠画笔控制',
+  'Brush Opacity': '画笔不透明度',
+  'Brush Flow': '画笔流量',
   'Flow / Ink': '流量 / 墨量',
   'Tool Strength': '工具强度',
   'Undo (Ctrl+Z)': '撤销 (Ctrl+Z)',
   'Redo (Ctrl+Y)': '重做 (Ctrl+Y)',
-  'Brush Tool': '笔刷工具',
+  'Brush Tool': '画笔工具',
   'Eraser Tool': '橡皮擦工具',
 
   // Focus Quick Action Dock
@@ -612,7 +612,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Select Primary Color': '选择前景色',
   'Secondary Color: {color}': '背景色：{color}',
   'Select Secondary Color': '选择背景色',
-  'Swap Primary & Secondary Colors (X)': '交换前景色与背景色 (X)',
+  'Swap Primary & Secondary Colors (X)': '交换前景色和背景色 (X)',
   'Pick recent color {color}': '选择最近使用的颜色 {color}',
 
   // =========================================================================
@@ -717,9 +717,9 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Export Failed': '导出失败',
   'Failed to export image.': '导出图像失败。',
   'Loading {name}...': '正在加载 {name}...',
-  'Importing Brush: {name}...': '正在导入笔刷：{name}...',
-  'Imported brush "{name}"': '已导入笔刷 "{name}"',
-  'Failed to import brush file.': '导入笔刷文件失败。',
+  'Importing Brush: {name}...': '正在导入画笔：{name}...',
+  'Imported brush "{name}"': '已导入画笔 "{name}"',
+  'Failed to import brush file.': '导入画笔文件失败。',
   'Importing Color Set: {name}...': '正在导入颜色集：{name}...',
   'Imported color set "{name}" ({count} colors)':
     '已导入颜色集 "{name}"（{count} 色）',
@@ -801,7 +801,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Show/Hide Tool Panel': '显示/隐藏工具面板',
   'Show/Hide Sub Tool Panel': '显示/隐藏子工具面板',
   'Show/Hide Tool Property Panel': '显示/隐藏工具属性面板',
-  'Show/Hide Brush Size Panel': '显示/隐藏笔刷大小面板',
+  'Show/Hide Brush Size Panel': '显示/隐藏画笔大小面板',
   'Show/Hide Navigator Panel': '显示/隐藏导航器面板',
   'Show/Hide References Panel': '显示/隐藏参考图面板',
   'Show/Hide 3D Studio Panel': '显示/隐藏 3D 工作室面板',
@@ -817,7 +817,7 @@ export const ZH_WORKSPACE: TranslationDictionary = {
   'Menus': '菜单',
   'Cmds': '命令',
   'Command': '命令',
-  'No shortcuts. Click Edit to add menus, panels, tools, commands, brushes, or colors.': '暂无快捷键。点击“编辑”以添加菜单、面板、工具、命令、笔刷或颜色。',
+  'No shortcuts. Click Edit to add menus, panels, tools, commands, brushes, or colors.': '暂无快捷键。点击“编辑”以添加菜单、面板、工具、命令、画笔或颜色。',
   'Search menus, panels, tools...': '搜索菜单、面板、工具...',
   'Clear Search': '清除搜索',
   'No matching items': '没有匹配的项目',
