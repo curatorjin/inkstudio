@@ -83,7 +83,7 @@ export const ZH_SETTINGS: TranslationDictionary = {
   // =========================================================================
   // Settings Modal — Brush & Stylus Tab
   // =========================================================================
-  'Default Stabilization': '默认抖动修正',
+  'Default Stabilization': '默认手抖修正',
   'Stylus Pressure Sensitivity': '压感灵敏度',
   'Bezier Curve Smoothing': '贝塞尔曲线平滑',
   'QuickShape (Hold Pen to Snap Shape)': '快速形状（按住笔尖吸附形状）',

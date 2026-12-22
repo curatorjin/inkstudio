@@ -24,10 +24,10 @@ import { ScrubSlider, ToggleSwitch } from './ui';
 import { isImeComposing, useI18n } from '../i18n';
 
 export const STABILIZER_QUICK_PRESETS = [
-  { id: 'off', label: 'Off', value: 0 },
-  { id: 'sketch', label: 'Sketch', value: 5 },
-  { id: 'ink', label: 'Ink', value: 15 },
-  { id: 'precision', label: 'Precision', value: 30 },
+  { id: 'off', label: 'Stabilizer Off', value: 0 },
+  { id: 'sketch', label: 'Stabilizer Sketch', value: 5 },
+  { id: 'ink', label: 'Stabilizer Ink', value: 15 },
+  { id: 'precision', label: 'Stabilizer Precision', value: 30 },
 ] as const;
 
 export type StabilizerModeType = 'weighted-ema' | 'pull-string';

@@ -327,7 +327,7 @@ export const ZH_MENU: TranslationDictionary = {
   // StatusBar
   'Bézier': '贝塞尔',
   'Direct': '直接',
-  'Stab: {value}': '抖动修正：{value}',
+  'Stab: {value}': '手抖修正：{value}',
   'Canvas Dimensions': '画布尺寸',
   'Active Document Color Mode: {mode}': '当前文档颜色模式：{mode}',
   '1-bit Manga': '1 位漫画',

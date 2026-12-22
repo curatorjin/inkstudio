@@ -1943,4 +1943,8 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Direction Tick': '方向マーク',
   'Imported {count} brushes from "{name}"': '{name} から {count} 本のブラシを読み込みました',
   'Imported {count} brushes from "{name}" into "{group}"': '{name} から {count} 本のブラシを「{group}」に読み込みました',
+  'Stabilizer Off': 'オフ',
+  'Stabilizer Sketch': 'スケッチ',
+  'Stabilizer Ink': 'ペン入れ',
+  'Stabilizer Precision': '精密',
 };

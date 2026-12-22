@@ -1943,4 +1943,8 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Direction Tick': 'Marca de dirección',
   'Imported {count} brushes from "{name}"': 'Se importaron {count} pinceles de "{name}"',
   'Imported {count} brushes from "{name}" into "{group}"': 'Se importaron {count} pinceles de "{name}" en "{group}"',
+  'Stabilizer Off': 'Apagado',
+  'Stabilizer Sketch': 'Boceto',
+  'Stabilizer Ink': 'Entintado',
+  'Stabilizer Precision': 'Precisión',
 };
