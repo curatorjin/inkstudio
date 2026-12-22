@@ -413,4 +413,11 @@ export const ZH_COMMON: TranslationDictionary = {
   'No valid brushes found in ABR file': 'ABR 文件中未找到有效画笔',
   'No brushes found in file': '文件中未找到画笔',
   'Unsupported brush file format': '不支持的画笔文件格式',
+  // Shortcut key cycles (CSP-style multi-binding)
+  'Add to Cycle': '加入轮换',
+  'Added to shortcut cycle: {shortcut}': '已加入快捷键轮换：{shortcut}',
+  'Shortcut cycle {index}/{count}: {command}': '快捷键轮换 {index}/{count}：{command}',
+  'Cycle {index}/{count}': '轮换 {index}/{count}',
+  'Cycles on this key in order: {commands}': '此按键依次轮换：{commands}',
+  'Keep the existing binding(s) and cycle through them with each key press': '保留已有绑定，每次按键在这些功能之间轮换',
 };

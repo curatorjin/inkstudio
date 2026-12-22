@@ -261,6 +261,15 @@ describe('Command Registry, Remapping, Conflict Detection & Persistence', () => 
     expect(conflictOnQ.map((c) => c.id)).toEqual(['tool.eraser']);
   });
 
+  it('returns every command sharing a key via matchEvents (CSP-style cycling)', () => {
+    const mgr = new ShortcutManager(DEFAULT_COMMANDS);
+    mgr.setOverrides({ 'tool.brush': 'B', 'tool.text': 'B' });
+    const matches = mgr.matchEvents({ key: 'b', code: 'KeyB' });
+    expect(matches.map((c) => c.id)).toEqual(['tool.brush', 'tool.text']);
+    // matchEvent stays backwards-compatible (first command in the cycle)
+    expect(mgr.matchEvent({ key: 'b', code: 'KeyB' })?.id).toBe('tool.brush');
+  });
+
   it('persists remapped shortcuts and modifier keys in AppSettings', () => {
     saveAppSettings({
       ...DEFAULT_APP_SETTINGS,

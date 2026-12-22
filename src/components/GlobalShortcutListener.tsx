@@ -236,6 +236,12 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
       prevTool: ToolType;
       tempTool: ToolType;
     } | null>(null);
+    // CSP-style multi-binding shortcut cycle state (one key -> several commands).
+    const shortcutCycleRef = useRef<{
+      key: string;
+      index: number;
+      at: number;
+    } | null>(null);
 
     const shortcuts = useUiStore((s) => s.appSettings.shortcuts);
     const customSubToolGroups = useSubToolGroupStore((s) => s.groups);
@@ -757,8 +763,38 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
         const uiState = useUiStore.getState();
         const overrides = uiState.appSettings.shortcuts;
         shortcutManager.setOverrides(overrides);
-        const matched = shortcutManager.matchEvent(e, overrides);
-        if (!matched) return false;
+        const matches = shortcutManager.matchEvents(e, overrides);
+        if (matches.length === 0) return false;
+        let matched = matches[0];
+        if (matches.length > 1) {
+          // Hold-repeat should not rapid-fire through the cycle.
+          if (e.repeat) {
+            preventDefault?.();
+            return true;
+          }
+          const cycleKey = `${e.code || e.key || ''}|${e.ctrlKey ? 1 : 0}${e.metaKey ? 1 : 0}${e.shiftKey ? 1 : 0}${e.altKey ? 1 : 0}`;
+          const now = Date.now();
+          const prev = shortcutCycleRef.current;
+          let nextIdx = 0;
+          if (prev && prev.key === cycleKey && now - prev.at <= 2000) {
+            nextIdx = prev.index % matches.length;
+          }
+          matched = matches[nextIdx];
+          shortcutCycleRef.current = {
+            key: cycleKey,
+            index: (nextIdx + 1) % matches.length,
+            at: now,
+          };
+          p.showToast(
+            t('Shortcut cycle {index}/{count}: {command}', {
+              index: nextIdx + 1,
+              count: matches.length,
+              command: td(matched.label),
+            })
+          );
+        } else {
+          shortcutCycleRef.current = null;
+        }
 
         // Guard special contextual exceptions before preventDefault
         if (matched.id === 'edit.copy' || matched.id === 'edit.cut') {

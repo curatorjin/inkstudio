@@ -1633,25 +1633,28 @@ export class ShortcutManager {
   }
 
   /**
-   * Finds the first matching command (static or dynamic subtool/group) for a KeyboardEvent.
+   * Finds every matching command (in command-list order) for a KeyboardEvent.
+   * When several commands share the same key, the caller can cycle through them (CSP-style).
    * Respects overrides immediately; falls back to altDefaultShortcut only if not overridden.
-   * On macOS, falls back to matching Cmd (metaKey) against Ctrl shortcuts when no explicit OS/Meta shortcut matches.
+   * On macOS, falls back to matching Cmd (metaKey) against Ctrl shortcuts when no explicit OS/Meta match.
    */
-  public matchEvent(
+  public matchEvents(
     e: KeyboardEventLike,
     overridesOverride?: ShortcutOverrides,
     platform: ShortcutPlatform = detectShortcutPlatform()
-  ): CommandDefinition | null {
+  ): CommandDefinition[] {
     const activeOverrides = overridesOverride ?? this.overrides;
     const allCommands = this.getCommands();
 
-    const tryMatch = (ev: KeyboardEventLike): CommandDefinition | null => {
+    const tryMatchAll = (ev: KeyboardEventLike): CommandDefinition[] => {
       // Pass 1: exact physical key match (so explicit Num+, Num-, Num0..9, NumEnter bindings
       // always take priority over main-keyboard altCodes fallbacks).
+      const exact: CommandDefinition[] = [];
       for (const cmd of allCommands) {
         const bound = resolveCommandShortcut(cmd, activeOverrides);
         if (bound && matchesKeyboardEvent(ev, bound, { allowAltCodes: false })) {
-          return cmd;
+          exact.push(cmd);
+          continue;
         }
         const isOverridden = Object.prototype.hasOwnProperty.call(activeOverrides, cmd.id);
         if (
@@ -1659,14 +1662,18 @@ export class ShortcutManager {
           cmd.altDefaultShortcut &&
           matchesKeyboardEvent(ev, cmd.altDefaultShortcut, { allowAltCodes: false })
         ) {
-          return cmd;
+          exact.push(cmd);
         }
       }
+      if (exact.length > 0) return exact;
+
       // Pass 2: altCodes fallback (e.g. Ctrl+NumpadAdd -> Ctrl+= Zoom In when Num+ isn't explicitly bound).
+      const alt: CommandDefinition[] = [];
       for (const cmd of allCommands) {
         const bound = resolveCommandShortcut(cmd, activeOverrides);
         if (bound && matchesKeyboardEvent(ev, bound, { allowAltCodes: true })) {
-          return cmd;
+          alt.push(cmd);
+          continue;
         }
         const isOverridden = Object.prototype.hasOwnProperty.call(activeOverrides, cmd.id);
         if (
@@ -1674,21 +1681,32 @@ export class ShortcutManager {
           cmd.altDefaultShortcut &&
           matchesKeyboardEvent(ev, cmd.altDefaultShortcut, { allowAltCodes: true })
         ) {
-          return cmd;
+          alt.push(cmd);
         }
       }
-      return null;
+      return alt;
     };
 
-    const direct = tryMatch(e);
-    if (direct) return direct;
+    const direct = tryMatchAll(e);
+    if (direct.length > 0) return direct;
 
     // On macOS, allow Cmd (metaKey) to trigger Ctrl-based shortcuts when no explicit OS/Meta shortcut claimed it
     if (platform === 'mac' && e.metaKey && !e.ctrlKey) {
-      return tryMatch(cloneKeyboardEventLike(e, { ctrlKey: true, metaKey: false }));
+      return tryMatchAll(cloneKeyboardEventLike(e, { ctrlKey: true, metaKey: false }));
     }
 
-    return null;
+    return [];
+  }
+
+  /**
+   * Finds the first matching command (static or dynamic subtool/group) for a KeyboardEvent.
+   */
+  public matchEvent(
+    e: KeyboardEventLike,
+    overridesOverride?: ShortcutOverrides,
+    platform: ShortcutPlatform = detectShortcutPlatform()
+  ): CommandDefinition | null {
+    return this.matchEvents(e, overridesOverride, platform)[0] ?? null;
   }
 
   public executeCommand(commandId: string): boolean {

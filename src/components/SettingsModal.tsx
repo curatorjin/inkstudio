@@ -409,6 +409,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   }, [allCommands, searchQuery, selectedCategory, localSettings.shortcuts, td]);
 
+  // Commands sharing the same canonical shortcut, in pressing/cycling order.
+  const shortcutGroups = useMemo(() => {
+    const groups = new Map<string, CommandDefinition[]>();
+    for (const cmd of allCommands) {
+      const key = resolveCommandShortcut(cmd, localSettings.shortcuts);
+      if (!key) continue;
+      const list = groups.get(key);
+      if (list) list.push(cmd);
+      else groups.set(key, [cmd]);
+    }
+    return groups;
+  }, [allCommands, localSettings.shortcuts]);
+
   if (!isOpen) return null;
 
   const handleChange = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -474,6 +487,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPendingConflict(null);
     onShowToast(
       t('Assigned {shortcut}', { shortcut: formatShortcutLabel(pendingConflict.shortcut) })
+    );
+  };
+
+  const handleConfirmConflictAddToCycle = () => {
+    if (!pendingConflict) return;
+    const nextShortcuts = {
+      ...localSettings.shortcuts,
+      [pendingConflict.commandId]: pendingConflict.shortcut,
+    };
+    setShortcutHistory((prev) => [...prev.slice(-29), { ...localSettings.shortcuts }]);
+    const updated: AppSettings = { ...localSettings, shortcuts: nextShortcuts };
+    setLocalSettings(updated);
+    onUpdateSettings(updated);
+    setPendingConflict(null);
+    setRecordingCommandId(null);
+    setRecordWithOsModifier(false);
+    onShowToast(
+      t('Added to shortcut cycle: {shortcut}', {
+        shortcut: formatShortcutLabel(pendingConflict.shortcut),
+      })
     );
   };
 
@@ -1638,9 +1671,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        data-testid="settings-shortcut-conflict-add-cycle"
+                        onClick={handleConfirmConflictAddToCycle}
+                        title={t('Keep the existing binding(s) and cycle through them with each key press')}
+                        className="px-2 py-1 rounded-ui-xs bg-ui-accent text-ui-accent-contrast hover:opacity-90 font-medium cursor-pointer whitespace-nowrap"
+                      >
+                        {t('Add to Cycle')}
+                      </button>
+                      <button
+                        type="button"
                         data-testid="settings-shortcut-conflict-replace"
                         onClick={handleConfirmConflictReplace}
-                        className="px-2 py-1 rounded-ui-xs bg-ui-accent text-ui-accent-contrast hover:opacity-90 font-medium cursor-pointer"
+                        className="px-2 py-1 rounded-ui-xs bg-ui-control text-ui-primary hover:bg-ui-control-hover border border-ui-default cursor-pointer"
                       >
                         {tc('shortcut', 'Replace')}
                       </button>
@@ -1746,6 +1788,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     {t('Hold')}
                                   </span>
                                 )}
+                                {activeKey && (shortcutGroups.get(activeKey)?.length ?? 0) > 1 && (() => {
+                                  const group = shortcutGroups.get(activeKey) ?? [];
+                                  const idx = group.findIndex((c) => c.id === cmd.id);
+                                  return (
+                                    <span
+                                      data-testid={`settings-shortcut-cycle-badge-${cmd.id}`}
+                                      className="text-[9px] px-1.5 py-0.5 rounded-ui-xs bg-ui-warning/15 text-ui-warning border border-ui-warning/30 shrink-0 tabular-nums"
+                                      title={t('Cycles on this key in order: {commands}', {
+                                        commands: group
+                                          .map((c, i) => `${i + 1}. ${td(c.label)}`)
+                                          .join(' → '),
+                                      })}
+                                    >
+                                      {t('Cycle {index}/{count}', {
+                                        index: idx + 1,
+                                        count: group.length,
+                                      })}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <div className="text-[10px] text-ui-muted truncate">
                                 {td(cmd.description)}
