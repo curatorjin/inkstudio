@@ -27,6 +27,7 @@ import {
   DOCK_PANEL_SHORTCUT_COMMANDS,
   buildSubToolShortcutCommands,
   parseDockPanelCommandId,
+  resolveShortcutCycleNextIndex,
   shortcutManager,
 } from '../utils/shortcutManager';
 import { DOCK_PANEL_META } from '../types/workspace';
@@ -237,11 +238,9 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
       tempTool: ToolType;
     } | null>(null);
     // CSP-style multi-binding shortcut cycle state (one key -> several commands).
-    const shortcutCycleRef = useRef<{
-      key: string;
-      index: number;
-      at: number;
-    } | null>(null);
+    // Stores the last executed command id per key combo for groups that are not purely
+    // stateful (tools/sub tools determine the current position from the live tool state).
+    const shortcutCycleLastRef = useRef<Map<string, string>>(new Map());
 
     const shortcuts = useUiStore((s) => s.appSettings.shortcuts);
     const customSubToolGroups = useSubToolGroupStore((s) => s.groups);
@@ -773,18 +772,16 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
             return true;
           }
           const cycleKey = `${e.code || e.key || ''}|${e.ctrlKey ? 1 : 0}${e.metaKey ? 1 : 0}${e.shiftKey ? 1 : 0}${e.altKey ? 1 : 0}`;
-          const now = Date.now();
-          const prev = shortcutCycleRef.current;
-          let nextIdx = 0;
-          if (prev && prev.key === cycleKey && now - prev.at <= 2000) {
-            nextIdx = prev.index % matches.length;
-          }
+          const toolState = useToolStore.getState();
+          const subGroupState = useSubToolGroupStore.getState();
+          const nextIdx = resolveShortcutCycleNextIndex(matches, {
+            activeTool: toolState.tool,
+            activePresetId: toolState.activePresetId,
+            groups: subGroupState.groups,
+            lastCommandId: shortcutCycleLastRef.current.get(cycleKey),
+          });
           matched = matches[nextIdx];
-          shortcutCycleRef.current = {
-            key: cycleKey,
-            index: (nextIdx + 1) % matches.length,
-            at: now,
-          };
+          shortcutCycleLastRef.current.set(cycleKey, matched.id);
           p.showToast(
             t('Shortcut cycle {index}/{count}: {command}', {
               index: nextIdx + 1,
@@ -792,8 +789,6 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
               command: td(matched.label),
             })
           );
-        } else {
-          shortcutCycleRef.current = null;
         }
 
         // Guard special contextual exceptions before preventDefault

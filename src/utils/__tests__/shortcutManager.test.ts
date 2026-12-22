@@ -13,6 +13,7 @@ import {
   parseShortcut,
   resolveHeldKeyModifierAction,
   resolvePointerModifierAction,
+  resolveShortcutCycleNextIndex,
 } from '../shortcutManager';
 import {
   DEFAULT_APP_SETTINGS,
@@ -259,6 +260,39 @@ describe('Command Registry, Remapping, Conflict Detection & Persistence', () => 
     // Conflict against overridden key Q is detected
     const conflictOnQ = findShortcutConflicts('tool.brush', 'Q', { 'tool.eraser': 'Q' });
     expect(conflictOnQ.map((c) => c.id)).toEqual(['tool.eraser']);
+  });
+
+  it('cycles from the currently active tool state (brush <-> eraser, 3-tool order, no timeout)', () => {
+    const brush = DEFAULT_COMMANDS.find((c) => c.id === 'tool.brush')!;
+    const eraser = DEFAULT_COMMANDS.find((c) => c.id === 'tool.eraser')!;
+    const pipette = DEFAULT_COMMANDS.find((c) => c.id === 'tool.pipette')!;
+    const pair = [brush, eraser];
+    const baseCtx = { activePresetId: '', groups: [] as const };
+
+    // Current tool is brush -> next is eraser
+    expect(
+      resolveShortcutCycleNextIndex(pair, { ...baseCtx, activeTool: 'brush' })
+    ).toBe(1);
+    // Current tool is eraser -> next is brush
+    expect(
+      resolveShortcutCycleNextIndex(pair, { ...baseCtx, activeTool: 'eraser' })
+    ).toBe(0);
+    // Unrelated current tool -> starts at first bound command
+    expect(
+      resolveShortcutCycleNextIndex(pair, { ...baseCtx, activeTool: 'text' })
+    ).toBe(0);
+
+    // Three tools: current ① -> ②, ② -> ③, ③ -> ①
+    const trio = [brush, eraser, pipette];
+    expect(
+      resolveShortcutCycleNextIndex(trio, { ...baseCtx, activeTool: 'brush' })
+    ).toBe(1);
+    expect(
+      resolveShortcutCycleNextIndex(trio, { ...baseCtx, activeTool: 'eraser' })
+    ).toBe(2);
+    expect(
+      resolveShortcutCycleNextIndex(trio, { ...baseCtx, activeTool: 'pipette' })
+    ).toBe(0);
   });
 
   it('returns every command sharing a key via matchEvents (CSP-style cycling)', () => {

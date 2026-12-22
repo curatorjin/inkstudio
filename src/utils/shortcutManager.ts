@@ -1292,6 +1292,70 @@ export function findShortcutConflicts(
   return conflicts;
 }
 
+/** True for commands representing a persistent tool / sub tool state. */
+export function isStatefulShortcutCommand(cmd: CommandDefinition): boolean {
+  return Boolean(cmd.toolId || cmd.subToolPresetId || cmd.subToolGroupId);
+}
+
+export interface ShortcutCycleContext {
+  activeTool: ToolType;
+  activePresetId: string;
+  groups: ReadonlyArray<{ id: string; brushIds: readonly string[] }>;
+  /** Last executed command id for this key (used for stateless command groups). */
+  lastCommandId?: string;
+}
+
+/**
+ * Resolves the index of the next command to run when several commands share one shortcut key.
+ *
+ * For purely stateful groups (tools / sub tools), the current position is derived from the live
+ * active tool state: current ① -> ②, ② -> ③, ③ -> ①; if the active tool is unrelated to the
+ * group, the cycle starts at ①. For stateless action groups it advances after the last command
+ * executed on that key, with no time-based reset.
+ */
+export function resolveShortcutCycleNextIndex(
+  matches: readonly CommandDefinition[],
+  context: ShortcutCycleContext
+): number {
+  if (matches.length === 0) return -1;
+  if (matches.length === 1) return 0;
+
+  const allStateful = matches.every(isStatefulShortcutCommand);
+  if (allStateful) {
+    const paintingToolActive =
+      context.activeTool === 'brush' || context.activeTool === 'decoration';
+    let bestPriority = 0; // 3 = sub tool preset, 2 = sub tool group, 1 = main tool
+    let activeIdx = -1;
+    matches.forEach((cmd, idx) => {
+      if (cmd.subToolPresetId && paintingToolActive) {
+        if (context.activePresetId === cmd.subToolPresetId && 3 > bestPriority) {
+          bestPriority = 3;
+          activeIdx = idx;
+        }
+        return;
+      }
+      if (cmd.subToolGroupId && paintingToolActive) {
+        const group = context.groups.find((g) => g.id === cmd.subToolGroupId);
+        if (group && group.brushIds.includes(context.activePresetId) && 2 > bestPriority) {
+          bestPriority = 2;
+          activeIdx = idx;
+        }
+        return;
+      }
+      if (cmd.toolId && context.activeTool === cmd.toolId && 1 > bestPriority) {
+        bestPriority = 1;
+        activeIdx = idx;
+      }
+    });
+    return activeIdx >= 0 ? (activeIdx + 1) % matches.length : 0;
+  }
+
+  const lastIdx = context.lastCommandId
+    ? matches.findIndex((c) => c.id === context.lastCommandId)
+    : -1;
+  return lastIdx >= 0 ? (lastIdx + 1) % matches.length : 0;
+}
+
 export interface ActiveToolHold {
   code: string;
   prevTool: ToolType;
