@@ -36,7 +36,7 @@ import {
 import {
   buildExportableBrush,
   exportBrushToInkbFile,
-  importBrushFile,
+  importBrushFiles,
 } from '../utils/inkbBrushFormat';
 import { BrushStudioScratchpad } from './brushStudio/BrushStudioScratchpad';
 import {
@@ -226,9 +226,17 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
 
   const handleImportInkb = async (file: File) => {
     try {
-      const parsed = await importBrushFile(file);
+      const imported = await importBrushFiles(file);
+      const parsed = imported[0];
       saveActivePresetId(parsed.id);
-      if (parsed.importWarnings && parsed.importWarnings.length > 0) {
+      if (imported.length > 1) {
+        showToast?.(
+          t('Imported {count} brushes from "{name}"', {
+            count: imported.length,
+            name: file.name,
+          })
+        );
+      } else if (parsed.importWarnings && parsed.importWarnings.length > 0) {
         const count = parsed.importWarnings.length;
         showToast?.(
           count === 1

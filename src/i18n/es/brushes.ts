@@ -996,8 +996,8 @@ export const ES_BRUSHES: TranslationDictionary = {
     'El pincel se quitará de forma permanente de la biblioteca y no se podrá deshacer.',
   'Import Brush': 'Importar pincel',
   'Import Brush...': 'Importar pincel...',
-  'Import Brush (.inkb, .sut)': 'Importar pincel (.inkb, .sut)',
-  'Drop .inkb / .sut': 'Suelta un .inkb / .sut',
+  'Import Brush (.inkb, .sut, .abr)': 'Importar pincel (.inkb, .sut, .abr)',
+  'Drop .inkb / .sut / .abr': 'Suelta un .inkb / .sut / .abr',
   'Importing...': 'Importando...',
   'Import failed': 'Error de importación',
   'Brush Import Failed': 'Error al importar el pincel',
@@ -1884,8 +1884,8 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Your custom brushes and groups will not be affected.':
     'Tus pinceles y grupos personalizados no se verán afectados.',
   'Restored default brushes': 'Pinceles predeterminados restaurados',
-  'No brushes available. Import (.inkb / .sut), click New, or restore default brushes.':
-    'No hay pinceles disponibles. Importa uno (.inkb / .sut), pulsa Nuevo o restaura los pinceles predeterminados.',
+  'No brushes available. Import (.inkb / .sut / .abr), click New, or restore default brushes.':
+    'No hay pinceles disponibles. Importa uno (.inkb / .sut / .abr), pulsa Nuevo o restaura los pinceles predeterminados.',
   // Liquify targets & Brush Studio tip library
   'Liquify Target Layers': 'Capas afectadas por Licuar',
   'Which layers Liquify warps': 'Qué capas deforma Licuar',
@@ -1925,7 +1925,7 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Live': 'En vivo',
   'Show Sample S-Curve Stroke': 'Mostrar trazo de muestra en S',
   'New Brush': 'Pincel nuevo',
-  'No decoration brushes. Import (.inkb / .sut) or click New to add one.': 'No hay pinceles de decoración. Importa uno (.inkb / .sut) o haz clic en Nuevo para añadirlo.',
+  'No decoration brushes. Import (.inkb / .sut / .abr) or click New to add one.': 'No hay pinceles de decoración. Importa uno (.inkb / .sut / .abr) o haz clic en Nuevo para añadirlo.',
   'Stabilizer Presets & Pull-String Mode': 'Preajustes del estabilizador y modo de cuerda',
   'Pull': 'Cuerda',
   'Stabilizer Presets & Mode': 'Preajustes y modo del estabilizador',
@@ -1941,4 +1941,6 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Crosshair': 'Cruz',
   'Dot Min Radius': 'Radio mínimo del punto',
   'Direction Tick': 'Marca de dirección',
+  'Imported {count} brushes from "{name}"': 'Se importaron {count} pinceles de "{name}"',
+  'Imported {count} brushes from "{name}" into "{group}"': 'Se importaron {count} pinceles de "{name}" en "{group}"',
 };

@@ -996,8 +996,8 @@ export const JA_BRUSHES: TranslationDictionary = {
     'ライブラリから完全に削除されます。この操作は元に戻せません。',
   'Import Brush': 'ブラシを読み込み',
   'Import Brush...': 'ブラシを読み込み...',
-  'Import Brush (.inkb, .sut)': 'ブラシを読み込み (.inkb, .sut)',
-  'Drop .inkb / .sut': '.inkb / .sut をドロップ',
+  'Import Brush (.inkb, .sut, .abr)': 'ブラシを読み込み (.inkb, .sut, .abr)',
+  'Drop .inkb / .sut / .abr': '.inkb / .sut / .abr をドロップ',
   'Importing...': '読み込み中...',
   'Import failed': '読み込みに失敗しました',
   'Brush Import Failed': 'ブラシの読み込みに失敗しました',
@@ -1884,8 +1884,8 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Your custom brushes and groups will not be affected.':
     'カスタムブラシやグループには影響しません。',
   'Restored default brushes': 'デフォルトブラシを復元しました',
-  'No brushes available. Import (.inkb / .sut), click New, or restore default brushes.':
-    '利用可能なブラシがありません。インポート（.inkb / .sut）、新規作成、またはデフォルトブラシを復元してください。',
+  'No brushes available. Import (.inkb / .sut / .abr), click New, or restore default brushes.':
+    '利用可能なブラシがありません。インポート（.inkb / .sut / .abr）、新規作成、またはデフォルトブラシを復元してください。',
   // Liquify targets & Brush Studio tip library
   'Liquify Target Layers': 'ゆがみの対象レイヤー',
   'Which layers Liquify warps': 'ゆがみをかけるレイヤー',
@@ -1925,7 +1925,7 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Live': 'ライブ',
   'Show Sample S-Curve Stroke': 'S字のサンプルストロークを表示',
   'New Brush': '新規ブラシ',
-  'No decoration brushes. Import (.inkb / .sut) or click New to add one.': 'デコレーションブラシがありません。読み込む（.inkb / .sut）か、「新規」をクリックして追加してください。',
+  'No decoration brushes. Import (.inkb / .sut / .abr) or click New to add one.': 'デコレーションブラシがありません。読み込む（.inkb / .sut / .abr）か、「新規」をクリックして追加してください。',
   'Stabilizer Presets & Pull-String Mode': '手ブレ補正のプリセットと糸引きモード',
   'Pull': '糸引き',
   'Stabilizer Presets & Mode': '手ブレ補正のプリセットとモード',
@@ -1941,4 +1941,6 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Crosshair': '十字線',
   'Dot Min Radius': '点の最小半径',
   'Direction Tick': '方向マーク',
+  'Imported {count} brushes from "{name}"': '{name} から {count} 本のブラシを読み込みました',
+  'Imported {count} brushes from "{name}" into "{group}"': '{name} から {count} 本のブラシを「{group}」に読み込みました',
 };

@@ -29,7 +29,7 @@ import {
   saveRecentDocument,
 } from '../utils/recentDocumentsManager';
 import { enforceColorMode } from '../utils/colorUtils';
-import { importBrushFile, isSupportedBrushFileName } from '../utils/inkbBrushFormat';
+import { importBrushFiles, isSupportedBrushFileName } from '../utils/inkbBrushFormat';
 import { documentStore } from '../utils/documentStore';
 import {
   computeRecommendedSettings,
@@ -321,6 +321,7 @@ const OPEN_FILE_PICKER_TYPES = [
         '.lip',
         '.inkb',
         '.sut',
+        '.abr',
         '.sora',
       ],
       'image/png': ['.png'],
@@ -979,22 +980,32 @@ export function useDocumentLifecycle({
       if (isSupportedBrushFileName(file.name)) {
         try {
           uiStoreActions.setLoading(true, t('Importing Brush: {name}...', { name: file.name }));
-          const parsedBrush = await importBrushFile(file);
-          if (parsedBrush.importWarnings && parsedBrush.importWarnings.length > 0) {
-            const count = parsedBrush.importWarnings.length;
+          const importedBrushes = await importBrushFiles(file);
+          if (importedBrushes.length > 1) {
             showToast(
-              count === 1
-                ? t('Imported "{name}" (Notice: {notice})', {
-                    name: parsedBrush.name,
-                    notice: parsedBrush.importWarnings[0],
-                  })
-                : t('Imported "{name}" with {count} CSP import notices — check inspector', {
-                    name: parsedBrush.name,
-                    count,
-                  })
+              t('Imported {count} brushes from "{name}"', {
+                count: importedBrushes.length,
+                name: file.name,
+              })
             );
           } else {
-            showToast(t('Imported brush "{name}"', { name: parsedBrush.name }));
+            const parsedBrush = importedBrushes[0];
+            if (parsedBrush?.importWarnings && parsedBrush.importWarnings.length > 0) {
+              const count = parsedBrush.importWarnings.length;
+              showToast(
+                count === 1
+                  ? t('Imported "{name}" (Notice: {notice})', {
+                      name: parsedBrush.name,
+                      notice: parsedBrush.importWarnings[0],
+                    })
+                  : t('Imported "{name}" with {count} CSP import notices — check inspector', {
+                      name: parsedBrush.name,
+                      count,
+                    })
+              );
+            } else {
+              showToast(t('Imported brush "{name}"', { name: parsedBrush.name }));
+            }
           }
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : t('Failed to import brush file.');

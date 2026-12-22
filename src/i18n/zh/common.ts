@@ -407,4 +407,10 @@ export const ZH_COMMON: TranslationDictionary = {
   'Please set a valid number of drawings (1–100).': '请设置有效的练习张数（1–100）。',
   'Please set a valid time per drawing (at least 5 seconds).': '请设置有效的每张时间（至少 5 秒）。',
   'Please set a valid canvas size (16–8192 px).': '请设置有效的画布大小（16–8192 像素）。',
+  // ABR brush import errors
+  'Invalid ABR file: file is too small': '无效的 ABR 文件：文件过小',
+  'Unsupported ABR file: not a valid Photoshop brush library': '不支持的 ABR 文件：不是有效的 Photoshop 画笔库',
+  'No valid brushes found in ABR file': 'ABR 文件中未找到有效画笔',
+  'No brushes found in file': '文件中未找到画笔',
+  'Unsupported brush file format': '不支持的画笔文件格式',
 };

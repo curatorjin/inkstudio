@@ -9,7 +9,7 @@ export const ES_MENU: TranslationDictionary = {
 
   // File menu
   'New...': 'Nuevo...',
-  'Import Brush (.inkb, .sut)...': 'Importar pincel (.inkb, .sut)...',
+  'Import Brush (.inkb, .sut, .abr)...': 'Importar pincel (.inkb, .sut, .abr)...',
   'Importing Brush: {name}...': 'Importando pincel: {name}...',
   'Imported brush "{name}"': 'Pincel "{name}" importado',
   'Failed to import brush file.': 'No se pudo importar el archivo de pincel.',

@@ -9,7 +9,7 @@ export const ZH_MENU: TranslationDictionary = {
 
   // File menu
   'New...': '新建...',
-  'Import Brush (.inkb, .sut)...': '导入画笔 (.inkb, .sut)...',
+  'Import Brush (.inkb, .sut, .abr)...': '导入画笔 (.inkb, .sut, .abr)...',
   'Importing Brush: {name}...': '正在导入画笔：{name}...',
   'Imported brush "{name}"': '已导入画笔“{name}”',
   'Failed to import brush file.': '导入画笔文件失败。',

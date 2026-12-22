@@ -31,7 +31,7 @@ import {
 import {
   buildExportableBrush,
   exportBrushToInkbFile,
-  importBrushFile,
+  importBrushFiles,
 } from '../utils/inkbBrushFormat';
 import { getCachedCustomBrushes } from '../utils/brushStorage';
 import { DEFAULT_BRUSH_PRESET_ID } from '../utils/brushPresetManager';
@@ -341,18 +341,25 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
           },
           {
             id: 'file-import-brush',
-            label: t('Import Brush (.inkb, .sut)...'),
+            label: t('Import Brush (.inkb, .sut, .abr)...'),
             onClick: () => {
               const input = document.createElement('input');
               input.type = 'file';
-              input.accept = '.inkb,.sut';
+              input.accept = '.inkb,.sut,.abr';
               input.onchange = async () => {
                 const file = input.files?.[0];
                 if (file) {
                   try {
                     uiStoreActions.setLoading(true, t('Importing Brush: {name}...', { name: file.name }));
-                    const parsedBrush = await importBrushFile(file);
-                    showToast(t('Imported brush "{name}"', { name: parsedBrush.name }));
+                    const importedBrushes = await importBrushFiles(file);
+                    showToast(
+                      importedBrushes.length > 1
+                        ? t('Imported {count} brushes from "{name}"', {
+                            count: importedBrushes.length,
+                            name: file.name,
+                          })
+                        : t('Imported brush "{name}"', { name: importedBrushes[0].name })
+                    );
                   } catch (err: unknown) {
                     const msg =
                       err instanceof Error ? err.message : t('Failed to import brush file.');
