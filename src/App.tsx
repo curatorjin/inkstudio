@@ -87,6 +87,9 @@ import {
 } from './components/DocumentLifecycleManager';
 import { GlobalShortcutListener } from './components/GlobalShortcutListener';
 import { ModalHost } from './components/ModalHost';
+import { SketchPracticeModal } from './components/SketchPracticeModal';
+import { SketchPracticeOverlay } from './components/SketchPracticeOverlay';
+import { useSketchPractice } from './hooks/useSketchPractice';
 import { AppShell } from './components/AppShell';
 import { notifySplashAppReady, reportSplashProgress } from './utils/splashBridge';
 import { t, tc } from './i18n';
@@ -1159,6 +1162,12 @@ export function App() {
     resetZoomAndCenter: nav.resetZoomAndCenter,
     resetHistory: drawing.resetHistory,
     pushHistoryStep: drawing.pushHistoryStep,
+    showToast,
+  });
+
+  const sketchPractice = useSketchPractice({
+    handleCreateNewCanvas: docLifecycle.handleCreateNewCanvas,
+    forceCloseDocument: docLifecycle.handleForceCloseDocument,
     showToast,
   });
 
@@ -2292,6 +2301,7 @@ export function App() {
   // Memoized Top Menu Bar Sections (independent of brush size & color)
   const menuSections = useAppMenuSections({
     onOpenCollabModal: collab.setIsHostModalOpen,
+    onOpenSketchPractice: sketchPractice.openModal,
     hasOpenDocument,
     dimensions,
     layers: layerMgr.layers,
@@ -2647,6 +2657,8 @@ export function App() {
       isCollabReconnecting={collab.isReconnecting}
       collabPeerCount={collab.peers.length + 1}
       onOpenCollabModal={handleOpenCollabModal}
+      onOpenSketchPractice={sketchPractice.openModal}
+      isSketchPracticeActive={sketchPractice.isActive}
       collabRoomOverlayProps={collabRoomOverlayProps}
       handleTriggerOpenFile={docLifecycle.handleTriggerOpenFile}
       handleSelectWelcomeDocument={docLifecycle.handleSelectWelcomeDocument}
@@ -2845,6 +2857,22 @@ export function App() {
         handleForceCloseDocument={docLifecycle.handleForceCloseDocument}
         showToast={showToast}
       />
+
+      <SketchPracticeModal
+        isOpen={sketchPractice.isModalOpen}
+        initialSettings={sketchPractice.settings}
+        onClose={sketchPractice.closeModal}
+        onStart={sketchPractice.startPractice}
+      />
+
+      {sketchPractice.session && (
+        <SketchPracticeOverlay
+          session={sketchPractice.session}
+          remainingMs={sketchPractice.remainingMs}
+          onStop={sketchPractice.stopPractice}
+          onDismiss={sketchPractice.dismissPractice}
+        />
+      )}
     </AppShell>
   );
 }

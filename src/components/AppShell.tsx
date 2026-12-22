@@ -524,6 +524,8 @@ export interface AppShellProps {
   isCollabReconnecting?: boolean;
   collabPeerCount: number;
   onOpenCollabModal: () => void;
+  onOpenSketchPractice?: () => void;
+  isSketchPracticeActive?: boolean;
   collabRoomOverlayProps?: CollabRoomOverlayProps;
   // Welcome props
   handleTriggerOpenFile: () => void;
@@ -637,6 +639,8 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
     isCollabReconnecting,
     collabPeerCount,
     onOpenCollabModal,
+    onOpenSketchPractice,
+    isSketchPracticeActive,
     collabRoomOverlayProps,
     handleTriggerOpenFile,
     handleSelectWelcomeDocument,
@@ -1233,6 +1237,8 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
             isCollabReconnecting={isCollabReconnecting}
             collabPeerCount={collabPeerCount}
             onOpenCollabModal={onOpenCollabModal}
+            onOpenSketchPractice={onOpenSketchPractice}
+            isSketchPracticeActive={isSketchPracticeActive}
             isFocusMode={isFocusModeActive}
             onToggleFocusMode={handleToggleFocusMode}
             isAppearanceStudioOpen={isAppearanceStudioOpen}

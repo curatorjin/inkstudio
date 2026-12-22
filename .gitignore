@@ -39,3 +39,6 @@ dist-ssr
 
 # DXC shader compiler staged from the Windows SDK by src-tauri/build.rs
 /src-tauri/dxc/
+
+# Local installer builds
+InkStudio_*.exe

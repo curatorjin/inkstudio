@@ -73,6 +73,7 @@ import {
 export interface UseAppMenuSectionsParams {
   /** Opens the collaboration dialog; its top-bar button is optional, so the menu offers it too. */
   onOpenCollabModal?: (open: true) => void;
+  onOpenSketchPractice?: () => void;
   hasOpenDocument: boolean;
   dimensions: CanvasDimensions;
   layers: LayerItem[];
@@ -168,6 +169,7 @@ export interface UseAppMenuSectionsParams {
 export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSection[] {
   const {
     onOpenCollabModal,
+    onOpenSketchPractice,
     hasOpenDocument,
     dimensions,
     layers,
@@ -325,6 +327,11 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
             label: t('New...'),
             shortcut: sc('file.new'),
             onClick: () => uiStoreActions.setNewCanvasModalOpen(true),
+          },
+          {
+            id: 'file-sketch-practice',
+            label: t('Sketch Practice...'),
+            onClick: () => onOpenSketchPractice?.(),
           },
           {
             id: 'file-open',
@@ -2110,6 +2117,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
       hasOpenDocument,
       isAppearanceStudioOpen,
       onOpenCollabModal,
+      onOpenSketchPractice,
       isSymmetryActive,
       isTimelapseRecording,
       layers,

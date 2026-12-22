@@ -101,6 +101,11 @@ static AUTHORIZED_PATHS_PERSIST_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mut
 static AUTHORIZED_WRITE_PATHS: LazyLock<RwLock<HashSet<PathBuf>>> =
     LazyLock::new(|| RwLock::new(HashSet::new()));
 
+/// Directories explicitly authorized for sketch-practice PNG exports.
+/// Populated by `authorize_export_directory` (folder chosen/entered by the user in the UI).
+static AUTHORIZED_EXPORT_DIRS: LazyLock<RwLock<HashSet<PathBuf>>> =
+    LazyLock::new(|| RwLock::new(HashSet::new()));
+
 #[tauri::command]
 async fn start_collab_server(
     app: tauri::AppHandle,
@@ -543,6 +548,15 @@ async fn validate_write_path(
         .read()
         .map(|g| g.contains(&resolved))
         .unwrap_or(false);
+    let in_export_dir = resolved
+        .parent()
+        .map(|parent| {
+            AUTHORIZED_EXPORT_DIRS
+                .read()
+                .map(|g| g.iter().any(|dir| parent.starts_with(dir)))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
     let in_read_allowlist = if resolved.exists() {
         std::fs::canonicalize(&resolved)
             .map(|canon| is_path_authorized(&canon, allowed_dirs))
@@ -554,7 +568,7 @@ async fn validate_write_path(
             .unwrap_or(false)
     };
 
-    if !in_write_allowlist && !in_read_allowlist {
+    if !in_write_allowlist && !in_read_allowlist && !in_export_dir {
         return Err("Access denied: file is outside authorized InkStudio save paths".to_string());
     }
 
@@ -1181,6 +1195,67 @@ async fn native_pick_save_path(
         }
     }
     Ok(res)
+}
+
+#[tauri::command]
+async fn native_pick_folder(
+    initial_dir: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    {
+        tokio::task::spawn_blocking(move || {
+            let mut dialog = rfd::FileDialog::new();
+            if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                dialog = dialog.set_title(t);
+            }
+            if let Some(dir) = initial_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if Path::new(dir).is_dir() {
+                    dialog = dialog.set_directory(dir);
+                }
+            }
+            Ok(dialog
+                .pick_folder()
+                .map(|p| crate::file_open::normalize_display_path(&p)))
+        })
+        .await
+        .map_err(|e| format!("Folder dialog worker failed: {e}"))?
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (initial_dir, title);
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn authorize_export_directory(path: String) -> Result<String, String> {
+    if path.trim().is_empty() || path.contains('\0') {
+        return Err("Invalid export directory".to_string());
+    }
+    let dir = PathBuf::from(path.trim());
+    if !dir.is_absolute() {
+        return Err("Export directory must be an absolute path".to_string());
+    }
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("Cannot create export directory: {e}"))?;
+        let canonical = std::fs::canonicalize(&dir)
+            .map_err(|e| format!("Cannot resolve export directory: {e}"))?;
+        if !canonical.is_dir() {
+            return Err("Export path is not a directory".to_string());
+        }
+        if let Ok(mut guard) = AUTHORIZED_EXPORT_DIRS.write() {
+            guard.insert(canonical.clone());
+        }
+        Ok(crate::file_open::normalize_display_path(&canonical))
+    })
+    .await
+    .map_err(|e| format!("Export directory worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -3461,6 +3536,8 @@ pub fn run() {
             timelapse_capture_app_window,
             native_pick_open_path,
             native_pick_save_path,
+            native_pick_folder,
+            authorize_export_directory,
             native_save_file_with_dialog,
             parse_sut_sqlite,
             native_flate_compress,

@@ -12,6 +12,7 @@ import {
   Maximize2,
   Minimize2,
   Search,
+  Timer,
 } from 'lucide-react';
 import {
   CanvasDimensions,
@@ -75,6 +76,8 @@ export interface HeaderProps {
   isCollabReconnecting?: boolean;
   collabPeerCount?: number;
   onOpenCollabModal?: () => void;
+  onOpenSketchPractice?: () => void;
+  isSketchPracticeActive?: boolean;
   isAppearanceStudioOpen?: boolean;
   onToggleAppearanceStudio?: () => void;
   isFocusMode?: boolean;
@@ -117,6 +120,8 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   isCollabReconnecting = false,
   collabPeerCount = 1,
   onOpenCollabModal,
+  onOpenSketchPractice,
+  isSketchPracticeActive = false,
   isAppearanceStudioOpen = false,
   onToggleAppearanceStudio,
   isFocusMode = false,
@@ -487,6 +492,25 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             ) : (
               isCollabConnected && <span className="font-ui-mono tabular-nums text-[10px]">{collabPeerCount}</span>
             )}
+          </button>
+        )}
+
+        {/* Sketch Practice Button */}
+        {onOpenSketchPractice && (
+          <button
+            type="button"
+            data-testid="header-sketch-practice-btn"
+            onClick={onOpenSketchPractice}
+            aria-label={t('Sketch Practice')}
+            title={t('Sketch Practice')}
+            className={`h-6 px-1.5 rounded-ui-sm flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
+              isSketchPracticeActive
+                ? 'bg-ui-control-active text-ui-accent border border-ui-accent-border'
+                : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover'
+            }`}
+          >
+            <Timer className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">{t('Sketch Practice')}</span>
           </button>
         )}
 
