@@ -657,6 +657,44 @@ fn per_pen_pressure_use_pressure_false_and_curves_propagate_across_stamp_ribbon_
         high_dabs[0].color_rgba[3]
     );
 
+    // 1b. Master pressure on, size pressure disabled: width ignores pressure while opacity still responds
+    let mut opacity_only = NativeBrushConfig::default();
+    opacity_only.size = 30.0;
+    opacity_only.use_pressure = true;
+    opacity_only.min_size_factor = 0.0;
+    opacity_only.size_sensor = Some(CspSensorConfig {
+        use_pressure: false,
+        pressure_min: 0.0,
+        ..Default::default()
+    });
+    opacity_only.opacity_sensor = Some(CspSensorConfig {
+        use_pressure: true,
+        pressure_min: 0.0,
+        ..Default::default()
+    });
+    assert!(
+        !opacity_only.primary_size_pressure_enabled(),
+        "size pressure must be off when sizeSensor.usePressure is false"
+    );
+    let mut e_low = StrokeDabEmitter::new(opacity_only.clone(), 43, 1, 1.0);
+    let mut e_high = StrokeDabEmitter::new(opacity_only, 43, 1, 1.0);
+    let mut d_low = Vec::new();
+    let mut d_high = Vec::new();
+    e_low.emit_initial_point(&make_pt(10.0, 0.15, 30.0, 0.0), None, 0.0, &mut d_low);
+    e_high.emit_initial_point(&make_pt(10.0, 0.95, 30.0, 0.0), None, 0.0, &mut d_high);
+    assert!(
+        (d_low[0].pos_size[2] - d_high[0].pos_size[2]).abs() < 1e-4,
+        "Stamp size must ignore pressure when sizeSensor.usePressure is false: low={} vs high={}",
+        d_low[0].pos_size[2],
+        d_high[0].pos_size[2]
+    );
+    assert!(
+        d_high[0].color_rgba[3] > d_low[0].color_rgba[3] + 0.35,
+        "Opacity pressure must still work when size pressure is off: low={} vs high={}",
+        d_low[0].color_rgba[3],
+        d_high[0].color_rgba[3]
+    );
+
     // 2. Stamp emitter: per-pen pressure_curve falls back cleanly into opacity_sensor when sensor has no custom curve
     let mut op_soft = NativeBrushConfig::default();
     op_soft.size = 24.0;

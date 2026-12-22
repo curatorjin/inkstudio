@@ -119,6 +119,27 @@ describe('.sut fields reach the brush (real CSP column names)', () => {
     expect(brush.dynamics?.colorJitterEnabled ?? false).toBe(false);
   });
 
+  it('keeps master pressure enabled for size-off / opacity-on brushes (优动漫 CSP export)', async () => {
+    // Real effectors from a 优动漫/CSP-exported brush: size effector has no pressure source
+    // (header len 44, flags 0) while opacity effector enables pen pressure with a 3-point curve.
+    const SIZE_EFFECTOR_NO_PRESSURE =
+      '0000002c000000f00000000000000000000000640000000000000000000000000000000000000000000001f4';
+    const OPACITY_EFFECTOR_PRESSURE =
+      '0000002c000000f00000001000000000000000640000000000000000000000000000003c00000000000001f4' +
+      '0000000c0000000300000010000000000000000000000000000000003fd41d41d41d41d43fe541d41d41d41d' +
+      '3ff00000000000003ff0000000000000';
+    const brush = await parseSut({
+      BrushSizeEffector: hexBlob(SIZE_EFFECTOR_NO_PRESSURE),
+      BrushOpacityEffector: hexBlob(OPACITY_EFFECTOR_PRESSURE),
+    });
+    // Per-property pressure flags stay accurate
+    expect(brush.sizeSensor?.usePressure).toBe(false);
+    expect(brush.opacitySensor?.usePressure).toBe(true);
+    expect(brush.opacitySensor?.pressureCurve?.length).toBe(3);
+    // Master switch must be on so the engine applies the opacity pressure curve
+    expect(brush.usePressure).toBe(true);
+  });
+
   it('ribbon repeat method comes from the tip order of ribbon brushes', async () => {
     expect(ribbonRepeatModeFromOrder(0)).toBe('repeat');
     expect(ribbonRepeatModeFromOrder(1)).toBe('reverse');

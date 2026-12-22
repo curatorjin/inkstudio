@@ -2735,6 +2735,35 @@ export async function parseSutExtractedData(
     }
   }
 
+  // Global master pressure flag must stay ON when ANY property responds to pen pressure
+  // (e.g. 优动漫/CSP brushes with size pressure off but opacity/flow pressure on).
+  // The engine separately gates primary-size pressure via sizeSensor.usePressure.
+  const anySensorPressure = (sensor?: CspSensorConfig | null): boolean =>
+    Boolean(sensor?.usePressure);
+  const resolvedUsePressure =
+    usePressure ||
+    anySensorPressure(sizeSensor) ||
+    anySensorPressure(opacitySensor) ||
+    anySensorPressure(densitySensor) ||
+    anySensorPressure(intervalSensor) ||
+    anySensorPressure(textureDensitySensor) ||
+    anySensorPressure(thicknessSensor) ||
+    anySensorPressure(angleSensor) ||
+    anySensorPressure(amountOfPaintSensor) ||
+    anySensorPressure(densityOfPaintSensor) ||
+    anySensorPressure(colorStretchSensor) ||
+    anySensorPressure(dualAngleSensor) ||
+    anySensorPressure(spray?.sizeSensor) ||
+    anySensorPressure(spray?.densitySensor) ||
+    anySensorPressure(spray?.directionSensor) ||
+    anySensorPressure(dualSpray?.sizeSensor) ||
+    anySensorPressure(dualSpray?.densitySensor) ||
+    anySensorPressure(dualSpray?.directionSensor) ||
+    anySensorPressure(dynamics?.subColorMixSensor) ||
+    anySensorPressure(dynamics?.hueJitterSensor) ||
+    anySensorPressure(dynamics?.saturationJitterSensor) ||
+    anySensorPressure(dynamics?.luminanceJitterSensor);
+
   const uniqueId = `csp-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
 
   const dualBrushConfig: CspDualBrushConfig | undefined = dualBrush
@@ -2800,7 +2829,7 @@ export async function parseSutExtractedData(
     angleSensor,
     rotationRandomScale,
     antiAlias,
-    usePressure,
+    usePressure: resolvedUsePressure,
     useVelocity,
     useTilt,
     sizeSensor,

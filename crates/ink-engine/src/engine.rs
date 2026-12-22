@@ -2339,7 +2339,7 @@ impl EngineThreadState {
         let pipe_cfg = StrokePipelineConfig {
             base_size: stroke_brush.size,
             min_size_factor: stroke_brush.min_size_factor,
-            use_pressure: stroke_brush.use_pressure,
+            use_pressure: stroke_brush.primary_size_pressure_enabled(),
             pressure_curve_gamma: stroke_brush.pressure_curve_gamma,
             brush_pressure_lut: self.brush_pressure_lut.clone(),
             pressure_smoothing: stroke_brush.pressure_smoothing,

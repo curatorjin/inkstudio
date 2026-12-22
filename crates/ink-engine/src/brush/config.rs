@@ -1453,12 +1453,27 @@ impl NativeBrushConfig {
         })
     }
 
+    /// Whether the primary brush size (stroke width) responds to pen pressure.
+    /// `use_pressure` is the master pressure switch (enabled when any property uses pressure);
+    /// when a size effector/sensor is present, its own `use_pressure` flag decides whether size
+    /// pressure is active (e.g. CSP brushes with opacity-only pressure).
+    #[inline]
+    pub fn primary_size_pressure_enabled(&self) -> bool {
+        if !self.use_pressure {
+            return false;
+        }
+        match self.size_sensor.as_ref() {
+            Some(sensor) => sensor.use_pressure,
+            None => true,
+        }
+    }
+
     /// Pressure-driven pointed tips for line-art stamp brushes whose size follows pressure: the
     /// touchdown pressure ramps in over distance and the pen-up release is reshaped into a point
     /// (see `StrokePipelineConfig::natural_pressure_tips`). Brushes with their own Starting /
     /// Ending taper or speed flick taper keep those instead; paint simulations are left alone.
     pub fn natural_pressure_tips(&self) -> bool {
-        self.use_pressure
+        self.primary_size_pressure_enabled()
             && self.min_size_factor <= 0.25
             && !self.enable_flick_taper
             && !self.taper.as_ref().is_some_and(|t| t.is_active())
