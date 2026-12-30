@@ -12,7 +12,7 @@ import {
   Check,
   AlertTriangle,
   SlidersHorizontal,
-} from 'lucide-react';
+} from '../icons';
 import {
   AppSettings,
   DEFAULT_APP_SETTINGS,

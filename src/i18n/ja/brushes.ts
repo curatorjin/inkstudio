@@ -19,6 +19,7 @@ export const JA_BRUSHES: TranslationDictionary = {
   'renderMode::stamp': 'スタンプ',
   'renderMode::bristle-ribbon': '剛毛リボン',
   'renderMode::bristle-hybrid': '剛毛ハイブリッド',
+  'renderMode::oil-stamp': '油彩スタンプ',
 
   'bristleProfile::round': '丸筆',
   'bristleProfile::flat': '平筆',
@@ -34,9 +35,11 @@ export const JA_BRUSHES: TranslationDictionary = {
   'grainMap::Flow': 'ストローク追従',
   'textureMode::Compare': '濃度比較',
   'textureMode::Height': '高さ',
+  'textureMode::Height (Linear)': '高さ（リニア）',
   'textureMode::Outline': '輪郭',
   'dualBlend::Lin Burn': 'リニア焼込',
   'dualBlend::Col Burn': '焼込カラー',
+  'dualBlend::Col Burn (Solid)': '焼込カラー（濃部保持）',
 
   'mixingMode::Blend': '混色',
   'mixingMode::Running': '色延び',
@@ -84,6 +87,7 @@ export const JA_BRUSHES: TranslationDictionary = {
   'tool::eraser': '消しゴム',
   'tool::decoration': 'デコレーション',
   'tool::eyedropper': 'スポイト',
+  'tool::pipette': 'スポイト',
   'tool::hand': '手のひら',
   'tool::zoom': 'ズーム',
   'tool::rotate': '回転',
@@ -128,11 +132,11 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Imported / Custom': '読み込み・カスタム',
   Favorites: 'お気に入り',
   Eraser: '消しゴム',
-  'Standard Eraser Tool': '標準の消しゴムツール',
 
   // Badges
   'brushBadge::Sketch': 'スケッチ',
   Oil: '油彩',
+  Thick: '厚塗り',
   Dry: 'ドライ',
   Acrylic: 'アクリル',
   Knife: 'ナイフ',
@@ -228,7 +232,6 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Chiseled Multi-Tuft Hog-Bristle Filbert — Bold Impasto Ridges & Rich Directional Color Drag':
     'たっぷり絵具を含ませた剛毛フィルバート。力強い盛り上がり（マチエール）と豊かな色引きを再現します。',
 
-  'Dry Bristle Rake': 'ドライ剛毛レーキ',
   'Separated Organic Bristle Clusters — Expressive Dry Highlights, Cheek Scratches, Hair & Fabric Tooth':
     '毛先が割れたドライ剛毛ブラシ。ハイライトのかすれ、髪の流れ、布地の質感表現に活躍します。',
 
@@ -307,13 +310,56 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Translucent Watercolor Glaze with Wet Edge Rim & Pigment Settling into Cold-Press Valleys':
     '水彩境界と紙の凹みへの顔料沈殿（グラニュレーション）を再現する透明水彩ブラシです。',
 
-  'Dry Bristle Blender': 'ドライ剛毛ブレンダー',
-  'Zero-Load Physical Fan Bristle Blender — Pulls & Harmonizes Paint with Relief Grooves Intact':
-    '絵具量ゼロの物理扇筆ブレンダー。厚塗りの筆跡溝を残したまま絵具を引き延ばして調和させます。',
-
   'Soft Oil Pastel': 'ソフトオイルパステル',
   'Creamy Oil Pastel with Broad Stylus Tilt Shading & Crisp Coverage Across Rough Paper Peaks':
     'クリーミーなオイルパステル。傾きによる広い面塗りと粗い紙の凹凸への鮮やかな乗りが特徴です。',
+
+  // ===========================================================================
+  // 3a. Everyday Brushes & Erasers (11 Presets)
+  // ===========================================================================
+  'Maru Pen': '丸ペン',
+  'Extra-Fine Round Nib — Hairline Strokes for Hair, Eyelashes & Hatching':
+    '極細の丸ペン。髪の毛、まつ毛、カケアミなどの繊細な線に向いています。',
+
+  'Monoline Fineliner': '均一線ミリペン',
+  'Constant-Width Technical Liner — Panel Frames, Backgrounds & Mechanical Drawing':
+    '太さが変わらない製図用ペン。コマ枠、背景、メカの作画に向いています。',
+
+  'Fude Brush Pen': '筆ペン',
+  'Flexible Japanese Brush Pen — Dramatic Thick-to-Thin Lines With a Dry, Streaky Tail':
+    'しなやかな筆ペン。大きな太細の強弱と、かすれた払いを表現できます。',
+
+  'Soft Airbrush': 'ソフトエアブラシ',
+  'Smooth Airbrush — Gradual Buildup for Shadows, Glow & Gradients':
+    'なめらかなエアブラシ。影、発光、グラデーションを少しずつ重ねられます。',
+
+  'Hard Round': 'ハード円ブラシ',
+  'Crisp Round Brush — Pressure Controls Size':
+    '輪郭のはっきりした丸ブラシ。筆圧で太さが変わります。',
+
+  'Soft Round': 'ソフト円ブラシ',
+  'Soft-Edged Round Brush — Pressure Controls Opacity':
+    '輪郭の柔らかい丸ブラシ。筆圧で不透明度が変わります。',
+
+  'Flat Color / Cel Shading': 'ベタ塗り・アニメ塗り',
+  'Even, Fully Opaque Color — Base Fills & Crisp Anime Shadows':
+    'ムラのない完全不透明の塗り。下塗りやくっきりしたアニメ影に向いています。',
+
+  'Simple Blender': 'シンプルブレンダー',
+  'Clean Round Blender — Smooths Colors Together With No Texture & No Added Paint':
+    'クセのない丸いぼかしブラシ。質感も絵の具も加えずに色をなじませます。',
+
+  'Hard Eraser': 'ハード消しゴム',
+  'Crisp-Edged Eraser — Clean, Complete Removal':
+    '輪郭のはっきりした消しゴム。きれいに完全に消せます。',
+
+  'Soft Eraser': 'ソフト消しゴム',
+  'Feathered Eraser — Fades Edges & Shading, Pressure Controls Strength':
+    '輪郭の柔らかい消しゴム。端や陰影をぼかすように消し、筆圧で強さが変わります。',
+
+  'Kneaded Eraser': '練り消しゴム',
+  'Putty Eraser — Lifts Pencil Little by Little, Lighter With Every Pass':
+    '練り消し。なぞるたびに鉛筆の線を少しずつ薄くします。',
 
   // ===========================================================================
   // 3b. Pro & Blender Expanded Built-in Preset Brushes (28 New Presets)
@@ -426,7 +472,6 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Broken-Color Old Master Canvas Scumble — Mottled Stone Wash & Painterly Ground Patina':
     '古典画風のドライ擦り塗りブラシ。まだらな石壁ウォッシュや味わい深い下地マチエールを作れます。',
 
-  'Gilded Trowel Knife': '金箔トロウェルナイフ',
   'Pointed Diamond Trowel Blade — Crisp Metallic Impasto Scrapes & Sculptural Specular Flecks':
     'ひし形先端のトロウェルナイフ。鋭い金属調の厚塗り削りや彫刻的なハイライト表現に最適です。',
 
@@ -521,42 +566,12 @@ export const JA_BRUSHES: TranslationDictionary = {
     '扇状に広がる山羊毛スフマートモップ筆。硬い境界を古典絵画のような滑らかな肌と空気感へ溶け込ませます。',
 
   'Sculptural Impasto Oil': '厚塗りインパスト油彩',
-  'Creamy Alla-Prima Oil Impasto — Tactile 3D Bristle Ridges, Matte-Satin Sheen & Portrait Linen Tooth':
-    'クリーミーなアラプリマ厚塗り油彩。立体的な剛毛マチエール、落ち着いたサテン光沢、麻布の噛みつきを再現します。',
-
-  'Buttery Portrait Oil Filbert — Velvety Wet-Into-Wet Temperature Shifts & Soft Satin Bristle Flow':
-    'バターのように滑らかな人物用油彩フィルバート。暖色・寒色のウェット混色と柔らかな筆流れを実現します。',
-
-  'Stiff Separated Bristles — Crisp Parallel Tracks, Paint Exhaustion & Classical Linen Breakup':
-    '硬く分かれた剛毛の平行スジ、自然な絵具切れ、古典麻布のかすれを忠実に再現します。',
-
-  'Opaque Springy Flat Bristle Acrylic — Crisp Planar Edges, Low-Glare Satin Relief & Primed Panel Tooth':
-    '不透明でコシのあるアクリル平筆。シャープな面エッジ、抑えたサテン凹凸、パネル地の質感を両立します。',
-
-  'Broken Palette Knife': 'ブロークン・パレットナイフ',
-  'Sharp-Edged Painting Knife — Clean Impasto Ridges, Painterly Edge Break & Tactile Satin Scrape':
-    '鋭いエッジのペインティングナイフ。潔い厚塗りエッジ、絵画的なかすれ、立体的な削り塗りに最適です。',
-
-  'Smooth Matte Opaque Gouache — Gentle Wet Reactivation & Velvety Primed Panel Finish':
-    '滑らかで不透明なマットガッシュ。柔らかな再溶解と下地パネル上のベルベット質感を備えます。',
 
   'Granulating Watercolor Bloom': '分離水彩ブルーム',
-  'Translucent Watercolor Bloom — Delicate Wet-Edge Rim & Organic Pigment Settling into Cold-Press Valleys':
-    '繊細な水彩境界と中目水彩紙の凹みに顔料が沈殿する自然なグラニュレーションを再現します。',
 
   'Woven-Canvas Oil Pastel': 'キャンバス・オイルパステル',
   'Creamy Artist Oil Pastel — Rich Toothy Drag Across Woven Portrait Linen with Broad Tilt Shading':
     'クリーミーな画用オイルパステル。麻布の織り目を捉える豊かな質感と傾きによる面塗りが可能です。',
-
-  'Alla-Prima Hog Flat': 'アラプリマ豚毛平筆',
-  'Broad Chiseled Alla-Prima Hog Flat — Bold Matte-Satin Oil Planes & Tactile Canvas Weave':
-    '幅広カットの豚毛平筆。大胆なマットサテン調の油彩面とキャンバス織り目の手触りを表現します。',
-
-  'Velvety Zero-Gloss Casein Illustration Paint — Opaque Creamy Coverage & Primed Panel Scumble':
-    '艶消しのベルベット調カゼイン絵具。不透明でクリーミーな発色とパネル地の擦れ塗りが特徴です。',
-
-  'Pointed Diamond Trowel Blade — Sculptural Impasto Ridges & Tasteful Satin Highlight Scrapes':
-    'ひし形先端のトロウェルナイフ。立体的な厚塗り盛り上げと上品なサテンハイライトの削り入れに最適です。',
 
   'Organic Sponge Stipple': '海綿スポンジ点描',
   'Porous Natural Sea-Sponge Stipple — Organic Foliage, Skin Texture, Mottled Washes & Patina':
@@ -669,14 +684,9 @@ export const JA_BRUSHES: TranslationDictionary = {
     '幅広の豚毛平筆。力強い3D油彩のマチエールとシャープな筆跡エッジで面を一気に構成できます。',
 
   'Splayed Bristle Fan': '広がり剛毛ファン筆',
-  'Wide Splayed Physical Fan Brush — Organic Foliage, Pine Needles, Grass & Expressive Hair Sweeps':
-    '毛先が広がった物理ファンブラシ。木の葉、針葉、草むら、大胆な髪の動きの表現に活躍します。',
 
   'Sumi Ink Wash': '水墨ウォッシュ',
-  'Fluid East Asian Sumi Bristle — Rich Wet-Edge Paper Bloom with Dry Flying-White Exhaustion':
-    '瑞々しい東洋墨筆。紙への豊かなにじみと、筆速・絵具切れによる飛白（かすれ）を再現します。',
 
-  'Matte Casein & Tempera': 'マットカゼイン＆テンペラ',
   'Velvety Zero-Gloss Casein Illustration Paint — Opaque Creamy Coverage & Dry Gesso Scumble':
     '艶消しのカゼイン・テンペラ絵具。不透明でクリーミーな発色とドライなジェッソかすれが魅力です。',
 
@@ -912,15 +922,14 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Sub Tool Shortcut': 'サブツールショートカット',
   'Sub Tool options for {name} (move group, shortcut, export)':
     '「{name}」のサブツール設定（グループ移動・ショートカット・書き出し）',
-  '+ Group': '+ グループ',
   '+ Add Sub Tools': '+ サブツールを追加',
   '+ Create New Group': '+ 新規グループを作成',
   'New Group': '新規グループ',
   'New Group with Brush...': 'ブラシ付きで新規グループ作成...',
   'Custom Group {n}': 'カスタムグループ {n}',
   'Create Custom Sub Tool Group': 'カスタムサブツールグループを作成',
-  'Create Custom Sub Tool Group (click or drag any brush here)':
-    'カスタムサブツールグループを作成（クリック、またはブラシをドラッグ）',
+  'Create Custom Sub Tool Group (click or Ctrl+drag any brush here)':
+    'カスタムサブツールグループを作成（クリック、またはブラシをCtrl+ドラッグ）',
   'Created Sub Tool group "{name}"': 'サブツールグループ「{name}」を作成しました',
   'Created "{group}" with "{brush}"': '「{brush}」を含むグループ「{group}」を作成しました',
   'Rename Group': 'グループ名を変更',
@@ -934,6 +943,22 @@ export const JA_BRUSHES: TranslationDictionary = {
     '含まれる1個のサブツールは元のセクションに安全に戻されます。',
   'Its {count} sub tools will safely return to their default sections.':
     '含まれる{count}個のサブツールは元のセクションに安全に戻されます。',
+  'Delete Group and Brushes':
+    'グループとブラシを削除',
+  'Delete group "{name}" together with its brushes ({count})?':
+    'グループ「{name}」をブラシ（{count}個）ごと削除しますか？',
+  'This permanently removes the brushes from your library and cannot be undone. Default brushes return to their sections.':
+    'ブラシはライブラリから完全に削除され、元に戻せません。初期ブラシは元のセクションに戻ります。',
+  'Its brushes are kept, and imported ones move to "Imported". To remove them too, use "Delete Group and Brushes".':
+    'ブラシは削除されず、読み込んだブラシは「読み込み」に移動します。ブラシも削除するには「グループとブラシを削除」を使ってください。',
+  'Delete All Imported Brushes':
+    '読み込んだブラシをすべて削除',
+  'Delete all brushes in "Imported" ({count})?':
+    '「読み込み」のブラシ（{count}個）をすべて削除しますか？',
+  'This permanently removes them from your library and cannot be undone. Brushes in other groups are not affected.':
+    'ライブラリから完全に削除され、元に戻せません。ほかのグループのブラシには影響しません。',
+  'Deleted brushes: {count}':
+    '削除したブラシ: {count}個',
   'Cancel creating group': 'グループ作成をキャンセル',
   'Group Shortcut': 'グループショートカット',
   'Group Tag Color': 'グループタグカラー',
@@ -950,26 +975,26 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Returned "{name}" to default section': '「{name}」を元のセクションに戻しました',
   'Add or manage brushes in "{name}"': '「{name}」のブラシを追加・管理',
   'Assign brushes to “{name}”': '「{name}」にブラシを割り当て',
-  'Drag any brush here or add sub tools':
-    'ここにブラシをドラッグするか、サブツールを追加してください',
-  'Drag any brush here to add to {label}':
-    'ここにブラシをドラッグして「{label}」に追加',
+  'Ctrl+drag any brush here or add sub tools':
+    'ここにブラシをCtrl+ドラッグするか、サブツールを追加してください',
+  'Ctrl+drag any brush here to add to {label}':
+    'ここにブラシをCtrl+ドラッグして「{label}」に追加',
   'Show all Sub Tool groups': 'すべてのサブツールグループを表示',
   'Show all Decoration sub tools': 'すべてのデコレーションサブツールを表示',
-  '{label} sub tools — Drag any brush here to move it into {label}':
-    '{label}のサブツール — ブラシをドラッグして「{label}」に移動',
-  '{label} decoration brushes — Drag any brush here to move it into {label}':
-    '{label}のデコレーションブラシ — ブラシをドラッグして「{label}」に移動',
-  'Imported & custom brushes — Drag any brush here to move it into Imported':
-    '読み込み・カスタムブラシ — ブラシをドラッグして「読み込み」に移動',
+  '{label} sub tools{shortcut} — Ctrl+drag any brush here to move it into {label}, right-click to set a shortcut':
+    '{label}のサブツール{shortcut} — ブラシをCtrl+ドラッグして「{label}」に移動、右クリックでショートカットを設定',
+  '{label} decoration brushes — Ctrl+drag any brush here to move it into {label}':
+    '{label}のデコレーションブラシ — ブラシをCtrl+ドラッグして「{label}」に移動',
+  'Imported & custom brushes — Ctrl+drag any brush here to move it into Imported':
+    '読み込み・カスタムブラシ — ブラシをCtrl+ドラッグして「読み込み」に移動',
   '{name} (double-click to rename, right-click for options)':
     '{name}（ダブルクリックで名前変更・右クリックでオプション）',
-  '{name}{shortcut} — Drag brushes here or right-click for options':
-    '{name}{shortcut} — ブラシをドラッグ、または右クリックでオプション',
-  '{name} — {desc}{shortcut} · Drag to move or reorder':
-    '{name} — {desc}{shortcut} · ドラッグで移動・並び替え',
-  '{name}{shortcut} · Drag to move or reorder':
-    '{name}{shortcut} · ドラッグで移動・並び替え',
+  '{name}{shortcut} — Ctrl+drag brushes here or right-click for options':
+    '{name}{shortcut} — ブラシをCtrl+ドラッグ、または右クリックでオプション',
+  '{name} — {desc}{shortcut} · Ctrl+drag to move or reorder':
+    '{name} — {desc}{shortcut} · Ctrl+ドラッグで移動・並び替え',
+  '{name}{shortcut} · Ctrl+drag to move or reorder':
+    '{name}{shortcut} · Ctrl+ドラッグで移動・並び替え',
   'Reorder (before)': '並び替え（前へ）',
   'Reorder (after)': '並び替え（後ろへ）',
   '{badge} brush': '{badge}ブラシ',
@@ -990,14 +1015,24 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Reset brush to default': 'ブラシを初期設定に戻す',
   'Brush reset to default': 'ブラシを初期設定に戻しました',
   'Delete Brush': 'ブラシを削除',
-  'Delete brush': 'ブラシを削除',
   'Are you sure you want to delete this brush?': 'このブラシを削除してもよろしいですか？',
   'This permanently removes the brush from your library and cannot be undone.':
     'ライブラリから完全に削除されます。この操作は元に戻せません。',
+  'Delete Selected Brushes': '選択したブラシを削除',
+  'Delete the selected brushes ({count})?': '選択したブラシ（{count} 個）を削除しますか？',
+  'Your own and imported brushes ({count}) are removed permanently. This cannot be undone.':
+    '自作・読み込んだブラシ（{count} 個）は完全に削除されます。この操作は元に戻せません。',
+  'Selected: {count}': '選択中: {count}',
+  'Cancel Brush Selection (Esc)': 'ブラシの選択を解除 (Esc)',
+  'Select Several Brushes': '複数のブラシを選択',
+  'Ctrl+click or Shift+click brushes to select several':
+    'Ctrl+クリックまたは Shift+クリックで複数のブラシを選択',
+  "Don't ask again until Ink Studio is restarted": 'Ink Studio を再起動するまで確認しない',
+  'Never ask again (can be turned back on in Settings)': '今後確認しない（設定で元に戻せます）',
   'Import Brush': 'ブラシを読み込み',
   'Import Brush...': 'ブラシを読み込み...',
-  'Import Brush (.inkb, .sut, .abr)': 'ブラシを読み込み (.inkb, .sut, .abr)',
-  'Drop .inkb / .sut / .abr': '.inkb / .sut / .abr をドロップ',
+  'Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)': 'ブラシを読み込み (.inkb, .sut, .sutg, .mokobrushes, .abr)',
+  'Drop .inkb / .sut / .sutg / .mokobrushes / .abr': '.inkb / .sut / .sutg / .mokobrushes / .abr をドロップ',
   'Importing...': '読み込み中...',
   'Import failed': '読み込みに失敗しました',
   'Brush Import Failed': 'ブラシの読み込みに失敗しました',
@@ -1006,6 +1041,11 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Imported custom brush': 'カスタムブラシを読み込みました',
   'Imported "{name}"': '「{name}」を読み込みました',
   'Imported brush "{name}"': 'ブラシ「{name}」を読み込みました',
+  'This is not a Moko brush file.': 'Mokoのブラシファイルではありません。',
+  'No brushes were found in this file.': 'このファイルにブラシが見つかりませんでした。',
+  'Imported {count} brushes into "{group}"': '{count} 個のブラシを「{group}」に読み込みました',
+  'Imported {count} brushes into "{group}" ({skipped} other tools skipped)':
+    '{count} 個のブラシを「{group}」に読み込みました（他のツール {skipped} 個はスキップ）',
   'Imported "{name}" into "{group}"': '「{name}」を「{group}」に読み込みました',
   'Imported "{name}" (Notice: {notice})': '「{name}」を読み込みました（注意: {notice}）',
   'Imported "{name}" with {count} CSP import notices':
@@ -1019,7 +1059,6 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Export .inkb': '.inkb 書き出し',
   'Export Brush (.inkb)': 'ブラシを書き出し (.inkb)',
   'Export Active Brush (.inkb)': '選択中のブラシを書き出し (.inkb)',
-  'Export {name} (.inkb)': '「{name}」を書き出し (.inkb)',
   'Exported {fileName}': '{fileName} を書き出しました',
   'Export failed': '書き出しに失敗しました',
   'Brush Export Failed': 'ブラシの書き出しに失敗しました',
@@ -1222,6 +1261,7 @@ export const JA_BRUSHES: TranslationDictionary = {
   Stamp: 'スタンプ',
   'Bristle Ribbon': '剛毛リボン',
   'Bristle Hybrid': '剛毛ハイブリッド',
+  'Oil Stamp': '油彩スタンプ',
   'Primary Tip Shape': 'メインブラシ先端',
   'Upload Tip': '先端を読み込み',
   'Use Rake Tip': 'レーキ先端を使用',
@@ -1257,6 +1297,9 @@ export const JA_BRUSHES: TranslationDictionary = {
     '描画方向に合わせてブラシカーソルを回転表示します',
   'Rotate the brush cursor silhouette as you move to track brush direction':
     'ブラシの進行方向に合わせてカーソル輪郭を回転表示します',
+  'Hide cursor': 'カーソルを隠す',
+  'Show no cursor over the canvas with this brush. Useful on screen tablets':
+    'このブラシの使用中はキャンバス上にカーソルを表示しません。液晶タブレットに便利です',
   'Flip Horizontal': '左右反転',
   'Flip Vertical': '上下反転',
   'Flip H': '左右反転',
@@ -1452,7 +1495,9 @@ export const JA_BRUSHES: TranslationDictionary = {
   Studio: 'スタジオ',
   Stab: '補正',
   Stabilization: '手ブレ補正',
-  'Stabilization & Stroke': '手ブレ補正・ストローク',
+  'Steadies the line while you draw. 0 turns it off, except in Pull-String mode (status bar).':
+    '描画中の線のブレを補正します。0でオフになります(ステータスバーの糸引き補正モードを除く)。',
+  Stroke: 'ストローク',
   'Brush Tip': 'ブラシ先端',
   'Texture & Spray': '紙質・散布効果',
   'Dynamics & Jitter': '筆圧・ジッター',
@@ -1535,22 +1580,29 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Brush over outlines and tight corners to fill only tiny enclosed unfilled pixels. Press [ / ] to resize, Esc to cancel.':
     '線の際や細かい角をなぞると、小さな塗り残しだけを埋めます。[ / ] でサイズ変更、Esc でキャンセル。',
 
+  // Easy Fill Brush
+  'Easy Fill Brush': 'かんたん塗りブラシ',
+  Hatching: 'ハッチング',
+  'Ignore Hatching': 'ハッチングを無視',
+  'Brush over lineart to fill every area the stroke crosses': '線画の上をなぞり、通った領域をすべて塗りつぶします',
+  'Hatching and texture lines up to this wide do not stop the fill. 0 turns it off':
+    'この幅までのハッチングや質感の線では塗りが止まりません。0 でオフ',
+  'Brush across the areas you want to fill. Each one is filled up to its outline when you release. Press [ / ] to resize, Esc to cancel.':
+    '塗りたい領域をなぞってください。離すと、それぞれが輪郭線まで塗りつぶされます。[ / ] でサイズ変更、Esc でキャンセル。',
+
   // Selection Tools
   Rect: '長方形',
   Lasso: '投げなわ',
   Wand: '自動選択',
   Erase: '消去',
+  'Selection Mode': '選択モード',
+  'New selection': '新規選択',
+  'Add to selection': '選択範囲を追加',
+  'Subtract from selection': '選択範囲から削除',
+  'Intersect with selection': '現在の選択範囲との共通部分',
   Contiguous: '隣接ピクセル',
   'Wand Refer Mode': '自動選択の参照元',
-  'Refer: All': '参照: すべて',
-  'Refer: Active': '参照: 編集層',
   Ref: '参照',
-  'Expand +5px': '拡張 +5px',
-  'Expand 5px': '5px 拡張',
-  'Expand Selection by 5px': '選択範囲を 5px 拡張',
-  'Contract 5px': '5px 縮小',
-  'Feather 5px': '5px ぼかし',
-  'Feather Selection (5px)': '選択範囲の境界をぼかす (5px)',
   'Cut Selection (Ctrl+X)': '選択範囲を切り取り (Ctrl+X)',
   'Copy Selection (Ctrl+C)': '選択範囲をコピー (Ctrl+C)',
   'Paste to New Layer (Ctrl+V)': '新規レイヤーに貼り付け (Ctrl+V)',
@@ -1558,7 +1610,6 @@ export const JA_BRUSHES: TranslationDictionary = {
     '選択範囲を新規レイヤーへ移動 (Ctrl+Shift+J)',
   'Move to New Layer': '新規レイヤーへ移動',
   'Delete Selected Section (Del)': '選択範囲内を消去 (Del)',
-  'Delete Section': '選択部分を削除',
   'Delete Outside Selected Section': '選択範囲外を消去',
   'Delete Outside': '選択範囲外を削除',
   'Invert Selection': '選択範囲を反転',
@@ -1771,10 +1822,24 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Divide Method': '分割方法',
   'Divide Frame Border (Same Folder)': 'コマ枠を分割（同一フォルダー）',
   'Divide Frame Folder (2 Folders)': 'コマ枠フォルダーを分割（2フォルダー）',
+  'Hold Shift to keep the dividing line straight (15° steps).':
+    'Shiftキーを押すと、分割線の角度を15°単位で固定できます。',
   'Border Width': '枠線の幅',
   'Vert Gutter': '縦の間隔',
   'Horiz Gutter': '横の間隔',
   'Frame Background': 'コマの背景',
+  'Move Panel Corner': 'コマの角を移動',
+  'Move Panel Edge': 'コマの辺を移動',
+  'Move Panel': 'コマを移動',
+  'Extend Panel': 'コマを広げる',
+  'Change Panel Style': 'コマのスタイルを変更',
+  'Delete Panel': 'コマを削除',
+  'A frame folder needs at least one panel. Delete the folder instead.':
+    'コマ枠フォルダーには1つ以上のコマが必要です。フォルダーを削除してください。',
+  'Border Color': '枠線の色',
+  'Panel Fill': 'コマの塗り',
+  'Click a panel to select it. Drag its edges, corners or inside; click a yellow triangle to extend it to the next panel or the page edge.':
+    'コマをクリックして選択します。辺・角・内側をドラッグして編集し、黄色の三角をクリックすると隣のコマまたはページ端まで広げます。',
   Empty: '項目なし',
 
   Border: '枠線',
@@ -1884,8 +1949,8 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Your custom brushes and groups will not be affected.':
     'カスタムブラシやグループには影響しません。',
   'Restored default brushes': 'デフォルトブラシを復元しました',
-  'No brushes available. Import (.inkb / .sut / .abr), click New, or restore default brushes.':
-    '利用可能なブラシがありません。インポート（.inkb / .sut / .abr）、新規作成、またはデフォルトブラシを復元してください。',
+  'No brushes available. Import (.inkb / .sut / .sutg / .mokobrushes / .abr), click New, or restore default brushes.':
+    '利用可能なブラシがありません。インポート（.inkb / .sut / .sutg / .mokobrushes / .abr）、新規作成、またはデフォルトブラシを復元してください。',
   // Liquify targets & Brush Studio tip library
   'Liquify Target Layers': 'ゆがみの対象レイヤー',
   'Which layers Liquify warps': 'ゆがみをかけるレイヤー',
@@ -1903,6 +1968,9 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Dots': 'ドット',
   'Sampled': 'サンプル',
   'Delete tip {name}': '先端「{name}」を削除',
+  'Rename tip {name}': '先端「{name}」の名前を変更',
+  'selection::Expand': '拡張',
+  'selection::Contract': '縮小',
   'Import an image as a tip': '画像を先端として読み込む',
   'Capture from Canvas': 'キャンバスから取り込む',
   'Drag a box over your canvas and use it as the tip': 'キャンバス上を矩形で囲み、その部分を先端にします',
@@ -1925,7 +1993,7 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Live': 'ライブ',
   'Show Sample S-Curve Stroke': 'S字のサンプルストロークを表示',
   'New Brush': '新規ブラシ',
-  'No decoration brushes. Import (.inkb / .sut / .abr) or click New to add one.': 'デコレーションブラシがありません。読み込む（.inkb / .sut / .abr）か、「新規」をクリックして追加してください。',
+  'No decoration brushes. Import (.inkb / .sut / .sutg / .mokobrushes / .abr) or click New to add one.': 'デコレーションブラシがありません。読み込む（.inkb / .sut / .sutg / .mokobrushes / .abr）か、「新規」をクリックして追加してください。',
   'Stabilizer Presets & Pull-String Mode': '手ブレ補正のプリセットと糸引きモード',
   'Pull': '糸引き',
   'Stabilizer Presets & Mode': '手ブレ補正のプリセットとモード',
@@ -1947,4 +2015,227 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Stabilizer Sketch': 'スケッチ',
   'Stabilizer Ink': 'ペン入れ',
   'Stabilizer Precision': '精密',
+
+  // Natural Paint, rebuilt set
+  'Loaded hog filbert: deep bristle grooves, streaky wet color and a dry linen tail':
+    '絵具をたっぷり含んだ豚毛フィルバート。深い毛溝、筋の残る濡れ色、リネンにかすれる筆終わり',
+  'Smooth Thick Paint': 'なめらか厚塗り',
+  'Buttery paint with a soft raised rim and gentle lumps instead of hard bristle lines':
+    '硬い毛筋の代わりに、柔らかく盛り上がった縁とゆるやかな凹凸が残るバターのような絵具',
+  'Soft portrait filbert: picks up wet color as it goes and melts edges together':
+    '肖像向けの柔らかいフィルバート。濡れた色を拾いながら境目を溶かし合わせます',
+  'Hog Flat Edge': '豚毛平筆エッジ',
+  'Wide flat hog brush: thick paint rails on both edges, thin streaked paint in the middle':
+    '幅広の豚毛平筆。両端に厚い絵具の縁、中央は薄く筋の残る塗り',
+  'Variable Rake': '可変レーキ',
+  'Separate stiff tufts that draw parallel lines, wider or finer with pressure':
+    '離れた硬い毛束が平行線を描き、筆圧で太さが変わります',
+  'Fan of fine hairs for grass, foliage, fur and soft broken texture':
+    '草、葉、毛皮、柔らかくかすれた質感のための細い毛のファン筆',
+  'Soft Sable Round': 'ソフトセーブル丸筆',
+  'Pointed sable round for details: thin at a light touch, full and silky when pressed':
+    '細部用の先の尖ったセーブル丸筆。軽く触れれば細く、押せばふっくら滑らか',
+  'Opaque flat acrylic: clean color, crisp ridges, hardly mixes with what is below':
+    '不透明な平筆アクリル。澄んだ色とくっきりした稜線で、下の色とほとんど混ざりません',
+  'Steel blade: smooth slabs of paint, sharp ridges and broken scrapes over the weave':
+    '鋼の刃。滑らかな絵具の面、鋭い稜線、織り目にかすれる削り跡',
+  'Flat matte gouache with a soft dry edge and a faint brush mark':
+    '柔らかい乾いた縁とかすかな筆跡が残る、つや消しのフラットなガッシュ',
+  'Wet transparent wash: paint gathers at the rim and settles into the cold-press paper':
+    '濡れた透明なウォッシュ。絵具が縁に溜まり、コールドプレス紙の目に沈みます',
+  'Soft ink brush: wet dark body that dries into flying-white streaks':
+    '柔らかい墨筆。濡れた濃い線が乾いて飛白の筋になります',
+  'Bristle Blender': '剛毛ブレンダー',
+  'Clean dry bristles that drag wet colors into each other and leave fine brush marks':
+    'きれいな乾いた剛毛が濡れた色同士を引き込み、細かな筆跡を残します',
+  'Soft Mop Blender': 'ソフトモップブレンダー',
+  'Fluffy mop for smooth skin, sky and fog: melts edges and brush marks away':
+    '肌、空、霧のためのふわふわのモップ。境目と筆跡を溶かします',
+  'Fan Blender': 'ファンブレンダー',
+  'Light fan that feathers one color over another in thin hair strokes':
+    '軽いファン筆で、細い毛筋を重ねて色を別の色へぼかします',
+  'Finger Smudge': '指ぼかし',
+  'Pushes paint like a fingertip: short soft pulls with a small rim of moved paint':
+    '指先のように絵具を押し動かします。短く柔らかな伸びと、わずかに寄った絵具の縁',
+  'Knife Scraper': 'ナイフスクレーパー',
+  'Pulls wet paint in long marbled bands, like the side of a palette knife':
+    'パレットナイフの側面のように、濡れた絵具を長いマーブル状の帯に引き伸ばします',
+  'Fine Hairs': '細い毛',
+  'Paint Body': '絵具のまとまり',
+  'Paint Streaks': '絵具の筋',
+
+  // Brush pack (brushPack.ts)
+  'brushCategory::watercolor': '水彩',
+  'brushCategory::texture': 'テクスチャ',
+  'Marker': 'マーカー',
+  'Nature': '自然',
+  'Trim': '飾り',
+  'Jewelry': 'アクセサリー',
+  'Fabric': '布',
+  'Magic': '魔法',
+  'Romance': 'ロマンス',
+  'Weather': '天気',
+  'Party': 'パーティー',
+  'Hard Square': 'ハード角筆',
+  'Plain square brush with a clean edge and pressure opacity, for blocking in, planes and buildings': '縁のきれいな四角いブラシ。筆圧で不透明度が変わり、下塗り、面、建物に',
+  'Concept Chalk': 'コンセプトチョーク',
+  'Square chalk for concept art: solid matte planes when pressed, dry grainy edges at a light touch': 'コンセプトアート用の角チョーク。強く押すとマットな面、軽く触れると乾いた粒子の縁に',
+  'Wide Concept Chalk': '幅広コンセプトチョーク',
+  'Broad side of the chalk, turns with the stroke: big rough shapes, skies, rocks and backgrounds': 'チョークの側面。線の向きに回り、大きく荒い形、空、岩、背景に',
+  'Textured Round': 'テクスチャ丸筆',
+  'Round brush with a rough edge and soft build-up: draws, shades and blends out with pressure alone': '縁のざらついた丸筆。やわらかく重なり、筆圧だけで描く、陰をつける、ぼかすができます',
+  'Oil Pastel': 'オイルパステル',
+  'Creamy pastel stick that drags the color below and leaves a waxy, slightly broken edge': '下の色を引きずるクリーミーなパステル。ワックス質で少し欠けた縁が残ります',
+  'Soft creamy round that melts into the color below, for skin, petals and smooth form': '下の色に溶け込むやわらかな丸筆。肌、花びら、なめらかな形に',
+  'Canvas Scumble': 'キャンバス・スカンブル',
+  'Dry oil rubbed over linen: broken color for old-master backgrounds, cloth and worn surfaces': '麻布にこすった乾いた油彩。古典風の背景、布、すり減った面に',
+  'Atmospheric Grain': '大気グレイン',
+  'Soft dusty cloud of grain for skies, mist and painterly shading': 'やわらかな粒子の雲。空、霧、絵画的な陰影に',
+  'Firm finger smudge that pulls paint a long way, for hair, mist and soft trails': '絵具を長く引く指ぼかし。髪、霧、やわらかな軌跡に',
+  'Watercolor': '水彩',
+  'Colored Pencil': '色鉛筆',
+  'Ballpoint Pen': 'ボールペン',
+  'Wax Crayon': 'クレヨン',
+  'Graphite Shader': 'グラファイトシェーダー',
+  'Painter\'s Round': 'ペインター丸筆',
+  'Anime Soft Shade': 'アニメ塗りソフト影',
+  'Mixes with the color below and keeps a clean edge, for skin and cloth in anime coloring': '下の色となじみつつ縁はきれい。アニメ塗りの肌や布に',
+  'Grain Airbrush': '粒子エアブラシ',
+  'Airbrush that fades into fine grain, for the popular noisy shading and gradients': '細かい粒子になって消えるエアブラシ。ノイズ感のある影やグラデーションに',
+  'Flyaway Hair': '後れ毛',
+  'Loose single hairs for highlights, lashes, whiskers and the outline of a hairstyle': 'ばらけた一本毛。ハイライト、まつ毛、ひげ、髪の輪郭に',
+  'Animal Fur': '動物の毛並み',
+  'Brush Marker': '筆マーカー',
+  'Watercolor Round': '水彩丸筆',
+  'Wet-in-Wet Bloom': 'ウェットインウェット',
+  'Dry Watercolor': 'ドライ水彩',
+  'Little water on rough paper: sparkling broken strokes for water, bark and grass': '粗い紙に水少なめ。水面、樹皮、草にきらめくかすれ',
+  'Diluted Ink Wash': '薄墨ウォッシュ',
+  'Halftone Dots': '網点',
+  'Comic dots painted by hand: press harder for bigger dots, overlapping strokes always line up': '手描きできるコミックの網点。強く描くと点が大きくなり、重ねても必ずそろう',
+  'Halftone Lines': '万線トーン',
+  'Slanted comic lines that get thicker with pressure': '筆圧で太くなる斜めの線トーン',
+  'Auto Crosshatch': '自動クロスハッチ',
+  'Natural Sponge': '天然スポンジ',
+  'Concrete & Grunge': 'コンクリートと汚れ',
+  'Canvas Rub': 'キャンバスこすり',
+  'Rubs the weave of rough canvas into the picture': '粗いキャンバスの織り目を絵に写し取る',
+  'Surface Scratches': '引っかき傷',
+  'Stipple Dots': '点描ドット',
+  'Spray of round ink dots; press harder for more of them': '丸いインクの点を散らす。強く描くと数が増える',
+  'Ink Splatter': 'インク飛沫',
+  'Falling Leaves': '舞う葉',
+  'Tree Foliage': '樹木の葉',
+  'Pine Forest': '針葉樹の森',
+  'Meadow Flowers': '野の花',
+  'Ivy Vine': 'アイビーのつる',
+  'Soft Clouds': 'やわらかい雲',
+  'Anime Cumulus': 'アニメの入道雲',
+  'Starry Sky': '星空',
+  'Stitches': 'ステッチ',
+  'Metal Chain': '金属チェーン',
+  'String of Pearls': '真珠の連',
+  'Twisted Rope': 'ねじりロープ',
+  'Zipper': 'ファスナー',
+  'Knitted Band': 'ニット編み',
+  'Fishnet': '網タイツ',
+  'Net for stockings, veils and fences; strokes join without seams': 'タイツ、ベール、フェンスの網目。ストロークの継ぎ目が出ない',
+  'Sparkles': 'きらめき',
+  'Glow Light': 'グロー光',
+  'Adds light: lamps, sun rays, neon and glowing eyes. Best over dark colors': '光を加える。ランプ、日差し、ネオン、光る瞳に。暗い色の上で効果的',
+  'Sakura Petals': '桜の花びら',
+  'Hearts': 'ハート',
+  'Bubbles': 'シャボン玉',
+  'Bokeh Lights': 'ボケ光',
+  'Smoke & Steam': '煙と湯気',
+  'Fire Embers': '火の粉',
+  'Snowfall': '降る雪',
+  'Soft snow, near and far flakes together': '近くと遠くの粒が混ざるやわらかい雪',
+  'Snowflakes': '雪の結晶',
+  'Rain': '雨',
+  'Slanted rain streaks, light and heavy drops mixed': '弱い雨粒と強い雨粒が混ざる斜めの雨筋',
+  'Feathers': '羽根',
+  'Confetti': '紙吹雪',
+  'Waxy colored pencil: layers build up softly, firm pressure burnishes the paper': 'ワックス質の色鉛筆。やわらかく重なり、強く塗ると紙目がつぶれます',
+  'Ballpoint: skips a little, gets darker with pressure and with every pass, for notebook sketches': '少しかすれるボールペン。筆圧と重ね塗りで濃くなり、ノートの落書きに向きます',
+  'Greasy crayon that crumbles at the edge and leaves bare paper between the wax': '油分の多いクレヨン。縁が崩れ、ロウの間に紙の白が残ります',
+  'Side of a soft graphite stick: wide silvery tone for shadows and backgrounds': '柔らかい黒鉛の側面。影や背景に使う幅広い銀色の調子です',
+  'Willow Charcoal': '柳の木炭',
+  'Broad side of a charcoal stick: velvety when pressed, dusty and broken when it barely touches': '木炭の広い面。強く塗るとビロードのように、軽く触れると粉っぽくかすれます',
+  'The one brush for everything: solid when pressed, bristly and broken when it barely touches': '何にでも使える一本。強く塗るとしっかり、軽く触れると毛先がかすれます',
+  'Block-In Flat': 'ブロックイン平筆',
+  'Wide flat brush with torn ends, for big shapes, planes and cuts': '毛先の荒れた幅広の平筆。大きな形や面、切り込みに',
+  'Rough Concept': 'ラフコンセプト',
+  'Chunky broken paint: rocks, armor, clothes and rough forms in a few strokes': 'ゴツゴツした絵具。岩、鎧、服、荒い形を数ストロークで',
+  'Dry Bristle Rake': '乾いた毛の掻き筆',
+  'Almost dry bristles that drag separate hairs of paint over the canvas, for texture and speed': 'ほぼ乾いた毛が絵具の筋を一本ずつ引きます。質感やスピード感に',
+  'Torn Gouache': 'ちぎれガッシュ',
+  'Opaque matte paint whose edges tear open at a light touch, for bold graphic shapes': '不透明でマットな絵具。軽く塗ると縁が裂け、力強いグラフィックな形に向きます',
+  'Wet Oil Flat': 'ウェット油彩平筆',
+  'Loaded flat brush that lifts and drags the paint below and leaves raised ridges of color': '絵具をたっぷり含んだ平筆。下の絵具を拾って引きずり、盛り上がった筋を残します',
+  'Hair Lock': '髪の束',
+  'A whole lock in one stroke: fine and thick strands that close to a point': '一筆で髪の束。太さの違う毛が先で一点にまとまります',
+  'Thick layered fur that lies along the stroke; the sub color lights the tips of the hairs': 'ストロークに沿って重なる厚い毛並み。サブカラーが毛先を照らします',
+  'Scribble Shade': 'ぐるぐる影',
+  'Loops of loose pen lines that pile up into tone, for sketchy shadows, curls and bushes': 'ゆるいペンの輪が重なって調子になります。ラフな影、巻き毛、茂みに',
+  'Alcohol marker with a flexible nib: translucent color that darkens where strokes overlap': 'しなやかなペン先のアルコールマーカー。半透明の色が重なるほど濃くなります',
+  'Everyday watercolor brush: wandering edge, dark rim and paper grain, thin lines at a light touch': '普段使いの水彩筆。揺らぐ縁、濃いふち、紙目が出て、軽く描くと細い線になります',
+  'Big Sky Wash': '大空ウォッシュ',
+  'Wide granulating wash with drifting pigment, for skies and backgrounds': '顔料が漂い粒立つ幅広いウォッシュ。空や背景に',
+  'Color dropped on wet paper: it branches, drifts and melts into its neighbors': '濡れた紙に落とした色が枝分かれし、漂い、隣の色と溶け合います',
+  'Granulating Pigment': '粒状化する顔料',
+  'Heavy pigment that settles in the paper with ragged edges: stone, storm, old walls': '重い顔料が紙目に沈み、縁がざらつきます。石、嵐、古い壁に',
+  'Ink thinned with water: ragged gray pools for shading line art and moody landscapes': '水で薄めた墨。線画の影や重い雰囲気の風景に使う、不揃いな灰色のたまりです',
+  'Hand-drawn hatching in one stroke: light pressure draws one direction, more pressure crosses it': '一筆で手描き風のハッチング。弱い筆圧で一方向、強くすると交差します',
+  'Sea sponge with open pores: stone, moss, foliage and old walls': '穴の開いた海綿。石、苔、葉、古い壁に',
+  'Chipped, flaking surface with dust, for walls, rust, armor and dirt': '欠けて剥がれた表面とほこり。壁、錆、鎧、汚れに',
+  'Hairline and deep scratches along the stroke, for metal, wood, leather and old film': 'ストロークに沿う細い傷と深い傷。金属、木、革、古いフィルムに',
+  'Ink flicked from a loaded brush: torn blots, flying drops and mist, for action, dirt and blood': '墨を含んだ筆から飛ばしたしぶき。破れた染み、飛ぶ滴、霧。アクション、汚れ、血に',
+  'Dense tufts with bent blades and seed heads, dark at the root and lit at the tips': '曲がった葉と穂のある密な草むら。根元は暗く、先は明るくなります',
+  'Four kinds of folded leaves with veins and spots, turned every way: branches, autumn, wind': '葉脈と斑点のある折れた葉が四種類、あらゆる向きに散ります。枝、秋、風に',
+  'Hundreds of leaves on round clumps lit from above, for tree crowns, hedges and bushes': '上から光を受けた丸い塊に何百枚もの葉。樹冠、生け垣、茂みに',
+  'Fern Fronds': 'シダの葉',
+  'Arching fern fronds with toothed leaflets, for forest floors and jungle': 'ギザギザの小葉がついた、しなるシダ。森の地面やジャングルに',
+  'Fir trees with hanging boughs and single needles; press harder for taller trees': '枝の垂れたモミの木。針葉まで描かれ、筆圧が強いほど高くなります',
+  'Daisies, cosmos and anemones with silky petals; the centers take the sub color': '絹のような花びらのデイジー、コスモス、アネモネ。中心はサブカラーになります',
+  'Rose Garland': 'バラの花綱',
+  'Full roses with wrapped petals and leaves, laid close together along the stroke': '花びらの重なる満開のバラと葉が、ストロークに沿ってぎっしり並びます',
+  'Endless climbing ivy in two layers that follows your line: walls, frames, columns': '線に沿ってどこまでも伸びる二層のツタ。壁、枠、柱に',
+  'Boulders': '岩',
+  'Cut stones with lit faces, chipped ridges and cracks, for cliffs, rivers and ruins': '面ごとに光を受け、角が欠けてひびの入った石。崖、川、廃墟に',
+  'Water Glints': '水面のきらめき',
+  'Flat ripples and glints of sun for seas, lakes and rivers': '海、湖、川に使う平らなさざ波と日の照り返し',
+  'Torn wisps, haze and fog that build up slowly': 'ちぎれ雲、もや、霧が少しずつ重なります',
+  'Towering summer clouds with crisp tops: the main color is the light, the sub color the shade': '輪郭のはっきりした夏の入道雲。メインカラーが光、サブカラーが影です',
+  'Star clusters, faint dust and a few bright stars with rays, never in a visible pattern': '星の集まり、淡い塵、光条のある明るい星が少し。繰り返しは目立ちません',
+  'Floral Lace': '花柄レース',
+  'Corded flowers on a see-through net with a scalloped edge. Paint it in the color of the thread': '透ける網に縁取りした花、波形の縁。糸の色で描いてください',
+  'Ruffle': 'フリル',
+  'Gathered cloth with soft folds, a seam and a stitched hem, for skirts, cuffs and curtains': '柔らかいひだ、縫い目、ステッチの裾があるギャザー布。スカート、袖口、カーテンに',
+  'Seam of twisted thread sunk into the cloth, for clothes, bags and leather': '布に沈んだ撚り糸の縫い目。服、鞄、革に',
+  'Polished links that pass through each other; the sub color is the shine': '互いに通り合う磨かれた輪。サブカラーがつやになります',
+  'Round pearls with reflected light and small beads between them': '照り返しのある丸い真珠と、その間の小さなビーズ',
+  'Rope of round strands with visible yarn, from thin cord to ship rope': '撚り糸まで見える丸い縄。細いひもから船のロープまで',
+  'Hair Braid': '三つ編み',
+  'Plaited hair drawn strand by strand, with a band of shine on every lock': '一本ずつ描かれた編み髪。束ごとにつやの帯があります',
+  'Closed metal zipper on woven tape with a seam on both sides': '織りテープに付いた閉じた金属ファスナー。両側に縫い目があります',
+  'Fuzzy two-ply yarn in stocking stitch for sweaters, scarves and cuffs': '毛羽立つ双糸のメリヤス編み。セーター、マフラー、袖口に',
+  'Lens stars with thin rays, a hot core and a soft halo, for magic, eyes and jewelry': '細い光条、明るい芯、柔らかな光輪を持つ星。魔法、瞳、宝石に',
+  'Magic Dust': '魔法の粉',
+  'A trail of glowing grains in shifting hues; their hearts take the sub color': '色相が揺れる光の粒の軌跡。粒の芯はサブカラーになります',
+  'Silky cherry petals, flat, curled and edge-on, with a whole blossom now and then': '絹のような桜の花びら。平ら、反り、横向きに加え、時々花が丸ごと出ます',
+  'Shiny balloon hearts and hearts drawn with a brush, in many sizes': 'つやのある風船のハートと筆描きのハート。大きさはさまざまです',
+  'Butterflies': '蝶',
+  'Butterflies with veined, spotted wings, open, tilted and half closed': '翅脈と斑点のある蝶。開いた形、傾いた形、半分閉じた形があります',
+  'See-through soap bubbles with swirling film and reflected windows': '渦巻く膜と窓の映り込みがある透明なシャボン玉',
+  'Blurred lights of a camera lens, round and six-sided, in neighboring colors': 'レンズのぼけた光。丸と六角形が近い色で並びます',
+  'Folding sheets and threads of smoke that spread out along the stroke': '折り重なる煙の膜と筋が、ストロークに沿って広がります',
+  'Flames': '炎',
+  'Licking tongues of fire: orange main color, yellow sub color, press harder for taller flames': '揺らめく炎。メインはオレンジ、サブは黄色がおすすめ。筆圧が強いほど高くなります',
+  'Sparks with glowing trails that fly up from a fire; hot in the sub color': '火から舞い上がる光の尾を引く火の粉。芯はサブカラーになります',
+  'Lightning': '稲妻',
+  'One branching bolt from the start of the stroke to its end, with a glow around it': 'ストロークの始めから終わりまで続く、枝分かれした光る稲妻',
+  'Ice crystals with fine branches, four different ones, for winter pictures and patterns': '細い枝を持つ四種類の氷の結晶。冬の絵や模様に',
+  'Feathers with separate barbs, small gaps and down at the quill, for wings and dreams': '羽枝が分かれ、すき間や根元の綿毛もある羽根。翼や夢の場面に',
+  'Bent paper scraps and curled streamers in all colors around the one you picked': '曲がった紙片とくるくるの紙テープ。選んだ色を起点にあらゆる色が出ます',
 };

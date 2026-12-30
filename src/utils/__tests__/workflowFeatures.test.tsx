@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWorkspaceStore, workspaceStoreActions } from '../../stores/useWorkspaceStore';
 import {
   DEFAULT_APP_SETTINGS,
   DEFAULT_QUICK_PALETTE_CONFIG,
@@ -307,7 +308,31 @@ describe('Workflow Features: Background Color, Startup Mode, Incremental Save & 
 
       expect(load(oldDefault).commandBarIds).toEqual(['save', 'undo', 'redo']);
       expect(load(['undo', 'merge-down']).commandBarIds).toEqual(['undo', 'merge-down']);
-      expect(load(oldDefault).headerButtonIds).toEqual(['flip-h']);
+      expect(load(oldDefault).headerButtonIds).toEqual(['flip-h', 'collab']);
+      vi.unstubAllGlobals();
+    });
+
+    it('brings the collab button back once and keeps customized header buttons', () => {
+      const stored = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+        removeItem: (key: string) => void stored.delete(key),
+      });
+      const load = (state: Record<string, unknown>) => {
+        stored.set(WORKSPACE_STORAGE_KEY, JSON.stringify(state));
+        return loadWorkspaceState().headerButtonIds;
+      };
+
+      expect(load({ headerButtonIds: ['flip-h'] })).toEqual(['flip-h', 'collab']);
+      expect(load({ headerButtonIds: [] })).toEqual([]);
+      expect(load({ headerButtonIds: ['flip-h', 'flip-v'] })).toEqual(['flip-h', 'flip-v']);
+      expect(load({ headerButtonIds: ['flip-h'], migratedHeaderCollabButton: true })).toEqual(['flip-h']);
+
+      // Hiding the button through the store has to survive a restart.
+      useWorkspaceStore.setState({ headerButtonIds: ['flip-h', 'collab'] });
+      workspaceStoreActions.toggleHeaderButton('collab');
+      expect(loadWorkspaceState().headerButtonIds).toEqual(['flip-h']);
       vi.unstubAllGlobals();
     });
 
@@ -327,6 +352,7 @@ describe('Workflow Features: Background Color, Startup Mode, Incremental Save & 
         actionIds: ['undo', 'save-incremental', 'bogus-id', 'undo'],
       });
       expect(sanitizedQp).toEqual({
+        showBrushes: true,
         showColors: true,
         colorMode: 'custom',
         customColors: ['#ff0000', '#00ff88'],

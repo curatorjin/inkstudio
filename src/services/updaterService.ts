@@ -15,12 +15,12 @@ let isCheckInFlight = false;
 let isDownloadInFlight = false;
 let selfUpdateCapability: Promise<boolean> | null = null;
 
-/** Latest GitHub release, for installations the updater cannot replace (Linux .deb / .rpm). */
+/** Latest GitHub release, for installations the updater cannot replace (Windows portable, Linux .deb / .rpm). */
 export const GITHUB_RELEASES_LATEST_URL = 'https://github.com/praisesora/inkstudio/releases/latest';
 
 /**
  * Asks the host once whether the updater may replace this installation (`can_self_update`:
- * always on Windows, AppImage only on Linux). Older hosts without the command count as `true`,
+ * any but the portable copy on Windows, AppImage only on Linux). Older hosts without the command count as `true`,
  * so the Windows flow never changes.
  */
 export async function resolveSelfUpdateCapability(): Promise<boolean> {
@@ -42,7 +42,7 @@ export async function resolveSelfUpdateCapability(): Promise<boolean> {
   return canSelfUpdate;
 }
 
-/** Opens the latest GitHub release in the browser (package-manager installs). */
+/** Opens the latest GitHub release in the browser (portable and package-manager installs). */
 export async function openReleasesPage(): Promise<void> {
   await openExternalUrl(GITHUB_RELEASES_LATEST_URL);
 }

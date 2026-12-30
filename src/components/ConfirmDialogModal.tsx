@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { AlertTriangle, HelpCircle, Paintbrush, Trash2, X } from 'lucide-react';
+import { AlertTriangle, HelpCircle, Paintbrush, Trash2, X } from '../icons';
 import { uiStoreActions, useUiStore } from '../stores';
 import { isImeComposing, useI18n } from '../i18n';
 
@@ -48,7 +48,7 @@ export const ConfirmDialogModal: React.FC = React.memo(() => {
         className="bg-ui-panel rounded-ui-lg shadow-ui-popover w-full max-w-[420px] overflow-hidden text-xs text-ui-primary border border-ui-default"
       >
         {/* Title Bar */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
           <div className="flex items-center gap-2 min-w-0">
             {isDanger ? (
               <Trash2 className="w-3.5 h-3.5 text-ui-danger shrink-0" />
@@ -169,6 +169,32 @@ export const ConfirmDialogModal: React.FC = React.memo(() => {
                 <span className="text-[11px] text-ui-muted">{td(dialog.numberInput.unit)}</span>
               )}
             </label>
+          )}
+
+          {dialog.offerSkip && (
+            <div className="space-y-1.5 text-[11.5px] text-ui-secondary">
+              {(
+                [
+                  ['session', t("Don't ask again until Ink Studio is restarted")],
+                  ['always', t("Never ask again (can be turned back on in Settings)")],
+                ] as const
+              ).map(([choice, label]) => (
+                <label
+                  key={choice}
+                  className="flex items-center gap-2 hover:text-ui-primary cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid={`app-dialog-skip-${choice}`}
+                    checked={dialog.skipChoice === choice}
+                    onChange={(e) =>
+                      uiStoreActions.setAppDialogSkipChoice(e.target.checked ? choice : null)
+                    }
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
           )}
         </div>
 

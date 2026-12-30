@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useCallback, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw } from '../icons';
 import { sphericalLightToVector } from '../utils/tool3DRules';
 import { useI18n } from '../i18n';
 

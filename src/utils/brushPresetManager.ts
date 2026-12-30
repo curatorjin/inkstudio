@@ -17,6 +17,7 @@ import {
   CspTipFlipMode,
   GrainMappingMode,
   ImpastoSettings,
+  WatercolorSettings,
   NaturalMixingMode,
   NaturalPaintSettings,
   SurfaceTextureId,
@@ -25,7 +26,9 @@ import {
   BUILTIN_BRUSHES,
   DECORATION_BRUSHES,
   DEFAULT_DECORATION_PRESET_ID,
+  DEFAULT_ERASER_PRESET_ID,
   getBuiltinBrushConfig,
+  isBuiltinEraserPresetId,
   isDecorationPresetId,
 } from './presetBrushes';
 import {
@@ -34,6 +37,7 @@ import {
   isBuiltinBrushDeleted,
 } from './brushStorage';
 import { safeLocalStorageSetItem } from './safeStorage';
+import { PACK_BRUSHES } from './brushPack';
 
 export const BRUSH_SIZE_PRESETS: number[] = [
   0.5, 0.7, 1, 1.5, 2, 2.5, 3,
@@ -70,9 +74,10 @@ export function stepBrushSizePreset(currentSize: number, direction: -1 | 1): num
 export const STORAGE_KEY_SETTINGS = 'ink_studio_brush_settings_by_id';
 export const STORAGE_KEY_ACTIVE_PRESET = 'ink_studio_active_brush_preset';
 export const STORAGE_KEY_ACTIVE_DECORATION_PRESET = 'ink_studio_active_decoration_preset';
+export const STORAGE_KEY_ACTIVE_ERASER_PRESET = 'ink_studio_active_eraser_preset';
 export const STORAGE_KEY_BOTTOM_TAB = 'ink_studio_left_bottom_tab';
 const STORAGE_KEY_PRESET_SCHEMA = 'ink_studio_brush_preset_schema_v';
-export const BUILTIN_PRESET_SCHEMA_VERSION = 7;
+export const BUILTIN_PRESET_SCHEMA_VERSION = 10;
 const SKETCH_PRESET_IDS = [
   'mechanical-pencil',
   'pencil-hb-2b',
@@ -94,6 +99,7 @@ const CHALK_REWORK_PRESET_IDS = [
  * and Sub Tool group overrides migrate seamlessly without losing custom brushes.
  */
 export const LEGACY_PRESET_ID_MAP: Readonly<Record<string, BrushPresetId>> = {
+  eraser: DEFAULT_ERASER_PRESET_ID,
   // v1–v3 legacy IDs
   'oil-painting': 'alla-prima-portrait-flat',
   'thick-oil-painting': 'classical-impasto-filbert',
@@ -111,18 +117,13 @@ export const LEGACY_PRESET_ID_MAP: Readonly<Record<string, BrushPresetId>> = {
   'oil-flat-alla-prima': 'alla-prima-portrait-flat',
   'thick-oil-impasto': 'classical-impasto-filbert',
   'dry-bristle-rake-paint': 'splash-speed-rake',
-  'concept-matte-chalk': 'comfy-flat-gouache',
-  'silky-portrait-round': 'lost-and-found-wedge',
-  'canvas-scumble-oil': 'alla-prima-portrait-flat',
   'soft-glaze-airbrush': 'lost-and-found-wedge',
-  'atmospheric-grain-shader': 'toned-chalk-scumble',
   'fine-detail-filbert': 'kolinsky-detail-sable',
   'blend-velvet-soft': 'feathered-soften-mop',
   'blend-oil-bristle': 'blender-oil-smear',
   'blend-matte-chalk': 'chalk-grain-blender',
   'blend-rake-hair': 'hair-fur-rake-smudge',
   'blend-canvas-scumble': 'chalk-grain-blender',
-  'blend-fingertip': 'feathered-soften-mop',
   // Retired v5 IDs redirected cleanly to dedicated pencils
   'silky-sketcher': 'hb-graphite-pencil',
   'blender-textured-pencil': 'sketch-pencil-2b',
@@ -136,6 +137,9 @@ export const LEGACY_PRESET_ID_MAP: Readonly<Record<string, BrushPresetId>> = {
   'ember-dust-spatter': 'splash-speed-rake',
   'raw-canvas-scumble': 'alla-prima-portrait-flat',
   'dry-chalk-dust-veil': 'toned-chalk-scumble',
+  // Retired v7 IDs (Natural Paint)
+  'matte-casein-tempera': 'velvet-gouache',
+  'gilded-trowel-knife': 'palette-knife-impasto',
 };
 
 const V4_UPGRADED_PRESET_IDS = [
@@ -292,11 +296,33 @@ const V7_MIGRATED_PRESET_IDS = [
   'dry-chalk-dust-veil',
 ];
 
+/**
+ * IDs cleared on v7 -> v8 upgrade: the Natural Paint presets that were rebuilt or removed. Their saved
+ * settings belong to the old brushes and would hide the new ones.
+ */
+const V8_MIGRATED_PRESET_IDS = [
+  'impasto-bristle-oil',
+  'wet-mixing-filbert',
+  'dry-bristle-rake',
+  'heavy-body-acrylic',
+  'palette-knife-impasto',
+  'velvet-gouache',
+  'granulating-watercolor',
+  'oil-bristle-blender',
+  'pastel-stick-canvas',
+  'wide-hog-flat-oil',
+  'splayed-fan-foliage',
+  'sumi-ink-wash-natural',
+  'matte-casein-tempera',
+  'gilded-trowel-knife',
+];
+
 export function migrateLegacyPresetId(presetId: string): string {
   return LEGACY_PRESET_ID_MAP[presetId] ?? presetId;
 }
 
-export const ERASER_PRESET_ID = 'tool-eraser';
+/** The default eraser (Hard Eraser). Other erasers have their own preset ids. */
+export const ERASER_PRESET_ID = DEFAULT_ERASER_PRESET_ID;
 export const DEFAULT_BRUSH_PRESET_ID = 'g-pen';
 
 export interface BrushPersistentSettings {
@@ -308,6 +334,7 @@ export interface BrushPersistentSettings {
   flow?: number;
   brushDensity?: number;
   adjustDensityByGap?: boolean;
+  cspRules?: boolean;
   blendTipsMode?: CspBlendTipsMode;
   brushCombineMode?: CspBrushCombineMode;
   spacing?: number;
@@ -335,6 +362,7 @@ export interface BrushPersistentSettings {
   customTipAngleDynamics?: CspAngleDynamicsMode;
   customTipRotationRandomScale?: number;
   rotateCursor?: boolean;
+  hideCursor?: boolean;
   colorMixing?: boolean;
   perceptualMixing?: boolean;
   amountOfPaint?: number;
@@ -355,6 +383,8 @@ export interface BrushPersistentSettings {
   surfaceTextureId?: SurfaceTextureId;
   grainMappingMode?: GrainMappingMode;
   paperTextureScale?: number;
+  /** Brush size at which the paper has its own scale; it then grows with the brush (Moko). */
+  paperTextureReferenceSize?: number;
   paperTextureRotate?: number;
   paperTextureOffsetX?: number;
   paperTextureOffsetY?: number;
@@ -410,6 +440,7 @@ export interface BrushPersistentSettings {
   bristle?: BristleSettings;
   naturalPaint?: NaturalPaintSettings;
   impasto?: ImpastoSettings;
+  watercolor?: WatercolorSettings;
 }
 
 export const NEUTRAL_BRUSH_DEFAULTS: Partial<BrushSettings> = {
@@ -417,6 +448,7 @@ export const NEUTRAL_BRUSH_DEFAULTS: Partial<BrushSettings> = {
   brushSizeSpecifiedByScreen: undefined,
   brushDensity: undefined,
   adjustDensityByGap: false,
+  cspRules: undefined,
   blendTipsMode: 'normal',
   brushCombineMode: undefined,
   useTilt: false,
@@ -449,6 +481,7 @@ export const NEUTRAL_BRUSH_DEFAULTS: Partial<BrushSettings> = {
   customTipAngleDynamics: 'none',
   customTipRotationRandomScale: 0,
   rotateCursor: undefined,
+  hideCursor: undefined,
   isColorTip: false,
   isDualToneTip: false,
   subTips: undefined,
@@ -492,6 +525,7 @@ export const NEUTRAL_BRUSH_DEFAULTS: Partial<BrushSettings> = {
   paperTextureEmphasizeDensity: false,
   paperTextureInverted: false,
   paperTextureScale: 1.0,
+  paperTextureReferenceSize: undefined,
   paperTextureRotate: 0,
   paperTextureOffsetX: 0,
   paperTextureOffsetY: 0,
@@ -526,31 +560,15 @@ export const NEUTRAL_BRUSH_DEFAULTS: Partial<BrushSettings> = {
   bristle: undefined,
   naturalPaint: undefined,
   impasto: undefined,
+  watercolor: undefined,
   importWarnings: undefined,
-  useGpu: true,
-};
-
-export const DEFAULT_ERASER_SETTINGS: Partial<BrushSettings> = {
-  ...NEUTRAL_BRUSH_DEFAULTS,
-  preset: ERASER_PRESET_ID,
-  brushName: 'Eraser',
-  size: 30,
-  minSizeFactor: 0.5,
-  opacity: 1.0,
-  flow: 1.0,
-  spacing: 0.05,
-  hardness: 0.9,
-  antiAlias: 2,
-  stabilization: 4,
-  sharpCorners: true,
-  usePressure: true,
-  useTilt: false,
-  smoothing: true,
   useGpu: true,
 };
 
 let _memorySettingsCache: Record<string, BrushPersistentSettings> | null = null;
 let _saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+/** Saved settings of built-in brushes from before their first Brush Studio edit of this session. */
+const _settingsBeforeStudioEdit = new Map<string, BrushPersistentSettings | null>();
 
 /**
  * Clears the in-memory settings cache so subsequent reads re-load from localStorage.
@@ -562,6 +580,7 @@ export function resetBrushSettingsCache(): void {
     _saveDebounceTimer = null;
   }
   _memorySettingsCache = null;
+  _settingsBeforeStudioEdit.clear();
 }
 
 const SENSOR_KEYS = [
@@ -725,6 +744,23 @@ export function loadAllSavedBrushSettings(): Record<string, BrushPersistentSetti
             }
           }
         }
+        if (storedVer < 8) {
+          for (const id of V8_MIGRATED_PRESET_IDS) {
+            if (parsed[id]) {
+              delete parsed[id];
+              mutated = true;
+            }
+          }
+        }
+        // Some pack brushes carry the id of a much older brush, whose saved settings would hide them
+        if (storedVer < 10) {
+          for (const { id } of PACK_BRUSHES) {
+            if (parsed[id]) {
+              delete parsed[id];
+              mutated = true;
+            }
+          }
+        }
         if (mutated) {
           safeLocalStorageSetItem(STORAGE_KEY_SETTINGS, JSON.stringify(parsed), 'brush settings');
         }
@@ -752,6 +788,7 @@ const PERSISTENT_KEYS: (keyof BrushPersistentSettings)[] = [
   'flow',
   'brushDensity',
   'adjustDensityByGap',
+  'cspRules',
   'blendTipsMode',
   'brushCombineMode',
   'spacing',
@@ -779,6 +816,7 @@ const PERSISTENT_KEYS: (keyof BrushPersistentSettings)[] = [
   'customTipAngleDynamics',
   'customTipRotationRandomScale',
   'rotateCursor',
+  'hideCursor',
   'colorMixing',
   'perceptualMixing',
   'amountOfPaint',
@@ -799,6 +837,7 @@ const PERSISTENT_KEYS: (keyof BrushPersistentSettings)[] = [
   'surfaceTextureId',
   'grainMappingMode',
   'paperTextureScale',
+  'paperTextureReferenceSize',
   'paperTextureRotate',
   'paperTextureOffsetX',
   'paperTextureOffsetY',
@@ -854,6 +893,7 @@ const PERSISTENT_KEYS: (keyof BrushPersistentSettings)[] = [
   'bristle',
   'naturalPaint',
   'impasto',
+  'watercolor',
 ];
 
 function sanitizeDualBrushConfigForPresetStorage(
@@ -959,8 +999,33 @@ export function flushPendingBrushSettingsSave(): void {
   }
 }
 
+/**
+ * Brush Studio edits are saved into the brush right away. Call this before each edit, so that
+ * `undoStudioEditsOfBuiltinBrush` can give a built-in brush its own look back.
+ */
+export function rememberBuiltinBrushBeforeStudioEdit(presetId: string): void {
+  if (_settingsBeforeStudioEdit.has(presetId) || !getBuiltinBrushConfig(presetId)) return;
+  _settingsBeforeStudioEdit.set(presetId, getSavedBrushSettings(presetId));
+}
+
+/**
+ * Puts a built-in brush back to how it was before it was edited in Brush Studio, once the edits
+ * are saved as a new brush. Returns its settings, or null when there was nothing to undo.
+ */
+export function undoStudioEditsOfBuiltinBrush(presetId: string): Partial<BrushSettings> | null {
+  const before = _settingsBeforeStudioEdit.get(presetId);
+  if (before === undefined) return null;
+  _settingsBeforeStudioEdit.delete(presetId);
+  const all = loadAllSavedBrushSettings();
+  if (before) all[presetId] = before;
+  else delete all[presetId];
+  flushMemoryCacheToStorage();
+  return getEffectiveBrushSettings(presetId);
+}
+
 export function deleteSavedBrushSettings(presetId: string): void {
   if (!presetId) return;
+  _settingsBeforeStudioEdit.delete(presetId);
   const all = loadAllSavedBrushSettings();
   if (all[presetId]) {
     delete all[presetId];
@@ -973,6 +1038,7 @@ export function resetBrushSettingsToDefault(
   presetId: string,
   customBrushes?: CspBrush[]
 ): Partial<BrushSettings> {
+  _settingsBeforeStudioEdit.delete(presetId);
   const all = loadAllSavedBrushSettings();
   if (all[presetId]) {
     delete all[presetId];
@@ -992,9 +1058,6 @@ export function getFactoryBrushDefaults(
   customBrushes?: CspBrush[]
 ): Partial<BrushSettings> | null {
   const resolvedPresetId = migrateLegacyPresetId(presetId);
-  if (resolvedPresetId === ERASER_PRESET_ID || resolvedPresetId === 'eraser') {
-    return { ...DEFAULT_ERASER_SETTINGS };
-  }
   const builtinCfg = getBuiltinBrushConfig(resolvedPresetId as BrushPresetId);
   if (builtinCfg) {
     return { ...NEUTRAL_BRUSH_DEFAULTS, ...builtinCfg };
@@ -1026,13 +1089,51 @@ export function getFallbackBrushPresetId(
   excludeId?: string
 ): string {
   const firstBuiltin = BUILTIN_BRUSHES.find(
-    (b) => b.id !== excludeId && !isBuiltinBrushDeleted(b.id)
+    (b) => b.id !== excludeId && b.category !== 'eraser' && !isBuiltinBrushDeleted(b.id)
   );
   if (firstBuiltin) return firstBuiltin.id;
   const customs = customBrushes ?? getCachedCustomBrushes();
-  const firstCustom = customs.find((b) => b.id !== excludeId);
+  const firstCustom = customs.find((b) => b.id !== excludeId && b.category !== 'eraser');
   if (firstCustom) return firstCustom.id;
   return DEFAULT_BRUSH_PRESET_ID;
+}
+
+/**
+ * First available eraser. The default eraser is the last resort even when deleted, because the
+ * Eraser tool must always have settings to work with.
+ */
+export function getFallbackEraserPresetId(
+  customBrushes?: readonly CspBrush[],
+  excludeId?: string
+): string {
+  const firstBuiltin = BUILTIN_BRUSHES.find(
+    (b) => b.category === 'eraser' && b.id !== excludeId && !isBuiltinBrushDeleted(b.id)
+  );
+  if (firstBuiltin) return firstBuiltin.id;
+  const customs = customBrushes ?? getCachedCustomBrushes();
+  const firstCustom = customs.find((b) => b.category === 'eraser' && b.id !== excludeId);
+  return firstCustom?.id ?? ERASER_PRESET_ID;
+}
+
+export function getActiveEraserPresetId(): string {
+  try {
+    const saved =
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem(STORAGE_KEY_ACTIVE_ERASER_PRESET)
+        : null;
+    if (saved) {
+      if (saved.startsWith('csp-') || saved.startsWith('inkb-')) return saved;
+      if (getBuiltinBrushConfig(saved) && !isBuiltinBrushDeleted(saved)) return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return getFallbackEraserPresetId();
+}
+
+export function saveActiveEraserPresetId(presetId: string): void {
+  if (!presetId) return;
+  safeLocalStorageSetItem(STORAGE_KEY_ACTIVE_ERASER_PRESET, presetId, 'active eraser preset');
 }
 
 export function getActivePresetId(): string {
@@ -1040,7 +1141,7 @@ export function getActivePresetId(): string {
   try {
     if (typeof localStorage === 'undefined') return fallback;
     const saved = localStorage.getItem(STORAGE_KEY_ACTIVE_PRESET);
-    if (!saved || isDecorationPresetId(saved)) return fallback;
+    if (!saved || isDecorationPresetId(saved) || isBuiltinEraserPresetId(saved)) return fallback;
     const migrated = migrateLegacyPresetId(saved);
     if (migrated !== saved && getBuiltinBrushConfig(migrated) && !isBuiltinBrushDeleted(migrated)) {
       safeLocalStorageSetItem(STORAGE_KEY_ACTIVE_PRESET, migrated, 'active brush preset');
@@ -1055,7 +1156,8 @@ export function getActivePresetId(): string {
 }
 
 export function saveActivePresetId(presetId: string): void {
-  if (!presetId || presetId === ERASER_PRESET_ID || presetId === 'eraser') return;
+  if (!presetId || isBuiltinEraserPresetId(migrateLegacyPresetId(presetId))) return;
+  if (getCachedCustomBrushes().find((b) => b.id === presetId)?.category === 'eraser') return;
   if (isDecorationPresetId(presetId)) {
     saveActiveDecorationPresetId(presetId);
     return;
@@ -1083,7 +1185,7 @@ export function getActiveDecorationPresetId(): string {
 }
 
 export function saveActiveDecorationPresetId(presetId: string): void {
-  if (!presetId || presetId === ERASER_PRESET_ID || presetId === 'eraser') return;
+  if (!presetId || isBuiltinEraserPresetId(migrateLegacyPresetId(presetId))) return;
   safeLocalStorageSetItem(
     STORAGE_KEY_ACTIVE_DECORATION_PRESET,
     presetId,
@@ -1098,16 +1200,7 @@ export function getEffectiveBrushSettings(
   const resolvedPresetId = migrateLegacyPresetId(presetId);
   const saved = getSavedBrushSettings(resolvedPresetId);
 
-  // 1. Eraser
-  if (resolvedPresetId === ERASER_PRESET_ID || resolvedPresetId === 'eraser') {
-    return {
-      ...DEFAULT_ERASER_SETTINGS,
-      preset: ERASER_PRESET_ID,
-      ...saved,
-    };
-  }
-
-  // 2. Custom CSP brush (consults explicit array or global in-memory custom brush registry)
+  // 1. Custom CSP brush (consults explicit array or global in-memory custom brush registry)
   const effectiveCustomList =
     customBrushes && customBrushes.length > 0 ? customBrushes : getCachedCustomBrushes();
 
@@ -1167,6 +1260,7 @@ export function getEffectiveBrushSettings(
         flow: cspMatch.flow,
         brushDensity: cspMatch.brushDensity,
         adjustDensityByGap: cspMatch.adjustDensityByGap,
+        cspRules: cspMatch.cspRules,
         blendTipsMode: cspMatch.blendTipsMode,
         brushCombineMode: cspMatch.brushCombineMode,
         opacity: cspMatch.opacity,
@@ -1241,6 +1335,7 @@ export function getEffectiveBrushSettings(
         surfaceTextureId: cspMatch.surfaceTextureId,
         grainMappingMode: cspMatch.grainMappingMode,
         paperTextureScale: cspMatch.paperTextureScale,
+        paperTextureReferenceSize: cspMatch.paperTextureReferenceSize,
         paperTextureRotate: cspMatch.paperTextureRotate,
         paperTextureOffsetX: cspMatch.paperTextureOffsetX,
         paperTextureOffsetY: cspMatch.paperTextureOffsetY,
@@ -1281,6 +1376,7 @@ export function getEffectiveBrushSettings(
         bristle: cspMatch.bristle,
         naturalPaint: cspMatch.naturalPaint,
         impasto: cspMatch.impasto,
+        watercolor: cspMatch.watercolor,
         importWarnings: cspMatch.importWarnings,
         useGpu: true,
         ...saved,
@@ -1289,7 +1385,7 @@ export function getEffectiveBrushSettings(
     }
   }
 
-  // 3. Builtin brush
+  // 2. Builtin brush
   const builtinCfg = getBuiltinBrushConfig(resolvedPresetId as BrushPresetId);
   if (builtinCfg) {
     const mergedDualBrushConfig = mergeDualBrushConfigPreservingAssets(
@@ -1305,7 +1401,7 @@ export function getEffectiveBrushSettings(
     };
   }
 
-  // 4. Default fallback (g-pen)
+  // 3. Default fallback (g-pen)
   const defaultCfg = getBuiltinBrushConfig(DEFAULT_BRUSH_PRESET_ID);
   const defaultSaved = getSavedBrushSettings(DEFAULT_BRUSH_PRESET_ID);
   return {

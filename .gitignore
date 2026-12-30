@@ -42,3 +42,6 @@ dist-ssr
 
 # Local installer builds
 InkStudio_*.exe
+
+# Changelog notes for the next release, pasted into CHANGELOG.md when it ships
+/CHANGELOG.draft.md

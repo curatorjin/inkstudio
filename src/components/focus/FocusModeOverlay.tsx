@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Contrast, Eye, FlipHorizontal, RotateCcw, Settings2, X } from 'lucide-react';
+import { Contrast, Eye, FlipHorizontal, RotateCcw, Settings2, X } from '../../icons';
 import { CanvasColorMode } from '../../types/editor';
 import {
   uiStoreActions,

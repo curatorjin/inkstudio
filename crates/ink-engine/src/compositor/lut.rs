@@ -5,12 +5,16 @@
 //! - `levels`: input black/white point, gamma, output min/max, optional channel (`rgb`/`r`/`g`/`b`)
 //! - `gradient-map`: sorted hex color stops with `linear` or `smooth` (Hermite smoothstep) interpolation
 //! - `color-balance`: shadows/midtones/highlights shifts + `preserveLuminosity`
-//! - `hue-saturation`: analytic HSL hue/saturation/lightness shift and colorize
+//! - `brightness-contrast`, `posterization`, `reverse-gradient`, `binarization`, `hue-saturation`:
+//!   the tonal corrections of `tools::filters`, so a layer gives the same result as the menu command
+//! - `hue-saturation` also supports HSL colorize mode
 //! - `black-and-white`: Photoshop-style six-color channel mix with optional tint
 //! - `exposure`: exposure value / offset / gamma correction
 //! - `invert`: simple color inversion
 
+use crate::gpu_texture::EngineTextures;
 use crate::tiles::parse_hex_rgba8;
+use crate::tools::filters::{apply_tonal_rgba8, TonalSpec};
 use std::collections::HashMap;
 
 /// Parsed non-destructive adjustment layer payload (from `LayerNodeMeta::adjustment_data`).
@@ -40,10 +44,15 @@ pub enum ParsedAdjustment {
         highlights: [f32; 3],
         preserve_luminosity: bool,
     },
+    /// Corrections where every channel follows the same curve.
+    Uniform(TonalSpec),
+    Binarization {
+        threshold: u8,
+    },
     HueSaturation {
         hue: f32,
         saturation: f32,
-        lightness: f32,
+        luminosity: f32,
         colorize: bool,
     },
     Exposure {
@@ -77,6 +86,9 @@ pub enum LevelsChannel {
 pub fn parse_adjustment_data(val: &serde_json::Value) -> Option<ParsedAdjustment> {
     let obj = val.as_object()?;
     let adj_type = obj.get("type")?.as_str()?;
+    let number = |key: &str, default: f64, min: f64, max: f64| {
+        obj.get(key).and_then(|v| v.as_f64()).unwrap_or(default).clamp(min, max) as f32
+    };
     match adj_type {
         "curves" => {
             let curves = obj.get("curves").and_then(|c| c.as_object());
@@ -151,17 +163,6 @@ pub fn parse_adjustment_data(val: &serde_json::Value) -> Option<ParsedAdjustment
                 .is_some_and(|s| s == "smooth");
             Some(ParsedAdjustment::GradientMap { stops, smooth })
         }
-        "hue-saturation" => {
-            let num = |key: &str, default: f32| -> f32 {
-                obj.get(key).and_then(|v| v.as_f64()).unwrap_or(default as f64) as f32
-            };
-            Some(ParsedAdjustment::HueSaturation {
-                hue: num("hue", 0.0),
-                saturation: num("saturation", 0.0),
-                lightness: num("lightness", 0.0),
-                colorize: obj.get("colorize").and_then(|v| v.as_bool()).unwrap_or(false),
-            })
-        }
         "exposure" => {
             let num = |key: &str, default: f32| -> f32 {
                 obj.get(key).and_then(|v| v.as_f64()).unwrap_or(default as f64) as f32
@@ -211,6 +212,37 @@ pub fn parse_adjustment_data(val: &serde_json::Value) -> Option<ParsedAdjustment
                 midtones: parse_triple("midtones"),
                 highlights: parse_triple("highlights"),
                 preserve_luminosity,
+            })
+        }
+        "brightness-contrast" => Some(ParsedAdjustment::Uniform(TonalSpec::BrightnessContrast {
+            brightness: number("brightness", 0.0, -100.0, 100.0),
+            contrast: number("contrast", 0.0, -100.0, 100.0),
+        })),
+        "posterization" => Some(ParsedAdjustment::Uniform(TonalSpec::Posterization {
+            levels: number("levels", 4.0, 2.0, 32.0) as u8,
+        })),
+        "reverse-gradient" => Some(ParsedAdjustment::Uniform(TonalSpec::ReverseGradient)),
+        "binarization" => Some(ParsedAdjustment::Binarization {
+            threshold: number("threshold", 128.0, 0.0, 255.0) as u8,
+        }),
+        "hue-saturation" => {
+            let colorize = obj.get("colorize").and_then(|v| v.as_bool()).unwrap_or(false);
+            let hue = if colorize {
+                number("hue", 0.0, 0.0, 360.0)
+            } else {
+                number("hue", 0.0, -180.0, 180.0)
+            };
+            let luminosity = obj
+                .get("luminosity")
+                .and_then(|v| v.as_f64())
+                .or_else(|| obj.get("lightness").and_then(|v| v.as_f64()))
+                .unwrap_or(0.0)
+                .clamp(-100.0, 100.0) as f32;
+            Some(ParsedAdjustment::HueSaturation {
+                hue,
+                saturation: number("saturation", 0.0, -100.0, 100.0),
+                luminosity,
+                colorize,
             })
         }
         _ => None,
@@ -588,8 +620,9 @@ pub fn evaluate_black_and_white_pixel(
 /// - `0`: per-channel LUT (`curves`, `levels`, `exposure`, `invert`)
 /// - `1`: luminance LUT (`gradient-map`)
 /// - `2`: analytic color-balance (also populates a neutral LUT fallback)
-/// - `3`: analytic hue/saturation (neutral LUT fallback)
-/// - `4`: analytic black & white (neutral LUT fallback)
+/// - `3`: analytic hue/saturation, `4`: threshold (both leave the LUT unused)
+/// - `5`: per-channel LUT with hard steps (`posterization`)
+/// - `6`: analytic black & white (neutral LUT fallback)
 pub fn build_adjustment_lut_rgba8(adj: &ParsedAdjustment) -> (u32, [u8; 1024]) {
     let mut out = [255u8; 1024];
     match adj {
@@ -710,8 +743,14 @@ pub fn build_adjustment_lut_rgba8(adj: &ParsedAdjustment) -> (u32, [u8; 1024]) {
                 out[o + 2] = i as u8;
                 out[o + 3] = 255;
             }
-            (4, out)
+            (6, out)
         }
+        ParsedAdjustment::Uniform(spec) => {
+            let ramp: Vec<u8> = (0..=255u8).flat_map(|v| [v, v, v, 255]).collect();
+            out.copy_from_slice(&apply_tonal_rgba8(&ramp, 256, 1, spec));
+            (if matches!(spec, TonalSpec::Posterization { .. }) { 5 } else { 0 }, out)
+        }
+        ParsedAdjustment::Binarization { .. } => (4, out),
     }
 }
 
@@ -750,7 +789,7 @@ impl AdjustmentLutCache {
         };
 
         if !self.entries.contains_key(layer_id) {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
+            let texture = device.create_engine_texture(&wgpu::TextureDescriptor {
                 label: Some("ink-adj-lut-256x1"),
                 size: wgpu::Extent3d {
                     width: 256,

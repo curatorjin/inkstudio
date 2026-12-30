@@ -24,7 +24,9 @@ import {
   VALID_CHROME_STYLES,
   VALID_CORNER_RADIUS_PRESETS,
   VALID_DENSITY_PRESETS,
+  VALID_DESIGNS,
   VALID_FONT_PROFILES,
+  VALID_ICON_PACKS,
   VALID_ICON_STROKE_WIDTHS,
   VALID_LAYER_THUMB_SIZES,
   VALID_LOOK_PRESETS,
@@ -35,6 +37,7 @@ import {
   normalizeHex6,
   sanitizeAppearanceConfig,
 } from '../types/appearance';
+import { setIconPack } from '../icons/iconPack';
 import { t } from '../i18n';
 
 export interface RgbColor {
@@ -152,7 +155,8 @@ function srgbChannelToLinear(channel255: number): number {
   return Math.pow((u + 0.055) / 1.055, 2.4);
 }
 
-function oklchToLinearRgbRaw(
+/** Not limited to sRGB: channels outside [0, 1] mean that sRGB cannot show the color. */
+export function oklchToLinearRgbRaw(
   l: number,
   c: number,
   hDeg: number
@@ -472,6 +476,16 @@ const DENSITY_SCALES: Record<
   },
 };
 
+/** The simplified design has larger text, so everything that holds it is taller. */
+const SIMPLIFIED_DENSITY_SCALES: typeof DENSITY_SCALES = {
+  compact: { panelPadding: '8px', controlHeight: '28px', rowHeight: '28px', islandsGap: '4px' },
+  balanced: { panelPadding: '8px', controlHeight: '32px', rowHeight: '32px', islandsGap: '6px' },
+  comfortable: { panelPadding: '12px', controlHeight: '36px', rowHeight: '36px', islandsGap: '8px' },
+};
+
+/** Lighter fields on panels above this lightness would leave their text too little contrast. */
+const MAX_RAISED_FIELD_PANEL_L = 0.4;
+
 // Linux (WebKitGTK) fallbacks sit after every Windows / macOS family, so those platforms
 // resolve exactly the fonts they did before.
 const FONT_STACKS: Record<FontProfile, { sans: string; mono: string }> = {
@@ -486,6 +500,11 @@ const FONT_STACKS: Record<FontProfile, { sans: string; mono: string }> = {
   technical: {
     sans: '"IBM Plex Sans", "DIN Alternate", "Bahnschrift", "Segoe UI", -apple-system, "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Noto Sans", "Ubuntu", "Cantarell", "Noto Sans CJK JP", "Liberation Sans", sans-serif',
     mono: '"JetBrains Mono", "IBM Plex Mono", "Fira Code", Consolas, "BIZ UDGothic", "Yu Gothic", "Meiryo", "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono CJK JP", ui-monospace, monospace',
+  },
+  // Tahoma has no Japanese glyphs, those come from the fonts after it
+  old: {
+    sans: 'Tahoma, "MS UI Gothic", "Segoe UI", "Lucida Grande", Geneva, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "DejaVu Sans", Verdana, "Noto Sans", "Noto Sans CJK JP", "Liberation Sans", sans-serif',
+    mono: 'Tahoma, "MS UI Gothic", "Segoe UI", "Lucida Grande", Geneva, "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "DejaVu Sans", Verdana, "Noto Sans", "Noto Sans CJK JP", "Liberation Sans", sans-serif',
   },
 };
 
@@ -549,7 +568,9 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
   const anchor = LOOK_PRESETS[anchorId] ?? LOOK_PRESETS['graphite-atelier'];
 
   // 1. Resolve continuous brightness & polarity (avoiding unreadable mid-grey deadband)
-  const brightnessOffset = (config.surfaceBrightness / 100) * 0.18;
+  const brightnessRange =
+    anchor.maxPanelL && config.surfaceBrightness > 0 ? anchor.maxPanelL - anchor.panelL : 0.18;
+  const brightnessOffset = (config.surfaceBrightness / 100) * brightnessRange;
   const rawPanelL = clamp(anchor.panelL + brightnessOffset, 0.08, 0.968);
 
   const colorScheme: ColorScheme =
@@ -574,6 +595,8 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
     oklchToRgb(l, surfaceChromaForLightness(baseChroma, l), surfaceHue);
 
   // 2. Compute strict 4-step material hierarchy (void -> panel -> control/recessed -> elevated)
+  const spreadDarker = contrast * (anchor.surfaceSpread?.darker ?? 1);
+  const spreadLighter = contrast * (anchor.surfaceSpread?.lighter ?? 1);
   let voidL: number;
   let headerL: number;
   let inputL: number;
@@ -583,25 +606,32 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
   let elevatedL: number;
 
   if (colorScheme === 'dark') {
-    voidL = clamp(panelL - 0.0435 * contrast, 0.03, Math.max(0.03, panelL - 0.018));
+    voidL = clamp(panelL - 0.0435 * spreadDarker, 0.03, Math.max(0.03, panelL - 0.018));
     headerL = clamp(
-      panelL - 0.022 * contrast,
+      panelL - 0.022 * spreadDarker,
       voidL + 0.006,
       Math.max(voidL + 0.006, panelL - 0.008)
     );
-    inputL = clamp(panelL - 0.034 * contrast, voidL, Math.max(voidL, panelL - 0.012));
-    controlL = clamp(panelL + 0.028 * contrast, panelL + 0.014, 0.538);
-    controlHoverL = clamp(panelL + 0.0495 * contrast, controlL + 0.01, 0.55);
-    controlActiveL = clamp(panelL + 0.07 * contrast, controlHoverL + 0.01, 0.562);
-    elevatedL = clamp(panelL + 0.042 * contrast, controlL + 0.006, 0.548);
+    inputL = clamp(panelL - 0.034 * spreadDarker, voidL, Math.max(voidL, panelL - 0.012));
+    controlL = clamp(panelL + 0.028 * spreadLighter, panelL + 0.014, 0.538);
+    controlHoverL = clamp(panelL + 0.0495 * spreadLighter, controlL + 0.01, 0.55);
+    controlActiveL = clamp(panelL + 0.07 * spreadLighter, controlHoverL + 0.01, 0.562);
+    elevatedL = clamp(panelL + 0.042 * spreadLighter, controlL + 0.006, 0.548);
   } else {
+    const step = contrast * (anchor.surfaceSpread?.darker ?? 1);
     voidL = clamp(panelL - 0.048 * contrast, 0.575, panelL - 0.022);
     headerL = clamp(panelL - 0.022 * contrast, voidL + 0.008, panelL - 0.008);
-    controlL = clamp(panelL - 0.032 * contrast, 0.592, panelL - 0.015);
-    controlHoverL = clamp(panelL - 0.052 * contrast, 0.58, controlL - 0.01);
-    controlActiveL = clamp(panelL - 0.072 * contrast, 0.568, controlHoverL - 0.01);
+    controlL = clamp(panelL - 0.032 * step, 0.592, panelL - 0.015);
+    controlHoverL = clamp(panelL - 0.052 * step, 0.58, controlL - 0.01);
+    controlActiveL = clamp(panelL - 0.072 * step, 0.568, controlHoverL - 0.01);
     inputL = clamp(panelL + 0.028 * contrast, Math.min(0.98, panelL + 0.01), 0.982);
     elevatedL = clamp(panelL + 0.038 * contrast, Math.min(0.984, panelL + 0.014), 0.986);
+  }
+
+  // One tone for the whole panel, and fields one step away from it, so nothing needs a border
+  if (config.design === 'simplified') {
+    headerL = panelL;
+    if (colorScheme === 'light' || panelL <= MAX_RAISED_FIELD_PANEL_L) inputL = controlL;
   }
 
   let voidRgb = makeSurfaceRgb(voidL);
@@ -631,7 +661,9 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
     case 'linked':
     default: {
       const matteL = clamp(anchor.canvasMatteL + brightnessOffset, 0.04, 0.92);
-      canvasMatteHex = rgbToHex(makeSurfaceRgb(matteL));
+      canvasMatteHex = anchor.neutralMatte
+        ? oklchToHex(matteL, 0, 0)
+        : rgbToHex(makeSurfaceRgb(matteL));
       break;
     }
   }
@@ -667,12 +699,36 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
     accentHex = oklchToHex(tone.l, tone.c, tone.h);
   }
 
+  // A solid selection carries accent colored labels and icons
+  const selection: OklchColor | null =
+    anchor.selection && colorScheme === 'dark'
+      ? { ...anchor.selection, l: panelL + anchor.selection.step }
+      : null;
+  const selectionRgb = selection && oklchToRgb(selection.l, selection.c, selection.h);
+  const selectionHoverRgb = selection && oklchToRgb(selection.l + 0.03, selection.c, selection.h);
+  if (selectionRgb && selectionHoverRgb) {
+    const lift = (backgrounds: RgbColor[], ratio: number) =>
+      enforceContrastGuardrail(
+        hexToOklch(accentHex) ?? { l: 0.922, c: 0, h: 0 },
+        backgrounds,
+        'lighter',
+        ratio
+      );
+    accentHex = lift([selectionRgb, controlRgb], 4.5);
+    accentHex = lift([selectionHoverRgb, controlActiveRgb], 3.0);
+  }
+
   let accentRgb = parseHexColor(accentHex) ?? { r: 229, g: 229, b: 229 };
   let accentContrast = pickHighContrastForeground(accentRgb, '#161616', '#f2f2f2');
   let accentSubtle = formatRgba(accentRgb, colorScheme === 'dark' ? 0.14 : 0.12);
   let accentHover = formatRgba(accentRgb, colorScheme === 'dark' ? 0.22 : 0.18);
   let accentBorder = formatRgba(accentRgb, colorScheme === 'dark' ? 0.34 : 0.36);
   let borderFocus = formatRgba(accentRgb, colorScheme === 'dark' ? 0.58 : 0.62);
+  if (selection && selectionRgb && selectionHoverRgb) {
+    accentSubtle = rgbToHex(selectionRgb);
+    accentHover = rgbToHex(selectionHoverRgb);
+    accentBorder = oklchToHex(selection.l + 0.14, selection.c, selection.h);
+  }
 
   // 6. Text & Icon hierarchy with automatic WCAG contrast guardrail
   const textDirection: 'lighter' | 'darker' = colorScheme === 'dark' ? 'lighter' : 'darker';
@@ -681,6 +737,7 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
   const textChroma = baseChroma * (textTint ? textTint.chromaScale : 0.32);
   const textHue = textTint ? textTint.h : surfaceHue;
 
+  let solidSelection = selectionRgb;
   const computeTextAndSemanticTokens = (
     surfPanel: RgbColor,
     surfControl: RgbColor,
@@ -691,29 +748,45 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
     const primarySurfaces = [surfPanel, surfControl, surfInput, surfHeader, surfElevated];
     const uiSurfaces = [surfPanel, surfControl, surfElevated];
 
-    const primaryInitL = colorScheme === 'dark' ? 0.922 : 0.225;
+    const primaryInitL = selectionRgb ? 0.96 : colorScheme === 'dark' ? 0.922 : 0.225;
     const secondaryInitL = colorScheme === 'dark' ? 0.785 : 0.365;
     const mutedInitL = colorScheme === 'dark' ? 0.635 : 0.485;
     const disabledInitL = colorScheme === 'dark' ? 0.455 : 0.64;
     const iconDefaultInitL = colorScheme === 'dark' ? 0.84 : 0.31;
     const iconMutedInitL = colorScheme === 'dark' ? 0.635 : 0.485;
 
-    const textPrimary = enforceContrastGuardrail(
-      { l: primaryInitL, c: textChroma, h: textHue },
-      primarySurfaces,
-      textDirection,
+    // On a solid selection secondary text gets 4:1, so that it stays apart from primary text
+    const onSelection = (hex: string, ratio: number): string => {
+      const color = hexToOklch(hex);
+      if (!solidSelection || !color) return hex;
+      return enforceContrastGuardrail(color, [solidSelection], textDirection, ratio);
+    };
+
+    const textPrimary = onSelection(
+      enforceContrastGuardrail(
+        { l: primaryInitL, c: textChroma, h: textHue },
+        primarySurfaces,
+        textDirection,
+        4.5
+      ),
       4.5
     );
-    const textSecondary = enforceContrastGuardrail(
-      { l: secondaryInitL, c: textChroma, h: textHue },
-      uiSurfaces,
-      textDirection,
-      4.5
+    const textSecondary = onSelection(
+      enforceContrastGuardrail(
+        { l: secondaryInitL, c: textChroma, h: textHue },
+        uiSurfaces,
+        textDirection,
+        4.5
+      ),
+      4.0
     );
-    const textMuted = enforceContrastGuardrail(
-      { l: mutedInitL, c: textChroma, h: textHue },
-      uiSurfaces,
-      textDirection,
+    const textMuted = onSelection(
+      enforceContrastGuardrail(
+        { l: mutedInitL, c: textChroma, h: textHue },
+        uiSurfaces,
+        textDirection,
+        3.0
+      ),
       3.0
     );
 
@@ -766,16 +839,24 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
       }
     }
 
-    const iconDefault = enforceContrastGuardrail(
-      { l: iconDefaultInitL, c: textChroma, h: textHue },
-      uiSurfaces,
-      textDirection,
-      3.0
+    textDisabled = onSelection(textDisabled, disabledFloor);
+
+    const iconDefault = onSelection(
+      enforceContrastGuardrail(
+        { l: iconDefaultInitL, c: textChroma, h: textHue },
+        uiSurfaces,
+        textDirection,
+        3.0
+      ),
+      4.0
     );
-    const iconMuted = enforceContrastGuardrail(
-      { l: iconMutedInitL, c: textChroma, h: textHue },
-      uiSurfaces,
-      textDirection,
+    const iconMuted = onSelection(
+      enforceContrastGuardrail(
+        { l: iconMutedInitL, c: textChroma, h: textHue },
+        uiSurfaces,
+        textDirection,
+        3.0
+      ),
       3.0
     );
 
@@ -786,9 +867,18 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
     const successInit: OklchColor =
       colorScheme === 'dark' ? { l: 0.73, c: 0.11, h: 150 } : { l: 0.49, c: 0.12, h: 150 };
 
-    const danger = enforceContrastGuardrail(dangerInit, uiSurfaces, textDirection, 3.0);
-    const warning = enforceContrastGuardrail(warningInit, uiSurfaces, textDirection, 3.0);
-    const success = enforceContrastGuardrail(successInit, uiSurfaces, textDirection, 3.0);
+    const danger = onSelection(
+      enforceContrastGuardrail(dangerInit, uiSurfaces, textDirection, 3.0),
+      3.0
+    );
+    const warning = onSelection(
+      enforceContrastGuardrail(warningInit, uiSurfaces, textDirection, 3.0),
+      3.0
+    );
+    const success = onSelection(
+      enforceContrastGuardrail(successInit, uiSurfaces, textDirection, 3.0),
+      3.0
+    );
 
     return {
       textPrimary,
@@ -813,8 +903,10 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
 
   // 7. Geometry, spacing, typography & shadows
   const radii = RADIUS_SCALES[config.cornerRadius];
-  const densityMetrics = DENSITY_SCALES[config.density];
-  const fonts = FONT_STACKS[config.fontProfile];
+  const isSimplified = config.design === 'simplified';
+  const densityMetrics = (isSimplified ? SIMPLIFIED_DENSITY_SCALES : DENSITY_SCALES)[config.density];
+  const { sans, mono } = FONT_STACKS[config.fontProfile];
+  const fonts = { sans, mono: isSimplified ? sans : mono };
   const panelGap = resolvePanelGap(config.chromeStyle, config.density);
 
   const shadowFloating =
@@ -923,6 +1015,26 @@ function computeResolvedAppearanceTokens(config: AppearanceConfig): ResolvedAppe
         if (!overrides['--ui-border-focus']) {
           borderFocus = formatRgba(parsedAccent, colorScheme === 'dark' ? 0.58 : 0.62);
           tokens['--ui-border-focus'] = borderFocus;
+        }
+      }
+    }
+
+    // The solid selection fits the surfaces and the accent of the look only: use a tint otherwise
+    const tintKeys = ['--ui-bg-panel', '--ui-bg-control', '--ui-bg-elevated', '--ui-accent'] as const;
+    if (solidSelection && tintKeys.some((key) => overrides[key] && tokens[key] === overrides[key])) {
+      solidSelection = null;
+      const tints = [
+        ['--ui-accent-subtle', 14],
+        ['--ui-accent-hover', 22],
+        ['--ui-accent-border', 34],
+      ] as const;
+      const accent = tokens['--ui-accent'];
+      const accentHexRgb = parseHexColor(accent);
+      for (const [key, percent] of tints) {
+        if (!overrides[key]) {
+          tokens[key] = accentHexRgb
+            ? formatRgba(accentHexRgb, percent / 100)
+            : `color-mix(in srgb, ${accent} ${percent}%, transparent)`;
         }
       }
     }
@@ -1039,6 +1151,10 @@ export function applyAppearanceTokens(
 
   const { tokens, colorScheme, config: sanitized } = resolved;
 
+  if (typeof document !== 'undefined' && root === document.documentElement) {
+    setIconPack(sanitized.iconPack);
+  }
+
   // Apply all semantic `--ui-*` CSS custom properties
   for (const [key, value] of Object.entries(tokens)) {
     setStylePropCached(root, propCache, key, value);
@@ -1077,6 +1193,7 @@ export function applyAppearanceTokens(
   if (typeof root.setAttribute === 'function') {
     setAttrCached(root, attrCache, 'data-color-scheme', colorScheme);
     setAttrCached(root, attrCache, 'data-look-preset', sanitized.lookPreset);
+    setAttrCached(root, attrCache, 'data-design', sanitized.design);
     setAttrCached(root, attrCache, 'data-chrome-style', sanitized.chromeStyle);
     setAttrCached(root, attrCache, 'data-density', sanitized.density);
     setAttrCached(root, attrCache, 'data-radius', sanitized.cornerRadius);
@@ -1229,6 +1346,17 @@ export function parseThemePreset(rawJson: string): ParseThemePresetResult {
       ok: false,
       error: t('Invalid baseLookPreset "{value}".', { value: String(app.baseLookPreset) }),
     };
+  }
+
+  if (app.design !== undefined && !VALID_DESIGNS.has(app.design as AppearanceConfig['design'])) {
+    return { ok: false, error: t('Invalid design "{value}".', { value: String(app.design) }) };
+  }
+
+  if (
+    app.iconPack !== undefined &&
+    !VALID_ICON_PACKS.has(app.iconPack as AppearanceConfig['iconPack'])
+  ) {
+    return { ok: false, error: t('Invalid iconPack "{value}".', { value: String(app.iconPack) }) };
   }
 
   const numericChecks: Array<{

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, FolderOpen, Loader2, Timer, X } from 'lucide-react';
+import { AlertTriangle, FolderOpen, Loader2, Timer, X } from '../icons';
 import { isImeComposing, useI18n } from '../i18n';
 import {
   MAX_SKETCH_CANVAS,

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Keyboard, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Keyboard, Trash2, X } from '../icons';
 import {
   CommandDefinition,
   cloneKeyboardEventLike,
@@ -123,7 +123,7 @@ export const SubToolShortcutModal: React.FC<SubToolShortcutModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-[340px] rounded-ui-lg bg-ui-panel border border-ui-default shadow-ui-popover overflow-hidden text-xs text-ui-primary"
       >
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
           <div className="flex items-center gap-1.5 min-w-0">
             <Keyboard className="w-3.5 h-3.5 text-ui-accent shrink-0" />
             <span className="font-medium text-ui-primary truncate">

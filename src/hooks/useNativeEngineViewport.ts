@@ -5,6 +5,8 @@ import { CanvasNavigationHandle } from './useCanvasNavigation';
 import {
   selectIsAnyModalOpen,
   uiStoreActions,
+  useAnimationCameraStore,
+  useLayerMotionStore,
   useDocumentStore,
   useToolStore,
   useUiStore,
@@ -16,6 +18,8 @@ import {
   INTERFACE_SCALE_APPLIED_EVENT,
   getEffectivePhysicalDpr,
 } from '../utils/interfaceScale';
+import { getEffectiveModifierKeysForTool } from '../utils/shortcutManager';
+import { useHeldCanvasAction } from '../utils/heldCanvasAction';
 import {
   CURSOR_PRO_OPTIONS_CHANGE_EVENT,
   CURSOR_PRO_OPTIONS_STORAGE_KEY,
@@ -88,6 +92,8 @@ export interface UseNativeEngineViewportParams {
   brushSettings: BrushSettings;
   primaryColor: string;
   activeLayer?: LayerItem | null;
+  /** The active layer is a folder, but a stroke makes a new cel to draw on */
+  drawsOnNewCel?: boolean;
   isMaskMode?: boolean;
   isSquare: boolean;
   thicknessRatio: number;
@@ -453,6 +459,7 @@ export function computeNativeBrushSyncSignature(
       brushSettings.flow,
       brushSettings.brushDensity,
       brushSettings.adjustDensityByGap,
+      brushSettings.cspRules,
       brushSettings.hardness,
       brushSettings.antiAlias,
       brushSettings.spacing,
@@ -494,6 +501,7 @@ export function computeNativeBrushSyncSignature(
       brushSettings.paperTextureMode,
       brushSettings.grainMappingMode,
       brushSettings.paperTextureScale,
+      brushSettings.paperTextureReferenceSize,
       brushSettings.paperTextureRotate,
       brushSettings.paperTextureOffsetX,
       brushSettings.paperTextureOffsetY,
@@ -548,6 +556,13 @@ export function computeNativeBrushSyncSignature(
       dualCfg?.dynamics,
       dualCfg?.isRibbon,
       dualCfg?.ribbonRepeatMode,
+      dualCfg?.blendColor,
+      dualCfg?.antiAlias,
+      dualCfg?.blendTipsMode,
+      dualCfg?.isColorTip,
+      dualCfg?.isDualToneTip,
+      dualCfg?.paper,
+      cachedFnv1aHashHex(dualCfg?.paperTexture),
       brushSettings.dualScale,
       cachedFnv1aHashHex(brushSettings.dualTipDataUrl),
       brushSettings.dualSubTips?.map(
@@ -585,6 +600,7 @@ export function computeNativeBrushSyncSignature(
       brushSettings.bristle,
       brushSettings.naturalPaint,
       brushSettings.impasto,
+      brushSettings.watercolor,
     ]);
   } catch {
     return `${Date.now()}`;
@@ -601,6 +617,7 @@ export function useNativeEngineViewport({
   brushSettings,
   primaryColor,
   activeLayer,
+  drawsOnNewCel = false,
   isMaskMode = false,
   isSquare,
   thicknessRatio,
@@ -630,6 +647,11 @@ export function useNativeEngineViewport({
   const themePreset = useUiStore((s) => s.appSettings.themePreset);
   const appearance = useUiStore((s) => s.appSettings.appearance);
   const modifierKeys = useUiStore((s) => s.appSettings.modifierKeys);
+  const isResizeCanvasModalOpen = useUiStore((s) => s.isResizeCanvasModalOpen);
+  // The pointer moves the camera frame or a layer instead of drawing
+  const isMovingCamera = useAnimationCameraStore((s) => s.isSelected && !s.isLookingThrough);
+  const isMovingLayer = useLayerMotionStore((s) => s.selectedLayerId !== null);
+  const isEditingMovement = isMovingCamera || isMovingLayer;
   const wheelModeRaw = modifierKeys?.mouseWheel ?? 'zoom';
   const globalPressureCurve = useUiStore((s) => s.appSettings.pressureCurve);
   const isUpdaterModalOpen = useUpdaterStore((s) => s.isModalOpen);
@@ -638,7 +660,8 @@ export function useNativeEngineViewport({
       selectIsAnyModalOpen(s) ||
       s.isBrushStudioModalOpen ||
       s.isAppearanceStudioOpen ||
-      s.is3DLayerOpen
+      // With any other tool the 3D stage lets the pointer through, so one can draw over the model
+      (s.is3DLayerOpen && tool === '3d')
   );
   const isModalOpen = isUiModalOpen || isUpdaterModalOpen || hasDomModal;
   const isWorkspaceVisible = hasOpenDocument && appView === 'workspace';
@@ -681,10 +704,16 @@ export function useNativeEngineViewport({
   const lastRulerSyncSigRef = useRef<string>('');
   const lastPressureCurveSigRef = useRef<string>('');
 
+  const isCanvasKeyHeld = useHeldCanvasAction() !== 'none';
   const nativeStrokeOwned =
     nativeActive &&
     isWorkspaceVisible &&
-    canNativeEngineHandleBrush(tool, brushSettings, activeLayer, isMaskMode);
+    canNativeEngineHandleBrush(
+      tool,
+      brushSettings,
+      drawsOnNewCel ? undefined : activeLayer,
+      isMaskMode
+    );
 
   // Detect native Windows DX12 DirectComposition engine once on desktop
   useEffect(() => {
@@ -1506,12 +1535,15 @@ export function useNativeEngineViewport({
     if (!nativeActive || !hasOpenDocument) return;
     const hideCursor =
       isModalOpen ||
+      isEditingMovement ||
       isSpaceDown ||
       isPanning ||
       isRotating ||
       isZoomDragging ||
       isRotateModifier ||
       isResizingBrush ||
+      isCanvasKeyHeld ||
+      Boolean(isTipCursorTool && brushSettings.hideCursor) ||
       !isNativeStrokeTool(tool);
 
     void setNativeCursor({
@@ -1533,6 +1565,8 @@ export function useNativeEngineViewport({
     nativeActive,
     hasOpenDocument,
     tool,
+    isTipCursorTool,
+    brushSettings.hideCursor,
     brushSettings.size,
     thicknessRatio,
     thicknessVertical,
@@ -1543,12 +1577,14 @@ export function useNativeEngineViewport({
     cursorRotationSpec.source,
     cursorRotationSpec.orientationOffsetDeg,
     isModalOpen,
+    isEditingMovement,
     isSpaceDown,
     isPanning,
     isRotating,
     isZoomDragging,
     isRotateModifier,
     isResizingBrush,
+    isCanvasKeyHeld,
   ]);
 
   // Sync interaction policy (tool classification, wheel mode, focus & modal guards)
@@ -1561,14 +1597,20 @@ export function useNativeEngineViewport({
           ? 'brush-size'
           : 'zoom';
 
+    const effectiveModifierKeys = isResizeCanvasModalOpen
+      ? modifierKeys
+      : getEffectiveModifierKeysForTool(modifierKeys, tool);
+
     void setNativePolicy({
       activeTool: classifyNativeTool(tool),
-      nativeStrokeEnabled: nativeStrokeOwned && !isResizingBrush,
+      nativeStrokeEnabled:
+        nativeStrokeOwned && !isResizingBrush && !isCanvasKeyHeld && !isEditingMovement,
       wheelMode,
       textInputFocused,
       workspaceInteracting,
-      modalOpen: isModalOpen || Boolean(openPopover),
-      modifierKeys: extractNativeModifierKeyBindings(modifierKeys),
+      // A dock popover is not a modal: it only blocks the canvas under itself (occluder rects).
+      modalOpen: isModalOpen,
+      modifierKeys: extractNativeModifierKeyBindings(effectiveModifierKeys),
     });
   }, [
     nativeActive,
@@ -1576,12 +1618,14 @@ export function useNativeEngineViewport({
     tool,
     nativeStrokeOwned,
     isResizingBrush,
+    isCanvasKeyHeld,
+    isEditingMovement,
     wheelModeRaw,
     modifierKeys,
+    isResizeCanvasModalOpen,
     textInputFocused,
     workspaceInteracting,
     isModalOpen,
-    openPopover,
   ]);
 
   // Bidirectional camera sync between Rust 120–240Hz navigator and React useCanvasNavigation

@@ -44,14 +44,20 @@ export const ES_WORKSPACE: TranslationDictionary = {
   'Default Illustration': 'Ilustración predeterminada',
   'Photoshop Studio': 'Estudio Photoshop',
   'Clip Studio': 'Clip Studio',
+  'Animate Studio': 'Estudio Animate',
+  'Toonz Studio': 'Estudio Toonz',
+  'Everything on the right like in Adobe Animate: tools at the edge, properties next to them':
+    'Todo a la derecha como en Adobe Animate: herramientas en el borde y propiedades al lado',
+  'Like OpenToonz: tools left, options on top, color and palette right':
+    'Como OpenToonz: herramientas a la izquierda, opciones arriba, color y paleta a la derecha',
   'Manga Studio': 'Estudio de manga',
   'Minimalist Tablet': 'Tableta minimalista',
   'Balanced Atelier layout with brushes left & color/layers right':
     'Diseño de atelier equilibrado: pinceles a la izquierda y color/capas a la derecha',
   'Slim left tool rail, right Color/Brushes/Layers stack & top Options Bar':
     'Barra de herramientas estrecha a la izquierda, pila de Color/Pinceles/Capas a la derecha y barra de opciones arriba',
-  'Classic CSP SubTool / Property / Size left + Navigator / Color / Layers right':
-    'Configuración clásica de CSP: Subherramienta / Propiedades / Tamaño a la izquierda y Navegador / Color / Capas a la derecha',
+  'Classic CSP SubTool / Property / Color left + Navigator / Layers right':
+    'Configuración clásica de CSP: Subherramienta / Propiedades / Color a la izquierda y Navegador / Capas a la derecha',
   'Inking-first panels with dedicated Quick Access & Brush Size stack':
     'Paneles centrados en el entintado, con Acceso rápido y Tamaño del pincel siempre visibles',
   'Collapsed icon rails for maximum pen-display canvas space':
@@ -363,6 +369,9 @@ export const ES_WORKSPACE: TranslationDictionary = {
   'Rule of Thirds': 'Regla de los tercios',
   'Golden Ratio': 'Proporción áurea',
   'No Grid': 'Sin cuadrícula',
+  'Golden Spiral': 'Espiral áurea',
+  'Spiral': 'Espiral',
+  'Rotate golden spiral': 'Girar la espiral áurea',
   'Snap crop frame to active selection bounds': 'Ajustar el marco de recorte a la selección activa',
   'Manual DPI:': 'PPP manuales:',
   'Ratio:': 'Relación:',
@@ -458,6 +467,8 @@ export const ES_WORKSPACE: TranslationDictionary = {
   'Desktop': 'Escritorio',
   'Web': 'Web',
   'License': 'Licencia',
+  '3D Skeleton': 'Esqueleto 3D',
+  'modified': 'modificado',
   'Stack': 'Tecnologías',
   "What's New in v{version}": 'Novedades de la versión v{version}',
   'Updates': 'Actualizaciones',
@@ -621,11 +632,11 @@ export const ES_WORKSPACE: TranslationDictionary = {
   'Size {size}px': 'Tamaño {size}px',
   'Hard {value}%': 'Dureza {value}%',
   'Quick Palette': 'Paleta rápida',
-  'Drop 3D model (.glb, .gltf, .obj) to load':
-    'Suelta un modelo 3D (.glb, .gltf, .obj) para cargarlo',
+  'Drop 3D model (.glb, .gltf, .obj, .fbx) to load':
+    'Suelta un modelo 3D (.glb, .gltf, .obj, .fbx) para cargarlo',
   'Drop image to import as layer': 'Suelta una imagen para importarla como capa',
-  'Drop 3D model (.glb, .gltf, .obj) or image':
-    'Suelta un modelo 3D (.glb, .gltf, .obj) o una imagen',
+  'Drop 3D model (.glb, .gltf, .obj, .fbx) or image':
+    'Suelta un modelo 3D (.glb, .gltf, .obj, .fbx) o una imagen',
 
   // =========================================================================
   // Document Lifecycle, App Close, File Dialogs, Save Manager & External Drop
@@ -779,10 +790,10 @@ export const ES_WORKSPACE: TranslationDictionary = {
   'Failed to import dropped 3D model.': 'No se pudo importar el modelo 3D arrastrado.',
   'Failed to read dropped image file.': 'No se pudo leer el archivo de imagen arrastrado.',
   'Failed to import dropped image.': 'No se pudo importar la imagen arrastrada.',
-  'Unsupported file type. Drop .glb, .gltf, .obj 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.':
-    'Tipo de archivo no compatible. Suelta modelos 3D .glb, .gltf u .obj, o imágenes PNG, JPG, WebP, GIF, BMP o SVG.',
-  'Unsupported file type. Drop a .glb, .gltf, or .obj 3D model.':
-    'Tipo de archivo no compatible. Suelta un modelo 3D .glb, .gltf u .obj.',
+  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.':
+    'Tipo de archivo no compatible. Suelta modelos 3D .glb, .gltf, .obj o .fbx, o imágenes PNG, JPG, WebP, GIF, BMP o SVG.',
+  'Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.':
+    'Tipo de archivo no compatible. Suelta un modelo 3D .glb, .gltf, .obj o .fbx.',
   'Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.':
     'Tipo de archivo no compatible. Suelta imágenes PNG, JPG, WebP, GIF, BMP o SVG.',
 

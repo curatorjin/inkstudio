@@ -9,6 +9,14 @@ use crate::types::{CameraState, NativeNavGesture};
 pub const MIN_ZOOM: f32 = 0.01;
 pub const MAX_ZOOM: f32 = 32.0;
 pub const ROTATION_CENTER_DAMP_RADIUS: f32 = 64.0;
+/// The zoom levels a click steps through, the same as `ZOOM_PRESETS` in `useCanvasNavigation.ts`.
+pub const ZOOM_STEPS: [f32; 26] = [
+    0.01, 0.02, 0.03, 0.05, 0.0625, 0.0833, 0.1, 0.125, 0.1667, 0.25, 0.3333, 0.5, 0.6667, 0.75, 1.0, 1.25,
+    1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, MAX_ZOOM,
+];
+/// How far the pointer may move in CSS pixels before a zoom click becomes a drag
+/// (`ZOOM_CLICK_SLOP_PX` in `useCanvasNavigation.ts`).
+pub const ZOOM_CLICK_SLOP_CSS: f32 = 5.0;
 /// Minimum visible strip of the artboard (in viewport CSS pixels) kept reachable inside the
 /// viewport so accidental panning, scrolling, or anchor-zooming can never lose the canvas
 /// into infinite matte void.
@@ -20,6 +28,16 @@ pub fn clamp_zoom(zoom: f32) -> f32 {
         1.0
     } else {
         zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    }
+}
+
+/// The next zoom level above or below `zoom` in [`ZOOM_STEPS`].
+pub fn step_zoom(zoom: f32, zoom_out: bool) -> f32 {
+    let zoom = clamp_zoom(zoom);
+    if zoom_out {
+        ZOOM_STEPS.iter().rev().copied().find(|&z| z < zoom * 0.99).unwrap_or(MIN_ZOOM)
+    } else {
+        ZOOM_STEPS.iter().copied().find(|&z| z > zoom * 1.01).unwrap_or(MAX_ZOOM)
     }
 }
 
@@ -236,6 +254,9 @@ enum ActiveGestureState {
         start_zoom: f32,
         start_pan_x: f32,
         start_pan_y: f32,
+        /// Left the click slop: letting go no longer steps the zoom.
+        dragged: bool,
+        zoom_out_on_click: bool,
     },
 }
 
@@ -263,6 +284,7 @@ impl NativeCameraNavigator {
         viewport_css_w: f32,
         viewport_css_h: f32,
         cam: &CameraState,
+        zoom_out_on_click: bool,
     ) {
         if !local_css_x.is_finite() || !local_css_y.is_finite() {
             return;
@@ -306,6 +328,8 @@ impl NativeCameraNavigator {
                 start_zoom: clamp_zoom(cam.zoom),
                 start_pan_x,
                 start_pan_y,
+                dragged: false,
+                zoom_out_on_click,
             },
         });
     }
@@ -388,7 +412,17 @@ impl NativeCameraNavigator {
                 start_zoom,
                 start_pan_x,
                 start_pan_y,
+                dragged,
+                ..
             } => {
+                if !*dragged {
+                    if (local_css_x - *anchor_x).hypot(local_css_y - *anchor_y) < ZOOM_CLICK_SLOP_CSS {
+                        return false;
+                    }
+                    *dragged = true;
+                    // Count from here, or the zoom would jump by the slop.
+                    *start_css_x = local_css_x;
+                }
                 let dx = local_css_x - *start_css_x;
                 let next_zoom = clamp_zoom(*start_zoom * (dx * 0.007).exp());
                 let ratio = next_zoom / (*start_zoom).max(MIN_ZOOM);
@@ -403,6 +437,33 @@ impl NativeCameraNavigator {
                 changed
             }
         }
+    }
+
+    /// Call when the button or pen is let go, before [`Self::end`]. A zoom gesture that never became
+    /// a drag is a click: it steps the zoom at the clicked point. Returns `true` if the camera changed.
+    pub fn apply_click(&self, cam: &mut CameraState) -> bool {
+        let Some(ActiveGestureState::ZoomDrag {
+            anchor_x,
+            anchor_y,
+            start_zoom,
+            start_pan_x,
+            start_pan_y,
+            dragged: false,
+            zoom_out_on_click,
+            ..
+        }) = self.active
+        else {
+            return false;
+        };
+        let next_zoom = step_zoom(start_zoom, zoom_out_on_click);
+        if (next_zoom - start_zoom).abs() <= 1e-5 {
+            return false;
+        }
+        let ratio = next_zoom / start_zoom;
+        cam.zoom = next_zoom;
+        cam.pan_x = anchor_x - (anchor_x - start_pan_x) * ratio;
+        cam.pan_y = anchor_y - (anchor_y - start_pan_y) * ratio;
+        true
     }
 
     pub fn end(&mut self) -> bool {
@@ -571,7 +632,7 @@ mod tests {
             flip_y: false,
         };
         let mut nav = NativeCameraNavigator::default();
-        nav.begin(NativeNavGesture::Pan, 100.0, 100.0, 800.0, 600.0, &cam);
+        nav.begin(NativeNavGesture::Pan, 100.0, 100.0, 800.0, 600.0, &cam, false);
         // Stationary packet at exact start coordinates must not mark camera dirty
         assert!(!nav.update(100.0, 100.0, false, &mut cam));
         // Actual pan movement returns true and updates pan
@@ -581,6 +642,50 @@ mod tests {
         // Repeated stationary packet at new position returns false
         assert!(!nav.update(145.0, 120.0, false, &mut cam));
         assert!(nav.end());
+    }
+
+    #[test]
+    fn test_zoom_click_steps_and_zoom_drag_does_not() {
+        let start = CameraState {
+            pan_x: 400.0,
+            pan_y: 300.0,
+            zoom: 0.9,
+            rotation: 30.0,
+            flip_x: true,
+            flip_y: false,
+        };
+        let mut nav = NativeCameraNavigator::default();
+
+        // A click with a little pen jitter goes to 100% and keeps the clicked point in place
+        let mut cam = start;
+        let before = viewport_css_to_doc(150.0, 220.0, 1920.0, 1080.0, &cam);
+        nav.begin(NativeNavGesture::ZoomDrag, 150.0, 220.0, 800.0, 600.0, &cam, false);
+        assert!(!nav.update(152.0, 221.0, false, &mut cam));
+        assert!(nav.apply_click(&mut cam));
+        assert!(nav.end());
+        assert_eq!(cam.zoom, 1.0);
+        let after = viewport_css_to_doc(150.0, 220.0, 1920.0, 1080.0, &cam);
+        assert!((before.0 - after.0).abs() < 1e-2 && (before.1 - after.1).abs() < 1e-2);
+
+        // The other way
+        let mut cam = start;
+        nav.begin(NativeNavGesture::ZoomDrag, 150.0, 220.0, 800.0, 600.0, &cam, true);
+        assert!(nav.apply_click(&mut cam));
+        assert!(nav.end());
+        assert_eq!(cam.zoom, 0.75);
+
+        // A drag zooms freely, without a jump at its start, even when it comes back
+        let mut cam = start;
+        nav.begin(NativeNavGesture::ZoomDrag, 150.0, 220.0, 800.0, 600.0, &cam, false);
+        assert!(!nav.update(156.0, 220.0, false, &mut cam));
+        assert!(nav.update(256.0, 220.0, false, &mut cam));
+        assert!((cam.zoom - 0.9 * 0.7f32.exp()).abs() < 1e-3);
+        nav.update(150.0, 220.0, false, &mut cam);
+        assert!(!nav.apply_click(&mut cam));
+        assert!(nav.end());
+
+        assert_eq!(step_zoom(MAX_ZOOM, false), MAX_ZOOM);
+        assert_eq!(step_zoom(MIN_ZOOM, true), MIN_ZOOM);
     }
 
     #[test]

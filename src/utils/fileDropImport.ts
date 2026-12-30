@@ -32,6 +32,7 @@ const MODEL_3D_EXTENSION_TO_MIME: Record<string, string> = {
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.obj': 'text/plain',
+  '.fbx': 'application/octet-stream',
 };
 
 const ALLOWED_MIME_TYPES = new Set<string>([
@@ -280,6 +281,7 @@ function resolveLayerRowTarget(
   if (!targetLayerId) return {};
 
   const isFolder = row.dataset.layerFolder === 'true';
+  const isExpandedFolder = row.dataset.layerExpanded === 'true';
   const rect = row.getBoundingClientRect();
   if (rect.height <= 0) {
     return { targetLayerId, position: isFolder ? 'inside' : 'above' };
@@ -288,7 +290,7 @@ function resolveLayerRowTarget(
   const ratio = (clientY - rect.top) / rect.height;
   if (isFolder) {
     if (ratio < 0.25) return { targetLayerId, position: 'above' };
-    if (ratio > 0.75) return { targetLayerId, position: 'below' };
+    if (!isExpandedFolder && ratio > 0.75) return { targetLayerId, position: 'below' };
     return { targetLayerId, position: 'inside' };
   }
   return { targetLayerId, position: ratio < 0.5 ? 'above' : 'below' };

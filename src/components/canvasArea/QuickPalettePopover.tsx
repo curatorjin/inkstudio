@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -7,16 +7,18 @@ import {
   SlidersHorizontal,
   Trash2,
   X,
-} from 'lucide-react';
-import { BrushSettings } from '../../types/editor';
+} from '../../icons';
+import { BrushPresetId, BrushSettings } from '../../types/editor';
 import {
   DEFAULT_QUICK_PALETTE_CONFIG,
   QuickPaletteConfig,
 } from '../../types/settings';
 import { COMMAND_CATALOG, CommandActionId } from '../../types/workspace';
 import {
+  selectActiveSubToolPresetId,
   toolStoreActions,
   uiStoreActions,
+  useSubToolGroupStore,
   useToolStore,
   useUiStore,
   useWorkspaceStore,
@@ -28,11 +30,77 @@ import {
   isCommandDisabled,
   renderCommandIcon,
 } from '../CommandBar';
+import { BrushTipThumbnail } from '../QuickBrushPanel';
+import { getCachedCustomBrushes } from '../../utils/brushStorage';
+import { migrateLegacyPresetId } from '../../utils/brushPresetManager';
+import { activateQuickBrush, resolveQuickBrush } from '../../utils/quickBrushUtils';
+import { getEffectiveBrushGroupId, getOrderedSubToolIdsForTab } from '../../utils/subToolGroups';
+import { resolveAppearanceTokens } from '../../utils/themeEngine';
 import { notifyOccludersDirty } from '../focus/focusHudUtils';
 import { useI18n } from '../../i18n';
 
 const MAX_QUICK_PALETTE_COLORS = 18;
 const MAX_QUICK_PALETTE_ACTIONS = 12;
+const EDGE_MARGIN = 8;
+
+const QuickPaletteBrushes: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { td } = useI18n();
+  const pinnedIds = useWorkspaceStore((s) => s.quickBrushPanel.brushIds);
+  const activePresetId = useToolStore(selectActiveSubToolPresetId);
+  const appearance = useUiStore((s) => s.appSettings.appearance);
+  const isLightScheme = useMemo(
+    () => resolveAppearanceTokens(appearance).colorScheme === 'light',
+    [appearance]
+  );
+  const customBrushes = getCachedCustomBrushes();
+  const groups = useSubToolGroupStore((s) => s.groups);
+  const groupOverrides = useSubToolGroupStore((s) => s.brushGroupOverrides);
+  const groupOrders = useSubToolGroupStore((s) => s.builtinGroupOrders);
+  const activeId = migrateLegacyPresetId(activePresetId);
+  const brushes = useMemo(() => {
+    const resolve = (ids: readonly BrushPresetId[]) =>
+      ids.flatMap((id) => resolveQuickBrush(id, customBrushes) ?? []);
+    const pinned = resolve(pinnedIds);
+    if (pinned.length > 0) return pinned;
+    // Nothing pinned yet: the group of the current brush
+    const groupId = getEffectiveBrushGroupId(activeId, groups, groupOverrides, customBrushes);
+    return resolve(
+      getOrderedSubToolIdsForTab(groupId, groups, customBrushes, groupOverrides, groupOrders)
+    );
+  }, [pinnedIds, customBrushes, activeId, groups, groupOverrides, groupOrders]);
+
+  if (brushes.length === 0) return null;
+  return (
+    <div
+      data-testid="quick-palette-brushes"
+      className="grid grid-cols-5 gap-1 max-h-[108px] overflow-y-auto overscroll-contain"
+    >
+      {brushes.map((brush) => {
+        const name = brush.isCustom ? brush.name : td(brush.name);
+        return (
+          <button
+            key={brush.id}
+            type="button"
+            data-testid={`quick-palette-brush-${brush.id}`}
+            onClick={() => {
+              void activateQuickBrush(brush, customBrushes);
+              onClose();
+            }}
+            title={name}
+            aria-label={name}
+            className={`h-8 rounded-ui-xs border flex items-center justify-center overflow-hidden cursor-pointer ${
+              brush.id === activeId
+                ? 'bg-ui-accent-subtle border-ui-accent-border'
+                : 'bg-ui-control border-ui-subtle hover:bg-ui-control-hover'
+            }`}
+          >
+            <BrushTipThumbnail brush={brush} size={22} isLightScheme={isLightScheme} />
+          </button>
+        );
+      })}
+    </div>
+  );
+};
 
 export interface QuickPaletteEditorProps {
   config: QuickPaletteConfig;
@@ -110,6 +178,16 @@ export const QuickPaletteEditor: React.FC<QuickPaletteEditorProps> = ({
       data-testid="quick-palette-editor"
       className={compact ? 'space-y-2 text-[11px]' : 'space-y-3 text-xs'}
     >
+      <label className="flex items-center gap-1.5 cursor-pointer text-ui-primary">
+        <input
+          type="checkbox"
+          data-testid="quick-palette-toggle-brushes"
+          checked={config.showBrushes}
+          onChange={(e) => onChange({ showBrushes: e.target.checked })}
+        />
+        <span>{t('Brushes')}</span>
+      </label>
+
       {/* Colors Section */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
@@ -383,7 +461,19 @@ export const QuickPalettePopover: React.FC<QuickPalettePopoverProps> = ({
   useEffect(() => {
     notifyOccludersDirty();
     return () => notifyOccludersDirty();
-  }, [isEditing, config.showColors, config.colorMode, config.showSizeSlider, config.showOpacitySlider, config.actionIds.length, config.customColors.length]);
+  }, [isEditing, config.showBrushes, config.showColors, config.colorMode, config.showSizeSlider, config.showOpacitySlider, config.actionIds.length, config.customColors.length]);
+
+  // Its height depends on what the user put into it, so it is moved off the edges once measured
+  const rootRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    const parent = el?.offsetParent;
+    if (!el || !parent) return;
+    const keepInside = (at: number, size: number, room: number) =>
+      Math.max(EDGE_MARGIN, Math.min(at, room - size - EDGE_MARGIN));
+    el.style.left = `${keepInside(pos.x, el.offsetWidth, parent.clientWidth)}px`;
+    el.style.top = `${keepInside(pos.y, el.offsetHeight, parent.clientHeight)}px`;
+  });
 
   const effectiveHandlers = useMemo<WorkspaceCommandHandlers>(
     () =>
@@ -412,6 +502,7 @@ export const QuickPalettePopover: React.FC<QuickPalettePopoverProps> = ({
 
   return (
     <div
+      ref={rootRef}
       data-testid="quick-palette-popover"
       data-native-occluder="true"
       onPointerDown={(e) => e.stopPropagation()}
@@ -475,6 +566,8 @@ export const QuickPalettePopover: React.FC<QuickPalettePopoverProps> = ({
         />
       ) : (
         <>
+          {config.showBrushes && <QuickPaletteBrushes onClose={onClose} />}
+
           {/* Color Swatches */}
           {config.showColors && (
             <div data-testid="quick-palette-colors" className="grid grid-cols-6 gap-1">

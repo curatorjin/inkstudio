@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { X } from 'lucide-react';
+import { X } from '../icons';
 import {
   TonalCorrectionType,
   BrightnessContrastParams,
@@ -346,6 +346,7 @@ export const TonalCorrectionModal: React.FC<TonalCorrectionModalProps> = ({
           onPointerMove={handleDragPointerMove}
           onPointerUp={handleDragPointerUp}
           onPointerCancel={handleDragPointerUp}
+          data-title-bar="true"
           className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center justify-between cursor-move"
         >
           <span id="tonal-modal-title" className="font-medium text-ui-primary">

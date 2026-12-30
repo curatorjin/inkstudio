@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { User, Check } from 'lucide-react';
+import { User, Check } from '../icons';
 import { isImeComposing, useI18n } from '../i18n';
 
 interface FirstTimeNameModalProps {
@@ -31,7 +31,7 @@ export const FirstTimeNameModal: React.FC<FirstTimeNameModalProps> = ({
     >
       <div className="bg-ui-panel border border-ui-default rounded-ui-lg shadow-ui-popover w-full max-w-[400px] overflow-hidden text-xs text-ui-primary">
         {/* Title Bar */}
-        <div className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center gap-2">
+        <div data-title-bar="true" className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center gap-2">
           <User className="w-3.5 h-3.5 text-ui-accent shrink-0" />
           <h2 id="first-time-name-title" className="text-xs font-medium text-ui-primary tracking-wide">
             {t('Artist Profile')}

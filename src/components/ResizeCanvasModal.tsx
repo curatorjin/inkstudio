@@ -22,7 +22,8 @@ import {
   ArrowDownLeft,
   ArrowDown,
   ArrowDownRight,
-} from 'lucide-react';
+  RotateCw,
+} from '../icons';
 import { CanvasDimensions } from '../types/editor';
 import { AnchorPosition, ResizeCanvasOptions } from '../types/settings';
 import { uiStoreActions, useUiStore } from '../stores';
@@ -44,7 +45,8 @@ import {
   applySwapDimensionsToDraft,
   applyWidthToDraft,
   createInitialCanvasResizeDraft,
-  cycleCropGridMode,
+  applyCycleGridModeToDraft,
+  applyRotateSpiralToDraft,
   draftToResizeCanvasOptions,
   isCropModified,
   nudgeCropDraft,
@@ -85,6 +87,7 @@ const ANCHOR_LABELS: Record<AnchorPosition, string> = {
 function formatGridMode(mode: CropGridMode): string {
   if (mode === 'thirds') return 'Thirds';
   if (mode === 'golden') return 'Golden';
+  if (mode === 'spiral') return 'Spiral';
   return 'Off';
 }
 
@@ -103,7 +106,8 @@ function areResizeDraftsEqual(a: CanvasResizeDraft | undefined, b: CanvasResizeD
     a.lockRatio === b.lockRatio &&
     a.ratioX === b.ratioX &&
     a.ratioY === b.ratioY &&
-    a.gridMode === b.gridMode
+    a.gridMode === b.gridMode &&
+    a.spiralCorner === b.spiralCorner
   );
 }
 
@@ -512,6 +516,7 @@ export const ResizeCanvasModal: React.FC<ResizeCanvasModalProps> = ({
           onPointerUp={handleWindowDragEnd}
           onPointerCancel={handleWindowDragEnd}
           onDoubleClick={() => setPos({ x: 0, y: 0 })}
+          data-title-bar="true"
           className="h-9 px-3 bg-ui-header border-b border-ui-subtle flex items-center justify-between shrink-0 cursor-move"
           title={t('Drag to move panel · Double-click to reset position')}
         >
@@ -789,18 +794,24 @@ export const ResizeCanvasModal: React.FC<ResizeCanvasModalProps> = ({
 
                     <button
                       type="button"
-                      onClick={() =>
-                        updateDraft((prev) => ({
-                          ...prev,
-                          gridMode: cycleCropGridMode(prev.gridMode),
-                        }))
-                      }
+                      onClick={() => updateDraft(applyCycleGridModeToDraft)}
                       className="inline-flex items-center gap-1 px-2 py-1 rounded-ui-xs bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
                       title={t('Cycle crop composition guide grid')}
                     >
                       <Grid3X3 className="w-3 h-3" />
                       <span>{t('Grid: {mode}', { mode: td(formatGridMode(gridMode)) })}</span>
                     </button>
+
+                    {gridMode === 'spiral' && (
+                      <button
+                        type="button"
+                        onClick={() => updateDraft(applyRotateSpiralToDraft)}
+                        className="inline-flex items-center px-2 py-1 rounded-ui-xs bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
+                        title={t('Rotate golden spiral')}
+                      >
+                        <RotateCw className="w-3 h-3" />
+                      </button>
+                    )}
 
                     {selectionBounds && selectionBounds.width >= 1 && selectionBounds.height >= 1 && (
                       <button

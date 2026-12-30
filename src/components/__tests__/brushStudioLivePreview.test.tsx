@@ -3,8 +3,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRoot, Root } from 'react-dom/client';
 import { BrushStudioModal } from '../BrushStudioModal';
 import { BrushStudioScratchpad } from '../brushStudio/BrushStudioScratchpad';
-import { toolStoreActions, useToolStore } from '../../stores';
-import { NEUTRAL_BRUSH_DEFAULTS } from '../../utils/brushPresetManager';
+import { toolStoreActions, useToolStore, useUiStore } from '../../stores';
+import {
+  NEUTRAL_BRUSH_DEFAULTS,
+  deleteSavedBrushSettings,
+  getEffectiveBrushSettings,
+  saveBrushSettingsImmediately,
+} from '../../utils/brushPresetManager';
+import { SURFACE_TEXTURE_CATALOG } from '../../utils/proceduralBrushTips';
+import { activateSubToolPreset } from '../../utils/subToolNavigation';
+import {
+  getCachedCustomBrushes,
+  resetBrushStorageCache,
+  saveCustomBrush,
+} from '../../utils/brushStorage';
+import type { CspBrush } from '../../types/editor';
 import type { BrushSettings } from '../../types/editor';
 import * as nativeBridge from '../../utils/nativeEngineBridge';
 
@@ -96,6 +109,10 @@ class MiniEl extends EventTarget {
   }
   set value(v: string) {
     this._value = String(v);
+  }
+  /** `<select>` options, read by React when it applies the selected value. */
+  get options() {
+    return this.childNodes.filter((c) => c instanceof MiniEl && c.tagName === 'OPTION');
   }
   get firstChild() {
     return this.childNodes[0] ?? null;
@@ -521,6 +538,115 @@ describe('Brush Studio Live Preview', () => {
     expect(useToolStore.getState().brushSettings.size).toBe(72);
   });
 
+  it('keeps every letter typed while renaming a brush', async () => {
+    resetBrushStorageCache();
+    await saveCustomBrush({
+      id: 'rename-me',
+      name: 'Old',
+      category: 'custom',
+      badge: 'CSP',
+      importedAt: 1,
+    } as unknown as CspBrush);
+    toolStoreActions.updateBrushSettings({ preset: 'rename-me', brushName: 'Old' });
+    useToolStore.setState({ activePresetId: 'rename-me', tool: 'brush' });
+    useUiStore.setState({ brushStudioInitialTab: 'about' });
+    root = createRoot(container as unknown as HTMLElement);
+    await act(async () => {
+      root!.render(<BrushStudioModal isOpen={true} onClose={() => {}} />);
+    });
+
+    const nameProps = () => {
+      const find = (el: MiniEl): Record<string, unknown> | null => {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+        const props = key
+          ? ((el as unknown as Record<string, unknown>)[key] as Record<string, unknown>)
+          : null;
+        if (el.tagName === 'INPUT' && props?.type === 'text') return props;
+        for (const c of el.childNodes) {
+          const hit = c instanceof MiniEl ? find(c) : null;
+          if (hit) return hit;
+        }
+        return null;
+      };
+      return find(container) as { value: string; onChange: (e: unknown) => void };
+    };
+    expect(nameProps().value).toBe('Old');
+    for (const next of ['OldX', 'OldXY', '', 'N', 'Ne', 'New']) {
+      await act(async () => nameProps().onChange({ target: { value: next } }));
+      expect(nameProps().value).toBe(next);
+    }
+    expect(getCachedCustomBrushes().find((b) => b.id === 'rename-me')?.name).toBe('New');
+    resetBrushStorageCache();
+    useUiStore.setState({ brushStudioInitialTab: null });
+  });
+
+  it.each([
+    { tool: 'brush', id: 'wet-mixing-filbert' },
+    { tool: 'eraser', id: 'tool-eraser' },
+  ])('saving a new preset gives the default $tool its own texture back', async ({ id }) => {
+    const toolState = useToolStore.getState();
+    resetBrushStorageCache();
+    deleteSavedBrushSettings(id);
+    // A change made outside of Brush Studio stays
+    saveBrushSettingsImmediately(id, { size: 33 });
+    const original = getEffectiveBrushSettings(id);
+    const texture = SURFACE_TEXTURE_CATALOG.find((tex) => tex.id !== original.surfaceTextureId)!;
+    activateSubToolPreset(id);
+    useUiStore.setState({ brushStudioInitialTab: 'texture' });
+    root = createRoot(container as unknown as HTMLElement);
+    const show = (isOpen: boolean) =>
+      act(async () => root!.render(<BrushStudioModal isOpen={isOpen} onClose={() => {}} />));
+    const click = async (match: (props: Record<string, unknown>, el: MiniEl) => boolean) => {
+      const find = (el: MiniEl): (() => unknown) | null => {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+        const props = key
+          ? ((el as unknown as Record<string, unknown>)[key] as Record<string, unknown>)
+          : null;
+        if (el.tagName === 'BUTTON' && props && match(props, el)) {
+          return props.onClick as () => unknown;
+        }
+        for (const c of el.childNodes) {
+          const hit = c instanceof MiniEl ? find(c) : null;
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const onClick = find(container);
+      expect(onClick).not.toBeNull();
+      await act(async () => {
+        await onClick!();
+      });
+    };
+
+    await show(true);
+    await click((props) => props.title === texture.desc);
+    expect(getEffectiveBrushSettings(id).surfaceTextureId).toBe(texture.id);
+    // Closing Brush Studio to try the brush on the canvas does not make the edits permanent
+    await show(false);
+    await show(true);
+    await click((_, el) => el.textContent === 'Save New Preset');
+    await vi.waitFor(() =>
+      expect(useToolStore.getState().brushSettings.preset).toMatch(/^inkb-/)
+    );
+
+    const created = getCachedCustomBrushes().find(
+      (b) => b.id === useToolStore.getState().brushSettings.preset
+    );
+    expect(created?.surfaceTextureId).toBe(texture.id);
+    act(() => void activateSubToolPreset(id));
+    const restored = useToolStore.getState().brushSettings;
+    expect(restored.preset).toBe(id);
+    expect(restored.surfaceTextureId).toBe(original.surfaceTextureId);
+    expect(restored.paperTexture).toBe(original.paperTexture);
+    expect(restored.grain).toBe(original.grain);
+    expect(restored.size).toBe(33);
+
+    act(() => useToolStore.setState(toolState));
+    deleteSavedBrushSettings(id);
+    resetBrushStorageCache();
+    useUiStore.setState({ brushStudioInitialTab: null });
+  });
+
   it('edits the eraser, not the last used brush, when the eraser is selected', () => {
     const brush = useToolStore.getState().brushSettings;
     toolStoreActions.selectTool('eraser');
@@ -530,8 +656,8 @@ describe('Brush Studio Live Preview', () => {
     });
 
     expect(byTestId(container, 'brush-studio-tab-shape')).not.toBeNull();
-    expect(byTestId(container, 'brush-studio-tab-about')).toBeNull();
     expect(byTestId(container, 'brush-studio-tab-mixing')).toBeNull();
+    expect(container!.textContent).toContain('Hard Eraser');
 
     toolStoreActions.updateBrushSettings({ customTipDataUrl: 'data:image/png;base64,AAAA' });
     act(() => toolStoreActions.selectTool('brush'));

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Play, Square } from 'lucide-react';
+import { Play, Square } from '../icons';
 import { ToolType, CanvasColorMode } from '../types/editor';
 import {
   hsvToRgb,

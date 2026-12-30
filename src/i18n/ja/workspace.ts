@@ -43,6 +43,12 @@ export const JA_WORKSPACE: TranslationDictionary = {
   // =========================================================================
   'Default Illustration': 'イラスト（標準）',
   'Photoshop Studio': 'Photoshop 風',
+  'Animate Studio': 'Animate 風',
+  'Toonz Studio': 'Toonz 風',
+  'Everything on the right like in Adobe Animate: tools at the edge, properties next to them':
+    'Adobe Animate のように右側へ集約：端にツール、その隣にプロパティ',
+  'Like OpenToonz: tools left, options on top, color and palette right':
+    'OpenToonz 風：左にツール、上にオプション、右にカラーとパレット',
   'Clip Studio': 'CLIP STUDIO 風',
   'Manga Studio': '漫画制作',
   'Minimalist Tablet': 'ミニマル（液タブ向け）',
@@ -50,8 +56,8 @@ export const JA_WORKSPACE: TranslationDictionary = {
     '左にブラシ、右にカラー・レイヤーを配置したバランスの良い標準レイアウト',
   'Slim left tool rail, right Color/Brushes/Layers stack & top Options Bar':
     '左にスリムなツールバー、右にカラー・ブラシ・レイヤー、上部にオプションバーを配置',
-  'Classic CSP SubTool / Property / Size left + Navigator / Color / Layers right':
-    '左にサブツール・プロパティ・サイズ、右にナビゲーター・カラー・レイヤーを配置した定番構成',
+  'Classic CSP SubTool / Property / Color left + Navigator / Layers right':
+    '左にサブツール・プロパティ・カラー、右にナビゲーター・レイヤーを配置した定番構成',
   'Inking-first panels with dedicated Quick Access & Brush Size stack':
     'クイックアクセスとブラシサイズを常設したペン入れ重視の漫画向けレイアウト',
   'Collapsed icon rails for maximum pen-display canvas space':
@@ -363,6 +369,9 @@ export const JA_WORKSPACE: TranslationDictionary = {
   'Rule of Thirds': '三分割法',
   'Golden Ratio': '黄金比',
   'No Grid': 'ガイドなし',
+  'Golden Spiral': '黄金螺旋',
+  'Spiral': '螺旋',
+  'Rotate golden spiral': '黄金螺旋を回転',
   'Snap crop frame to active selection bounds': '選択範囲の境界に切り抜き枠を合わせる',
   'Manual DPI:': '手動 DPI:',
   'Ratio:': '比率:',
@@ -458,6 +467,8 @@ export const JA_WORKSPACE: TranslationDictionary = {
   'Desktop': 'デスクトップ',
   'Web': 'Web',
   'License': 'ライセンス',
+  '3D Skeleton': '3D骨格モデル',
+  'modified': '改変あり',
   'Stack': '技術構成',
   "What's New in v{version}": 'v{version} の新機能',
   'Updates': 'アップデート',
@@ -621,11 +632,11 @@ export const JA_WORKSPACE: TranslationDictionary = {
   'Size {size}px': 'サイズ {size}px',
   'Hard {value}%': '硬さ {value}%',
   'Quick Palette': 'クイックパレット',
-  'Drop 3D model (.glb, .gltf, .obj) to load':
-    '3Dモデル（.glb / .gltf / .obj）をドロップして読み込み',
+  'Drop 3D model (.glb, .gltf, .obj, .fbx) to load':
+    '3Dモデル（.glb / .gltf / .obj / .fbx）をドロップして読み込み',
   'Drop image to import as layer': '画像をドロップしてレイヤーとして読み込み',
-  'Drop 3D model (.glb, .gltf, .obj) or image':
-    '3Dモデル（.glb / .gltf / .obj）または画像をドロップ',
+  'Drop 3D model (.glb, .gltf, .obj, .fbx) or image':
+    '3Dモデル（.glb / .gltf / .obj / .fbx）または画像をドロップ',
 
   // =========================================================================
   // Document Lifecycle, App Close, File Dialogs, Save Manager & External Drop
@@ -778,10 +789,10 @@ export const JA_WORKSPACE: TranslationDictionary = {
   'Failed to import dropped 3D model.': 'ドロップされた3Dモデルの読み込みに失敗しました。',
   'Failed to read dropped image file.': 'ドロップされた画像ファイルを読み込めませんでした。',
   'Failed to import dropped image.': 'ドロップされた画像の読み込みに失敗しました。',
-  'Unsupported file type. Drop .glb, .gltf, .obj 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.':
-    '未対応のファイル形式です。.glb / .gltf / .obj の3Dモデル、または PNG / JPG / WebP / GIF / BMP / SVG 画像をドロップしてください。',
-  'Unsupported file type. Drop a .glb, .gltf, or .obj 3D model.':
-    '未対応のファイル形式です。.glb / .gltf / .obj の3Dモデルをドロップしてください。',
+  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.':
+    '未対応のファイル形式です。.glb / .gltf / .obj / .fbx の3Dモデル、または PNG / JPG / WebP / GIF / BMP / SVG 画像をドロップしてください。',
+  'Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.':
+    '未対応のファイル形式です。.glb / .gltf / .obj / .fbx の3Dモデルをドロップしてください。',
   'Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.':
     '未対応のファイル形式です。PNG / JPG / WebP / GIF / BMP / SVG 画像をドロップしてください。',
 

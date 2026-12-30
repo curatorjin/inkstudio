@@ -1,5 +1,6 @@
 import { CanvasDimensions } from '../types/editor';
 import { AnchorPosition, ResizeCanvasOptions } from '../types/settings';
+import { PHI, SPIRAL_CORNERS, type SpiralCorner } from './compositionGuides';
 
 export const MIN_CANVAS_DIM = 1;
 /** Largest canvas side in px; matches `ink_engine::MAX_CANVAS_DIM`. */
@@ -7,7 +8,7 @@ export const MAX_CANVAS_DIM = 20000;
 
 export type CropHandleId = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move';
 export type CropResizeHandleId = Exclude<CropHandleId, 'move'>;
-export type CropGridMode = 'thirds' | 'golden' | 'none';
+export type CropGridMode = 'thirds' | 'golden' | 'spiral' | 'none';
 
 export interface CropRect {
   /** Left edge of the new canvas in current document pixel coordinates (negative expands left). */
@@ -46,6 +47,13 @@ export interface CanvasResizeDraft {
   ratioX: number;
   ratioY: number;
   gridMode: CropGridMode;
+  /** Corner the golden spiral of the crop guide converges on. */
+  spiralCorner: SpiralCorner;
+  /** Crop box and ratio lock from before the spiral guide locked the box to the golden ratio. */
+  spiralRestore?: Pick<
+    CanvasResizeDraft,
+    'cropX' | 'cropY' | 'width' | 'height' | 'anchor' | 'lockRatio' | 'ratioX' | 'ratioY'
+  >;
 }
 
 export interface RatioPreset {
@@ -130,6 +138,7 @@ export function createInitialCanvasResizeDraft(dimensions: CanvasDimensions): Ca
     ratioX: w,
     ratioY: h,
     gridMode: 'thirds',
+    spiralCorner: 'top-right',
   };
 }
 
@@ -409,8 +418,57 @@ export function nudgeCropDraft(
 
 export function cycleCropGridMode(current: CropGridMode): CropGridMode {
   if (current === 'thirds') return 'golden';
-  if (current === 'golden') return 'none';
+  if (current === 'golden') return 'spiral';
+  if (current === 'spiral') return 'none';
   return 'thirds';
+}
+
+function lockDraftToGoldenRatio(draft: CanvasResizeDraft): CanvasResizeDraft {
+  const landscape = draft.width >= draft.height;
+  return applyRatioPresetToDraft(draft, landscape ? PHI : 1, landscape ? 1 : PHI);
+}
+
+/**
+ * Steps the crop guide to the next one.
+ *
+ * A crop decides the frame, so the golden spiral locks the crop box to a golden rectangle, where
+ * it is exact. Moving on gives back the earlier ratio lock, and the earlier box too when the locked one
+ * was left untouched, so stepping past the spiral changes nothing.
+ */
+export function applyCycleGridModeToDraft(draft: CanvasResizeDraft): CanvasResizeDraft {
+  const gridMode = cycleCropGridMode(draft.gridMode);
+  if (gridMode === 'spiral') {
+    const { cropX, cropY, width, height, anchor, lockRatio, ratioX, ratioY } = draft;
+    return {
+      ...lockDraftToGoldenRatio(draft),
+      gridMode,
+      spiralRestore: { cropX, cropY, width, height, anchor, lockRatio, ratioX, ratioY },
+    };
+  }
+  const { spiralRestore, ...current } = draft;
+  if (draft.gridMode !== 'spiral' || !spiralRestore) return { ...current, gridMode };
+
+  const before = { ...current, ...spiralRestore };
+  const locked = lockDraftToGoldenRatio(before);
+  const untouched =
+    locked.cropX === draft.cropX &&
+    locked.cropY === draft.cropY &&
+    locked.width === draft.width &&
+    locked.height === draft.height;
+  if (untouched) return { ...before, gridMode };
+  return {
+    ...current,
+    gridMode,
+    lockRatio: spiralRestore.lockRatio,
+    ratioX: draft.width,
+    ratioY: draft.height,
+  };
+}
+
+/** Moves the convergence point of the crop spiral to the next corner, clockwise. */
+export function applyRotateSpiralToDraft(draft: CanvasResizeDraft): CanvasResizeDraft {
+  const index = SPIRAL_CORNERS.indexOf(draft.spiralCorner);
+  return { ...draft, spiralCorner: SPIRAL_CORNERS[(index + 1) % SPIRAL_CORNERS.length] };
 }
 
 function findClosestSnap(

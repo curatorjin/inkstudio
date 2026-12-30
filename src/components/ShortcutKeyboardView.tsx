@@ -25,7 +25,9 @@ import {
   Maximize2,
   Minimize2,
   MousePointer2,
+  Move,
   PaintBucket,
+  PaintRoller,
   Paintbrush,
   Palette,
   PanelLeft,
@@ -47,7 +49,7 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-} from 'lucide-react';
+} from '../icons';
 import { LiquifyIcon } from './LiquifyIcon';
 import {
   CommandDefinition,
@@ -115,10 +117,14 @@ function getCommandIcon(cmd: CommandDefinition): React.ReactNode {
     case 'tool.fill':
     case 'edit.fill':
       return <PaintBucket className={KEYCAP_ICON_CLS} />;
+    case 'tool.easyFill':
+      return <PaintRoller className={KEYCAP_ICON_CLS} />;
     case 'tool.gradient':
       return <Blend className={KEYCAP_ICON_CLS} />;
     case 'tool.retouch':
       return <Droplets className={KEYCAP_ICON_CLS} />;
+    case 'tool.move':
+      return <Move className={KEYCAP_ICON_CLS} />;
     case 'tool.shape':
       return <Shapes className={KEYCAP_ICON_CLS} />;
     case 'tool.pen':
@@ -166,12 +172,21 @@ function getCommandIcon(cmd: CommandDefinition): React.ReactNode {
     case 'view.perspectiveSnap':
       return <Ruler className={KEYCAP_ICON_CLS} />;
     case 'view.grid':
+    case 'view.compositionGuides':
       return <Grid3x3 className={KEYCAP_ICON_CLS} />;
     case 'view.rotateLeft':
     case 'view.resetRotation':
       return <RotateCcw className={KEYCAP_ICON_CLS} />;
+    case 'view.holdPan':
+      return <Hand className={KEYCAP_ICON_CLS} />;
+    case 'view.holdZoom':
+      return <ZoomIn className={KEYCAP_ICON_CLS} />;
+    case 'view.holdBrushSize':
+      return <Paintbrush className={KEYCAP_ICON_CLS} />;
+    case 'view.holdRotate':
     case 'view.rotateRight':
       return <RotateCw className={KEYCAP_ICON_CLS} />;
+    case 'view.selectionOutline':
     case 'view.valueCheck':
     case 'view.navigatorValueMode':
     case 'view.softProof':
@@ -469,7 +484,7 @@ export const ShortcutKeyboardView: React.FC<ShortcutKeyboardViewProps> = ({
       <div
         role="tooltip"
         data-testid={`kbd-tooltip-${spec.keyToken ?? spec.id}`}
-        className={`absolute ${verticalClass} ${alignClass} z-50 pointer-events-none min-w-[205px] max-w-[300px] rounded-ui-md bg-ui-elevated border border-ui-strong shadow-ui-popover px-2.5 py-2 text-left space-y-1`}
+        className={`absolute ${verticalClass} ${alignClass} z-50 pointer-events-none w-max min-w-[205px] max-w-[340px] rounded-ui-md bg-ui-elevated border border-ui-strong shadow-ui-popover px-2.5 py-2 text-left space-y-1`}
       >
         {bindings.length === 0 && holds.length === 0 ? (
           <div className="text-[10.5px] text-ui-muted">
@@ -503,7 +518,7 @@ export const ShortcutKeyboardView: React.FC<ShortcutKeyboardViewProps> = ({
                   >
                     {formatShortcutLabel(entry.shortcut, platform)}:
                   </span>
-                  <span className="text-ui-secondary truncate">
+                  <span className="text-ui-secondary min-w-0 break-words">
                     {td(entry.command.label)}
                     {entry.isAltDefault && (
                       <span className="text-[9px] text-ui-muted ml-1">({t('Alt default')})</span>
@@ -524,7 +539,7 @@ export const ShortcutKeyboardView: React.FC<ShortcutKeyboardViewProps> = ({
                 >
                   {hold.comboLabel}:
                 </span>
-                <span className="text-ui-secondary truncate">{t(hold.actionLabel)}</span>
+                <span className="text-ui-secondary min-w-0 break-words">{t(hold.actionLabel)}</span>
               </div>
             ))}
             {spec.kind === 'key' && spec.keyToken && (

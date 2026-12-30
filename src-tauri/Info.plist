@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Hand scanner of the 3D tool. macOS closes an app that opens the camera without this text. -->
+  <key>NSCameraUsageDescription</key>
+  <string>The hand scanner poses a 3D hand like yours. The picture is processed on this Mac and is not saved or sent.</string>
   <!-- Merged into the bundle's Info.plist by the Tauri bundler: `inkstudio://` invite links. -->
   <key>CFBundleURLTypes</key>
   <array>

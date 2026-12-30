@@ -1,10 +1,11 @@
 import React from 'react';
+import { packIcon } from '../icons/PackIcon';
 
 interface LiquifyIconProps {
   className?: string;
 }
 
-export const LiquifyIcon: React.FC<LiquifyIconProps> = ({ className = 'w-4 h-4' }) => {
+const LiquifyLine: React.FC<LiquifyIconProps> = ({ className }) => {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -13,7 +14,7 @@ export const LiquifyIcon: React.FC<LiquifyIconProps> = ({ className = 'w-4 h-4' 
       strokeWidth="1.8"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={className}
+      className={`ui-icon ${className}`}
     >
       <rect x="3" y="3" width="18" height="18" rx="4" />
       <path d="M3 13.5c4.5 2.5 10.5 2.5 18 0" />
@@ -22,3 +23,9 @@ export const LiquifyIcon: React.FC<LiquifyIconProps> = ({ className = 'w-4 h-4' 
     </svg>
   );
 };
+
+const PackedLiquify = packIcon('Liquify', LiquifyLine);
+
+export const LiquifyIcon: React.FC<LiquifyIconProps> = ({ className = 'w-4 h-4' }) => (
+  <PackedLiquify className={className} />
+);

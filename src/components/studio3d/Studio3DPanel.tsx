@@ -16,7 +16,7 @@ import {
   Undo2,
   Upload,
   X,
-} from 'lucide-react';
+} from '../../icons';
 import { CanvasColorMode, CanvasDimensions, LayerItem } from '../../types/editor';
 import {
   BUILTIN_STUDIO_3D_MODELS,
@@ -165,7 +165,7 @@ export const Studio3DPanel: React.FC<Studio3DPanelProps> = ({
     }
   };
 
-  // Upload custom 3D model (.glb / .gltf / .obj)
+  // Upload custom 3D model (.glb / .gltf / .obj / .fbx)
   const handleTriggerUploadModel = useCallback(() => {
     uploadInputRef.current?.click();
   }, []);
@@ -450,7 +450,7 @@ export const Studio3DPanel: React.FC<Studio3DPanelProps> = ({
           type="button"
           data-testid="studio3d-header-upload-btn"
           onClick={handleTriggerUploadModel}
-          title={t('Upload Custom 3D Model (.glb, .gltf, .obj)')}
+          title={t('Upload Custom 3D Model (.glb, .gltf, .obj, .fbx)')}
           aria-label={t('Upload 3D Model')}
           className="w-6 h-6 rounded-ui-xs bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-ui-icon-muted hover:text-ui-accent flex items-center justify-center cursor-pointer shrink-0 transition-colors"
         >
@@ -662,7 +662,7 @@ export const Studio3DPanel: React.FC<Studio3DPanelProps> = ({
       <input
         ref={uploadInputRef}
         type="file"
-        accept=".glb,.gltf,.obj"
+        accept=".glb,.gltf,.obj,.fbx"
         multiple
         data-testid="studio3d-file-input"
         onChange={handleModelFileSelected}

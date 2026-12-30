@@ -152,6 +152,11 @@ pub struct SparseLayerGrid {
     pub mask_version: u64,
     /// Per-tile remote peer mutation epoch for collaborative conflict-aware selective undo.
     pub remote_epochs: HashMap<TileCoord, u64>,
+    /// The CPU renderer writes the unfinished stroke into the layer every frame. This holds the
+    /// same tiles WITHOUT it, kept current with what peers draw meanwhile (empty between strokes).
+    pub live_clean: HashMap<TileCoord, Option<Arc<TileData>>>,
+    /// [`Self::live_clean`] of a mask stroke.
+    pub live_clean_mask: HashMap<TileCoord, Option<Arc<TileData>>>,
 }
 
 impl Default for SparseLayerGrid {
@@ -173,6 +178,24 @@ impl SparseLayerGrid {
             layer_version: allocate_tile_version(),
             mask_version: allocate_tile_version(),
             remote_epochs: HashMap::new(),
+            live_clean: HashMap::new(),
+            live_clean_mask: HashMap::new(),
+        }
+    }
+
+    /// The tile as it is without a CPU stroke in progress.
+    pub fn tile_without_live_stroke(&self, coord: TileCoord) -> Option<Arc<TileData>> {
+        match self.live_clean.get(&coord) {
+            Some(clean) => clean.clone(),
+            None => self.tiles.get(&coord).cloned(),
+        }
+    }
+
+    /// The mask tile as it is without a CPU stroke in progress.
+    pub fn mask_without_live_stroke(&self, coord: TileCoord) -> Option<Arc<TileData>> {
+        match self.live_clean_mask.get(&coord) {
+            Some(clean) => clean.clone(),
+            None => self.mask_tiles.get(&coord).cloned(),
         }
     }
 
@@ -189,6 +212,8 @@ impl SparseLayerGrid {
             layer_version: allocate_tile_version(),
             mask_version: self.mask_version,
             remote_epochs: self.remote_epochs.clone(),
+            live_clean: HashMap::new(),
+            live_clean_mask: HashMap::new(),
         }
     }
 
@@ -562,6 +587,95 @@ impl SparseLayerGrid {
             self.bump_version();
         }
         (deltas, cleared_coords)
+    }
+
+    /// Oil relief goes away together with the paint it belongs to. Lowers the heights where `deltas`
+    /// took paint off, and adds the changed height tiles to `deltas` so undo brings them back.
+    /// Tiles whose heights the same step already recorded are left as they are.
+    ///
+    /// Does not bump `layer_version`: the raster change behind `deltas` already did.
+    pub fn remove_relief_of_erased_paint(
+        &mut self,
+        layer_id: &str,
+        deltas: &mut Vec<CowTileDelta>,
+        scratch: Option<&dyn ScratchBackend>,
+    ) {
+        if self.impasto_tiles.is_empty() {
+            return;
+        }
+        let recorded: HashSet<TileCoord> = deltas
+            .iter()
+            .filter(|d| d.kind == TileKind::ImpastoHeight && d.layer_id == layer_id)
+            .map(|d| d.coord)
+            .collect();
+        let mut added = Vec::new();
+        for delta in deltas.iter() {
+            if delta.kind != TileKind::Raster
+                || delta.layer_id != layer_id
+                || recorded.contains(&delta.coord)
+            {
+                continue;
+            }
+            let Some(before) = self.impasto_tiles.get(&delta.coord).cloned() else {
+                continue;
+            };
+            let after = if let Some(painted) = &delta.after {
+                let Ok(new_rgba) = painted.to_rgba8(scratch, false) else {
+                    continue;
+                };
+                let old_rgba = match &delta.before {
+                    Some(tile) => match tile.to_rgba8(scratch, false) {
+                        Ok(rgba) => Some(rgba),
+                        Err(_) => continue,
+                    },
+                    None => None,
+                };
+                let Ok(mut heights) = before.to_r16f(scratch) else {
+                    continue;
+                };
+                let mut changed = false;
+                for (i, h) in heights.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    let old_a = old_rgba.as_ref().map_or(0, |rgba| rgba[i * 4 + 3]);
+                    let new_a = new_rgba[i * 4 + 3];
+                    if *h == [0, 0] || (old_a > 0 && new_a >= old_a) {
+                        continue;
+                    }
+                    // Height without paint under it is a leftover, new paint must not show it.
+                    let kept = if old_a == 0 {
+                        0.0
+                    } else {
+                        half::f16::from_le_bytes(*h).to_f32() * f32::from(new_a) / f32::from(old_a)
+                    };
+                    *h = half::f16::from_f32(kept).to_le_bytes();
+                    changed = true;
+                }
+                if !changed {
+                    continue;
+                }
+                (!is_raw_empty(TileFormat::Height16Float, &heights)).then(|| {
+                    Arc::new(TileData::from_raw_auto_compact(
+                        TileFormat::Height16Float,
+                        TileKind::ImpastoHeight,
+                        heights,
+                    ))
+                })
+            } else {
+                None
+            };
+            match &after {
+                Some(tile) => self.impasto_tiles.insert(delta.coord, Arc::clone(tile)),
+                None => self.impasto_tiles.remove(&delta.coord),
+            };
+            added.push(CowTileDelta {
+                layer_id: layer_id.to_string(),
+                kind: TileKind::ImpastoHeight,
+                coord: delta.coord,
+                before: Some(before),
+                after,
+                remote_epoch: delta.remote_epoch,
+            });
+        }
+        deltas.extend(added);
     }
 
     /// Commits a batch of GPU-composited `256×256` RGBA8 mask-mode stroke tiles directly into
@@ -1542,6 +1656,14 @@ impl SparseLayerGrid {
             let start_ly = (-tile_y0).max(0) as usize;
             let end_lx = (doc_w as i32 - tile_x0).min(TILE_SIZE_I32) as usize;
             let end_ly = (doc_h as i32 - tile_y0).min(TILE_SIZE_I32) as usize;
+            // Nothing in a tile inside of the box can make it larger
+            if tile_x0 + start_lx as i32 >= min_x
+                && tile_y0 + start_ly as i32 >= min_y
+                && tile_x0 + end_lx as i32 - 1 <= max_x
+                && tile_y0 + end_ly as i32 - 1 <= max_y
+            {
+                continue;
+            }
 
             if let TileStorage::SolidColor { rgba8, .. } = tile.storage {
                 if rgba8[3] == 0 {
@@ -1960,6 +2082,36 @@ mod tests {
     }
 
     #[test]
+    fn relief_goes_away_with_the_paint_and_comes_back_on_undo() {
+        let rect = RectI32::new(0, 0, 4, 1);
+        let mut grid = SparseLayerGrid::new(TileFormat::Color32Bit);
+        let paint = |alphas: [u8; 4]| alphas.map(|a| [90, 60, 30, a]).concat();
+        grid.write_rgba8_rect(&paint([200, 200, 200, 0]), rect, 128, None).unwrap();
+        grid.write_impasto_f32_rect(&[1.0; 4], rect, None).unwrap();
+        let step = |grid: &mut SparseLayerGrid, alphas| {
+            let before = grid.snapshot_all_cow(TileKind::Raster);
+            grid.write_rgba8_rect(&paint(alphas), rect, 128, None).unwrap();
+            let mut deltas = grid.diff_from_full_snapshot("l", TileKind::Raster, &before);
+            grid.remove_relief_of_erased_paint("l", &mut deltas, None);
+            (deltas, grid.read_impasto_f32_rect(rect, None).unwrap())
+        };
+
+        // Erased, half erased, untouched, and new paint over a leftover height
+        let (deltas, heights) = step(&mut grid, [0, 100, 200, 255]);
+        assert_eq!(heights, [0.0, 0.5, 1.0, 0.0]);
+        assert_eq!(deltas.len(), 2);
+
+        let (_, heights) = step(&mut grid, [0, 0, 0, 0]);
+        assert_eq!(heights, [0.0; 4]);
+        assert!(!grid.has_impasto(), "a cleared layer must not keep relief tiles");
+
+        for delta in &deltas {
+            grid.apply_delta(delta, true);
+        }
+        assert_eq!(grid.read_impasto_f32_rect(rect, None).unwrap(), [1.0; 4]);
+    }
+
+    #[test]
     fn rect_i32_right_and_bottom_saturate_without_overflow() {
         let near_max = RectI32::new(i32::MAX - 5, i32::MAX - 10, 100, 200);
         assert_eq!(near_max.right(), i32::MAX);
@@ -1982,6 +2134,30 @@ mod tests {
         assert_eq!(u.y, 20);
         assert_eq!(u.right(), i32::MAX);
         assert_eq!(u.bottom(), i32::MAX);
+    }
+    #[test]
+    fn content_bounds_surround_every_painted_pixel_on_the_canvas() {
+        let mut grid = SparseLayerGrid::new(TileFormat::Color32Bit);
+        assert_eq!(grid.content_bounds(600, 500, false, None), None);
+        let mut paint = |x: i32, y: i32, w: u32, h: u32| {
+            let red = [200u8, 0, 0, 90].repeat((w * h) as usize);
+            grid.write_rgba8_rect(&red, RectI32::new(x, y, w, h), 128, None).unwrap();
+        };
+        // Whole tiles in the middle, single pixels around them in other tiles
+        paint(128, 128, 256, 256);
+        paint(300, 37, 1, 1);
+        paint(71, 200, 1, 1);
+        paint(410, 390, 1, 1);
+        paint(5, 499, 1, 1);
+        assert_eq!(
+            grid.content_bounds(600, 500, false, None),
+            Some(RectI32::new(5, 37, 406, 463))
+        );
+        // Of a canvas that was cropped
+        assert_eq!(
+            grid.content_bounds(400, 390, false, None),
+            Some(RectI32::new(71, 37, 313, 347))
+        );
     }
     #[test]
     fn compacted_solid_commit_tiles_store_as_solid_and_match_full_buffers() {

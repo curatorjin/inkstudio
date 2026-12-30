@@ -58,6 +58,11 @@ jobs:
         with:
           workspaces: '. -> target'
 
+      - name: Fetch the DXC shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/scripts/fetch-dxc.ps1
+
       - name: Install frontend dependencies
         run: npm ci
 

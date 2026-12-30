@@ -115,12 +115,13 @@ pub struct NativeAutoCreatedCelPayload {
     pub doc_id: String,
     pub frame_index: u32,
     pub layer: ink_engine::LayerNodeMeta,
-    pub insert_index: usize,
+    pub folder: Option<ink_engine::CelFolder>,
 }
 
 pub const EVENT_CAMERA: &str = "native-engine://camera";
 pub const EVENT_DIAGNOSTICS: &str = "native-engine://diagnostics";
 pub const EVENT_POINTER_STAT: &str = "native-engine://pointer-stat";
+pub const EVENT_QUICK_SHAPE: &str = "native-engine://quick-shape";
 pub const EVENT_HISTORY: &str = "native-engine://history";
 pub const EVENT_THUMBNAILS: &str = "native-engine://thumbnails";
 pub const EVENT_STROKE_COMMITTED: &str = "native-engine://stroke-committed";
@@ -138,6 +139,8 @@ pub const EVENT_BRUSH_TEXTURES_EVICTED: &str = "native-engine://brush-textures-e
 /// another scale). tao never emits `ScaleFactorChanged` on GTK, so the web view would keep
 /// converting CSS to physical pixels with the startup scale. Payload: the new integer scale.
 pub const EVENT_WINDOW_SCALE_CHANGED: &str = "native-engine://window-scale-changed";
+/// Linux only: WebKitGTK's own page scale (system font DPI / 96) changed. Payload: the new scale.
+pub const EVENT_PAGE_SCALE_CHANGED: &str = "native-engine://page-scale-changed";
 /// Document pixels changed outside local strokes / history (e.g. collaborators' tile deltas),
 /// so previews such as the Navigator must refresh. Payload: [`DocPixelsChangedPayload`].
 pub const EVENT_DOC_PIXELS_CHANGED: &str = "native-engine://doc-pixels-changed";
@@ -184,10 +187,8 @@ static ENGINE_LOG_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 pub fn engine_log_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(local_app_data)
-                .join("com.inkstudio.app")
-                .join("engine.log");
+        if let Some(dir) = crate::portable::windows_app_dir() {
+            return dir.join("engine.log");
         }
     }
     // Linux: next to `performance.json` in the XDG data folder, so the log and the GPU crash
@@ -230,6 +231,7 @@ pub fn previous_engine_log_path() -> PathBuf {
 }
 
 pub fn reset_engine_log(header: &str) {
+    ink_engine::gpu_log::set_sink(log_engine_line);
     let path = engine_log_path();
     let _guard = ENGINE_LOG_LOCK.lock();
     if let Some(parent) = path.parent() {
@@ -244,7 +246,17 @@ pub fn reset_engine_log(header: &str) {
     }
 }
 
+static LAUNCHED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Starts the clock for the times in `engine.log`. Called first thing in `run`.
+pub fn mark_launch() {
+    let _ = LAUNCHED_AT.set(std::time::Instant::now());
+}
+
+/// Appends one line to `engine.log`, with the milliseconds since launch in front.
 pub fn log_engine_line(message: &str) {
+    let ms = LAUNCHED_AT.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    let message = format!("[{ms:>6} ms] {message}");
     eprintln!("[native_engine] {message}");
     let path = engine_log_path();
     let _guard = ENGINE_LOG_LOCK.lock();
@@ -368,16 +380,16 @@ mod win_host {
         GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, VK_CONTROL, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_SHIFT,
-        VK_SPACE,
+        GetAsyncKeyState, IsWindowEnabled, VK_CONTROL, VK_LBUTTON, VK_MBUTTON, VK_MENU,
+        VK_RBUTTON, VK_SHIFT, VK_SPACE,
     };
     use windows_sys::Win32::UI::Shell::{
         DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetAncestor, GetClientRect, GetForegroundWindow,
-        GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect, IsIconic,
-        IsWindow, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
+        CallNextHookEx, DispatchMessageW, GetAncestor, GetClientRect, GetCursorPos,
+        GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongW,
+        GetWindowRect, IsIconic, IsWindow, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
         UnhookWindowsHookEx, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GW_HWNDPREV, HHOOK, MSG,
         MSLLHOOKSTRUCT, SC_KEYMENU, SIZE_MINIMIZED, SM_SWAPBUTTON, WA_INACTIVE, WH_MOUSE_LL,
         WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED, WM_DISPLAYCHANGE,
@@ -391,6 +403,8 @@ mod win_host {
     const WM_APP_RESET_MOUSE_STATE: u32 = WM_APP + 1;
     const WM_DWMCOMPOSITIONCHANGED_MSG: u32 = 0x031E;
     const WM_POWERBROADCAST_MSG: u32 = 0x0218;
+    const WM_DEVICECHANGE_MSG: u32 = 0x0219;
+    const DBT_DEVNODES_CHANGED_PARAM: usize = 0x0007;
     const PBT_APMRESUMESUSPEND_PARAM: usize = 0x0007;
     const PBT_APMRESUMEAUTOMATIC_PARAM: usize = 0x0012;
     const MI_WP_SIGNATURE: usize = 0xFF51_5700;
@@ -429,6 +443,7 @@ mod win_host {
         pressure_curve: Option<GlobalPressureCurve>,
         rulers: Option<(Option<StraightRulerConfig>, Option<PerspectiveRulerConfig>)>,
         symmetry_ruler: Option<Option<SymmetryRulerConfig>>,
+        quick_shape_enabled: Option<bool>,
         stabilizer_mode: Option<(StabilizerMode, f32)>,
         cursor_pro_options: Option<CursorProConfig>,
         policy: Option<InteractionPolicy>,
@@ -620,6 +635,7 @@ mod win_host {
         if (bits & LIFECYCLE_BIT_MINIMIZED) == 0 {
             if (bits & LIFECYCLE_BIT_DEACTIVATED) != 0 && !did_activate {
                 engine.send_command(EngineCommand::ResetActiveInteractions);
+                refresh_foreign_occluders(main_hwnd as HWND);
                 tablet_input::notify_window_deactivated();
             } else if (bits & LIFECYCLE_BIT_ACTIVATED) != 0 && !did_activate {
                 refresh_foreign_occluders(main_hwnd as HWND);
@@ -857,6 +873,8 @@ mod win_host {
     /// off the mouse-hook thread (`event_thread` on activation/restore and periodic low-rate tick).
     /// Uses pure kernel USER queries (`GetWindow` / `GetWindowRect` / `GetWindowLongW`) with
     /// ZERO `WM_NCHITTEST` message sends.
+    /// While another window is active, ordinary windows can cover the canvas too, so every visible
+    /// window above ours counts then, the app's own ones included.
     fn refresh_foreign_occluders(main_hwnd: HWND) {
         if main_hwnd.is_null() {
             return;
@@ -872,6 +890,7 @@ mod win_host {
         // Invisible windows cost only a couple of message-free USER calls, so walk far enough to
         // cover any realistic desktop; the expensive checks run only for visible topmost ones.
         const MAX_ZORDER_STEPS: usize = 8192;
+        let in_background = !is_main_window_foreground(main_hwnd);
         let mut next: Vec<(i32, i32, i32, i32)> = Vec::new();
         unsafe {
             let mut cur = GetWindow(main_hwnd, GW_HWNDPREV);
@@ -884,11 +903,11 @@ mod win_host {
                     let is_clickthrough = (ex & WS_EX_TRANSPARENT) != 0;
                     let is_shell_helper =
                         (ex & WS_EX_LAYERED) != 0 && (ex & WS_EX_NOACTIVATE) != 0;
-                    if is_topmost
+                    if (is_topmost || in_background)
                         && !is_clickthrough
                         && !is_shell_helper
                         && GetAncestor(cur, GA_ROOT) != main_hwnd
-                        && GetAncestor(cur, GA_ROOTOWNER) != main_hwnd
+                        && (in_background || GetAncestor(cur, GA_ROOTOWNER) != main_hwnd)
                         && !is_window_cloaked(cur)
                     {
                         let mut wr: RECT = std::mem::zeroed();
@@ -915,6 +934,16 @@ mod win_host {
         if *FOREIGN_OCCLUDERS.read() != next {
             *FOREIGN_OCCLUDERS.write() = next;
         }
+    }
+
+    /// True while the mouse is inside the cached client rect, whatever window covers it there.
+    fn is_cursor_in_client_rect() -> bool {
+        let Some(Some((l, t, r, b))) = load_cached_client_rect() else {
+            return false;
+        };
+        let mut pt = POINT { x: 0, y: 0 };
+        let known = unsafe { GetCursorPos(&mut pt) } != 0;
+        known && pt.x >= l && pt.x < r && pt.y >= t && pt.y < b
     }
 
     /// Lock-free, zero-`WM_NCHITTEST` hit-check for `WH_MOUSE_LL`: verifies `screen_pt` lies
@@ -1016,6 +1045,10 @@ mod win_host {
         )
     }
 
+    /// A click this soon after the last pen packet is a side button of the pen. Matches
+    /// `PEN_SIDE_BUTTON_WINDOW_MS` in `penActivity.ts`.
+    const PEN_SIDE_BUTTON_WINDOW_MS: f64 = 1500.0;
+
     /// Low-level mouse hook callback running on dedicated high-priority `inkstudio-native-mouse`
     /// thread. Strictly non-blocking (`try_read` + wait-free SPSC `rtrb` push) and returns in
     /// nanoseconds. NEVER swallows `WM_MOUSEMOVE` so the OS cursor stays smooth.
@@ -1060,11 +1093,19 @@ mod win_host {
 
                 let has_active_capture = *nav_button != ActiveNavButton::None || *mouse_drawing;
                 if !has_active_capture && !is_main_window_foreground(main_hwnd) {
-                    if *was_hovering_canvas {
-                        *was_hovering_canvas = false;
-                        nav_tx.push(NativeNavEvent::HoverLeave);
+                    // The page hides the system cursor over the canvas even while another window
+                    // is active, so the brush cursor keeps following the mouse there. Clicks and
+                    // the wheel stay with the OS, and so do drags that began in another window.
+                    if msg != WM_MOUSEMOVE {
+                        return false;
                     }
-                    return false;
+                    if IsWindowEnabled(main_hwnd) == 0 || is_primary_mouse_button_down() {
+                        if *was_hovering_canvas {
+                            *was_hovering_canvas = false;
+                            nav_tx.push(NativeNavEvent::HoverLeave);
+                        }
+                        return false;
+                    }
                 }
 
                 let now_ms = ink_engine::clock::now_ms();
@@ -1163,7 +1204,6 @@ mod win_host {
                         {
                             return false;
                         }
-                        // Foreground already verified above when !has_active_capture.
                         // Check lock-free `hit_test` + cached screen rect & topmost occluders
                         // (zero synchronous `WindowFromPoint` / `WM_NCHITTEST` inside WH_MOUSE_LL).
                         let over_unoccluded = hit_test.try_is_unoccluded_canvas_point(px, py)
@@ -1273,7 +1313,11 @@ mod win_host {
                             }
                         }
                         let mk = hit_test.try_modifier_keys();
-                        let Some(base_gesture) = mk.middle_click.to_nav_gesture() else {
+                        let pen_nearby = tablet_input::is_wintab_in_proximity_recently()
+                            || tablet_input::is_stylus_recently_active(PEN_SIDE_BUTTON_WINDOW_MS);
+                        let Some(base_gesture) =
+                            mk.middle_click_action(pen_nearby).to_nav_gesture()
+                        else {
                             // User remapped middle-click away from navigation: let React handle it
                             return false;
                         };
@@ -1302,6 +1346,7 @@ mod win_host {
                             gesture,
                             phys_x: px,
                             phys_y: py,
+                            zoom_out_on_click: is_vk_pressed(VK_MENU),
                             timestamp_ms: now_ms,
                         });
                         true
@@ -1353,6 +1398,10 @@ mod win_host {
                         {
                             let _ = tablet_input::try_release_stale_stylus_contact_nonblocking();
                         }
+                        if (ms.dwExtraInfo & MI_WP_MASK) != MI_WP_SIGNATURE {
+                            // May be a pen whose WinTab stream stalled, not a mouse.
+                            tablet_input::note_canvas_click_for_wintab();
+                        }
                         if is_pen_or_touch_synthesized(ms.dwExtraInfo, ms.flags) {
                             return false;
                         }
@@ -1388,6 +1437,7 @@ mod win_host {
                                     gesture,
                                     phys_x: px,
                                     phys_y: py,
+                                    zoom_out_on_click: alt && space,
                                     timestamp_ms: now_ms,
                                 });
                                 return true;
@@ -1659,6 +1709,9 @@ mod win_host {
                 tablet_input::notify_display_metrics_changed();
                 enqueue_lifecycle_signal(LIFECYCLE_BIT_SURFACE_INVALIDATED, None);
             }
+            WM_DEVICECHANGE_MSG if wparam == DBT_DEVNODES_CHANGED_PARAM => {
+                tablet_input::notify_devices_changed();
+            }
             WM_POWERBROADCAST_MSG => {
                 if wparam == PBT_APMRESUMESUSPEND_PARAM || wparam == PBT_APMRESUMEAUTOMATIC_PARAM {
                     enqueue_lifecycle_signal(LIFECYCLE_BIT_SURFACE_INVALIDATED, None);
@@ -1680,6 +1733,31 @@ mod win_host {
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 
+    /// Opens this launch's `engine.log`. The early start and the engine both call it; only the
+    /// first call clears the old log.
+    fn start_engine_log() {
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if !STARTED.swap(true, Ordering::SeqCst) {
+            reset_engine_log(&format!(
+                "=== InkStudio v{} Native DX12 Engine Log ===",
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+    }
+
+    /// Starts the graphics device while Tauri is still creating the windows, so the engine does
+    /// not have to begin from zero once they exist. Only call it when this process is the running
+    /// instance: a second launch exits right away and must not leave the crash guard behind.
+    pub fn start_gpu_early(gpu_preferences: GpuInitPreferences) {
+        if gpu_preferences.force_cpu_renderer || gpu_preferences.force_software_adapter {
+            return;
+        }
+        start_engine_log();
+        log_engine_line("Starting the graphics device while the windows are created");
+        crate::gpu_guard::arm();
+        ink_engine::start_gpu_early(gpu_preferences);
+    }
+
     pub fn init_for_main_window<F>(
         app_handle: tauri::AppHandle,
         main_window: &tauri::WebviewWindow,
@@ -1693,10 +1771,7 @@ mod win_host {
         SHUTDOWN_REQUESTED.store(false, Ordering::SeqCst);
         clear_init_error();
         let init_started = std::time::Instant::now();
-        reset_engine_log(&format!(
-            "=== InkStudio v{} Native DX12 Engine Log ===",
-            env!("CARGO_PKG_VERSION")
-        ));
+        start_engine_log();
         log_engine_line(&format!(
             "Starting native DX12 initialization (power_preference={:?}, force_software_adapter={}, force_cpu_renderer={})",
             gpu_preferences.power_preference,
@@ -1767,6 +1842,7 @@ mod win_host {
 
             unsafe {
                 if let Ok(core) = controller.CoreWebView2() {
+                    crate::camera_permission::allow_camera(&core);
                     if let Ok(settings) = core.Settings() {
                         if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
                             let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
@@ -1952,7 +2028,8 @@ mod win_host {
                                 recv(occluder_tick) -> _ => {
                                     if ENGINE_ACTIVE.load(Ordering::Relaxed)
                                         && !WINDOW_MINIMIZED.load(Ordering::Relaxed)
-                                        && !WINDOW_INACTIVE.load(Ordering::Relaxed)
+                                        && (!WINDOW_INACTIVE.load(Ordering::Relaxed)
+                                            || is_cursor_in_client_rect())
                                     {
                                         refresh_foreign_occluders(main_hwnd_for_events as HWND);
                                     }
@@ -2010,6 +2087,9 @@ mod win_host {
                                                 ));
                                             }
                                             let _ = app_handle.emit(EVENT_DIAGNOSTICS, diag);
+                                        }
+                                        EngineEvent::QuickShape(ev) => {
+                                            let _ = app_handle.emit(EVENT_QUICK_SHAPE, ev);
                                         }
                                         EngineEvent::PointerStat {
                                             doc_x,
@@ -2131,7 +2211,7 @@ mod win_host {
                                             doc_id,
                                             frame_index,
                                             layer,
-                                            insert_index,
+                                            folder,
                                         } => {
                                             let _ = app_handle.emit(
                                                 EVENT_AUTO_CREATED_CEL,
@@ -2139,7 +2219,7 @@ mod win_host {
                                                     doc_id,
                                                     frame_index,
                                                     layer,
-                                                    insert_index,
+                                                    folder,
                                                 },
                                             );
                                         }
@@ -2246,6 +2326,9 @@ mod win_host {
                                 straight,
                                 perspective,
                             });
+                        }
+                        if let Some(enabled) = pending.quick_shape_enabled {
+                            engine_arc.send_command(EngineCommand::SetQuickShapeEnabled(enabled));
                         }
                         if let Some(sym) = pending.symmetry_ruler {
                             engine_arc.send_command(EngineCommand::SetSymmetryRuler(sym));
@@ -2641,6 +2724,30 @@ mod win_host {
             .map_err(|_| "Timed out waiting for GPU document flatten".to_string())?
     }
 
+    /// Flattens a document that is not open in the document manager.
+    pub fn render_snapshot_flattened(
+        doc: std::sync::Arc<ink_engine::Document>,
+        options: FlattenOptions,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        let rx = {
+            let guard = RUNTIME
+                .lock()
+                .map_err(|_| "Native engine runtime lock poisoned".to_string())?;
+            let Some(rt) = guard.as_ref() else {
+                return Err("Native DX12 engine is not active".to_string());
+            };
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            rt.engine.send_command(EngineCommand::RenderSnapshotFlattened {
+                doc,
+                options,
+                reply: tx,
+            });
+            rx
+        };
+        rx.recv_timeout(std::time::Duration::from_secs(120))
+            .map_err(|_| "Timed out waiting for GPU page flatten".to_string())?
+    }
+
     /// Executes a GPU-accurate single-layer thumbnail render on the DX12 render thread.
     pub fn render_layer_thumbnail_gpu(
         doc_id: Option<String>,
@@ -2815,6 +2922,26 @@ mod win_host {
                 });
             } else if let Ok(mut pending) = PENDING_STARTUP.lock() {
                 pending.rulers = Some((straight, perspective));
+            }
+        }
+    }
+
+    pub fn set_quick_shape_enabled(enabled: bool) {
+        if let Ok(guard) = RUNTIME.lock() {
+            if let Some(rt) = guard.as_ref() {
+                rt.engine
+                    .send_command(EngineCommand::SetQuickShapeEnabled(enabled));
+            } else if let Ok(mut pending) = PENDING_STARTUP.lock() {
+                pending.quick_shape_enabled = Some(enabled);
+            }
+        }
+    }
+
+    pub fn quick_shape_apply(id: u32, points: Vec<[f64; 3]>) {
+        if let Ok(guard) = RUNTIME.lock() {
+            if let Some(rt) = guard.as_ref() {
+                rt.engine
+                    .send_command(EngineCommand::QuickShapeApply { id, points });
             }
         }
     }
@@ -3277,6 +3404,12 @@ mod win_host {
     ) -> Result<(u32, u32, Vec<u8>), String> {
         Err("Native DX12 engine is not supported on this OS".to_string())
     }
+    pub fn render_snapshot_flattened(
+        _doc: std::sync::Arc<ink_engine::Document>,
+        _options: FlattenOptions,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("Native DX12 engine is not supported on this OS".to_string())
+    }
     pub fn render_layer_thumbnail_gpu(
         _doc_id: Option<String>,
         _layer_id: String,
@@ -3312,6 +3445,8 @@ mod win_host {
         _perspective: Option<PerspectiveRulerConfig>,
     ) {
     }
+    pub fn set_quick_shape_enabled(_enabled: bool) {}
+    pub fn quick_shape_apply(_id: u32, _points: Vec<[f64; 3]>) {}
     pub fn set_symmetry_ruler(_config: Option<SymmetryRulerConfig>) {}
     pub fn set_stabilizer_mode(_mode: StabilizerMode, _pull_string_radius_px: f32) {}
     pub fn set_cursor_pro_options(_options: CursorProConfig) {}
@@ -3400,6 +3535,8 @@ mod win_host {
     pub fn remote_drafts_clear() {}
 }
 
+#[cfg(target_os = "windows")]
+pub use win_host::start_gpu_early;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[allow(unused_imports)]
 pub use win_host::{
@@ -3411,10 +3548,10 @@ pub use win_host::{
     remote_peer_dispose,
     remote_stroke_chunk, remote_stroke_dispose, remote_stroke_finish, remote_stroke_start,
     render_brush_preview, render_document_flattened, render_layer_thumbnail_gpu,
-    render_scratchpad_preview, retouch_session, set_appearance, set_brush, set_camera,
+    render_scratchpad_preview, render_snapshot_flattened, retouch_session, set_appearance, set_brush, set_camera,
     set_collab_points_enabled, set_cursor, set_cursor_pro_options, set_cursor_shape,
     set_display_config, set_document, set_full_brush, set_mask_mode, set_occluded_rects,
-    set_policy, set_pressure_curve, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
+    quick_shape_apply, set_policy, set_pressure_curve, set_quick_shape_enabled, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
     set_tool_preview_rgba8, set_viewport, set_vram_budget, shutdown, sync_active_document,
     transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
     upload_brush_texture,
@@ -3440,10 +3577,10 @@ pub use macos_host::{
     remote_peer_dispose,
     remote_stroke_chunk, remote_stroke_dispose, remote_stroke_finish, remote_stroke_start,
     render_brush_preview, render_document_flattened, render_layer_thumbnail_gpu,
-    render_scratchpad_preview, retouch_session, set_appearance, set_brush, set_camera,
+    render_scratchpad_preview, render_snapshot_flattened, retouch_session, set_appearance, set_brush, set_camera,
     set_collab_points_enabled, set_cursor, set_cursor_pro_options, set_cursor_shape,
     set_display_config, set_document, set_full_brush, set_mask_mode, set_occluded_rects,
-    set_policy, set_pressure_curve, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
+    quick_shape_apply, set_policy, set_pressure_curve, set_quick_shape_enabled, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
     set_tool_preview_rgba8, set_viewport, set_vram_budget, shutdown, sync_active_document,
     transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
     upload_brush_texture,
@@ -3471,15 +3608,15 @@ pub use linux_host::{
     barrier_flush_active_stroke, clean_dirty_brush, clear_canvas, clear_tool_preview,
     flush_gpu_pool, get_diagnostics, gpu_pool_stats, init_for_main_window,
     invalidate_compositor_cache, invalidate_document, is_active, is_stroke_active, liquify_begin, liquify_cancel,
-    liquify_commit, liquify_step, notify_window_activated, notify_window_shown,
+    liquify_commit, liquify_step, notify_window_activated, notify_window_shown, page_scale,
     remote_drafts_clear, remote_layer_dispose, remote_strokes_handoff,
     remote_peer_dispose,
     remote_stroke_chunk, remote_stroke_dispose, remote_stroke_finish, remote_stroke_start,
     render_brush_preview, render_document_flattened, render_layer_thumbnail_gpu,
-    render_scratchpad_preview, retouch_session, set_appearance, set_brush, set_camera,
+    render_scratchpad_preview, render_snapshot_flattened, retouch_session, set_appearance, set_brush, set_camera,
     set_collab_points_enabled, set_cursor, set_cursor_pro_options, set_cursor_shape,
     set_display_config, set_document, set_full_brush, set_mask_mode, set_occluded_rects,
-    set_policy, set_pressure_curve, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
+    quick_shape_apply, set_policy, set_pressure_curve, set_quick_shape_enabled, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
     set_tool_preview_rgba8, set_viewport, set_vram_budget, shutdown, sync_active_document,
     transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
     upload_brush_texture,
@@ -3570,6 +3707,7 @@ mod linux_config_tests {
     const LINUX_BUNDLE_KEYS: [&str; 4] = ["targets", "category", "fileAssociations", "linux"];
     const PROJECT_MIME: &str = "application/x-inkstudio-project";
     const BRUSH_MIME: &str = "application/x-inkstudio-brush";
+    const COMIC_MIME: &str = "application/x-inkstudio-comic";
 
     fn configs() -> (Value, Value) {
         let base: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
@@ -3634,7 +3772,7 @@ mod linux_config_tests {
             .iter()
             .map(|a| (a["ext"][0].as_str().unwrap(), a["mimeType"].as_str().unwrap()))
             .collect();
-        assert_eq!(mimes, [("ink", PROJECT_MIME), ("inkb", BRUSH_MIME)]);
+        assert_eq!(mimes, [("ink", PROJECT_MIME), ("inkb", BRUSH_MIME), ("inkproj", COMIC_MIME)]);
 
         // shared-mime-info maps the extensions to the same types (else `MimeType=` matches nothing).
         let xml = src_tauri_file("linux/ink-studio-mime.xml");

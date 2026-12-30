@@ -25,9 +25,18 @@ let linuxScaleUnlisten: (() => void) | null = null;
 let linuxHostScaleUnlisten: (() => void) | null = null;
 /** Host scale events received so far; lets a slower `scaleFactor()` answer be recognised as stale. */
 let linuxHostScaleEvents = 0;
+/**
+ * Scale WebKitGTK 2.46+ puts on the whole page by itself: the system's font DPI / 96. It is part of
+ * neither GTK's `scale_factor` nor the zoom set through `setZoom`. Always 1 outside Linux.
+ */
+let webkitPageScale = 1;
+let pageScaleUnlisten: (() => void) | null = null;
+let pageScaleEvents = 0;
 
 /** Emitted by the Linux host (`linux_host::setup_gtk_host`) with the toplevel's new GTK scale. */
 export const EVENT_WINDOW_SCALE_CHANGED = 'native-engine://window-scale-changed';
+/** Emitted by the Linux host with WebKitGTK's new page scale. */
+export const EVENT_PAGE_SCALE_CHANGED = 'native-engine://page-scale-changed';
 let applySequence = 0;
 
 /**
@@ -41,11 +50,12 @@ export function clampInterfaceScale(value: unknown): number {
 }
 
 /**
- * Returns the active Tauri native WebView zoom factor (1.0 when running in web mode or at 100%).
+ * Returns the active Tauri native WebView zoom factor (1.0 when running in web mode or at 100%),
+ * including the page scale WebKitGTK adds for the system's font DPI.
  * Used by native tablet input to convert OS window client coordinates into zoomed CSS pixels.
  */
 export function getActiveNativeWebviewZoom(): number {
-  return activeNativeWebviewZoom;
+  return activeNativeWebviewZoom * webkitPageScale;
 }
 
 /**
@@ -111,6 +121,39 @@ function applyNativeDisplayScaleChange(sf: unknown): void {
   }
 }
 
+/** Records WebKitGTK's page scale and, when it changed, has listeners convert to pixels again. */
+function applyPageScale(scale: unknown): void {
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale <= 0) return;
+  if (webkitPageScale === scale) return;
+  webkitPageScale = scale;
+  notifyInterfaceScaleApplied(Math.round(activeNativeWebviewZoom * 100), activeNativeWebviewZoom);
+}
+
+async function syncWebKitPageScale(gen: number): Promise<void> {
+  try {
+    if (!pageScaleUnlisten) {
+      const { listen } = await import('@tauri-apps/api/event');
+      const unlisten = await listen<number>(EVENT_PAGE_SCALE_CHANGED, ({ payload }) => {
+        if (linuxScaleSyncGen !== gen) return;
+        pageScaleEvents += 1;
+        applyPageScale(payload);
+      });
+      if (linuxScaleSyncGen !== gen) {
+        unlisten();
+        return;
+      }
+      pageScaleUnlisten = unlisten;
+    }
+    const eventsBeforeQuery = pageScaleEvents;
+    const { invoke } = await import('@tauri-apps/api/core');
+    const scale = await invoke<number>('native_engine_get_page_scale');
+    // An event that landed during the query is newer than its answer.
+    if (linuxScaleSyncGen === gen && eventsBeforeQuery === pageScaleEvents) applyPageScale(scale);
+  } catch {
+    // Tauri API unavailable (unit tests); the page scale stays at 1.
+  }
+}
+
 /**
  * Queries Tauri's native window scale factor (GTK `window.scale_factor()`, independent of WebKit
  * page zoom) and subscribes to monitor scale changes on Linux/WebKitGTK.
@@ -123,6 +166,8 @@ export function ensureLinuxDisplayScaleSync(): Promise<void> {
 
   const gen = ++linuxScaleSyncGen;
   const task = (async () => {
+    if (isWebKitGtkRuntime()) await syncWebKitPageScale(gen);
+    if (linuxScaleSyncGen !== gen) return;
     try {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       const win = getCurrentWindow();
@@ -196,6 +241,7 @@ export function ensureLinuxDisplayScaleSync(): Promise<void> {
  *   `pageZoomFactor` into `window.devicePixelRatio`. Computing `GTK scale_factor * activeZoom`
  *   directly (with a fold-aware fallback before Tauri's `scaleFactor()` resolves) produces the
  *   exact native physical-to-CSS ratio on every WebKitGTK version without double-multiplying.
+ *   WebKitGTK 2.46+ also scales the page by the system's font DPI (`webkitPageScale`).
  */
 export function getEffectivePhysicalDpr(): number {
   const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -205,7 +251,7 @@ export function getEffectivePhysicalDpr(): number {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
 
   if (nativeDisplayScaleFactor !== null) {
-    return nativeDisplayScaleFactor * safeZoom;
+    return nativeDisplayScaleFactor * webkitPageScale * safeZoom;
   }
 
   recordBaselineDprIfUnzoomed(raw);
@@ -256,7 +302,9 @@ export function resetInterfaceScaleState(): void {
   linuxScaleSyncGen += 1;
   applySequence += 1;
   linuxHostScaleEvents = 0;
-  for (const unlisten of [linuxScaleUnlisten, linuxHostScaleUnlisten]) {
+  webkitPageScale = 1;
+  pageScaleEvents = 0;
+  for (const unlisten of [linuxScaleUnlisten, linuxHostScaleUnlisten, pageScaleUnlisten]) {
     try {
       unlisten?.();
     } catch {
@@ -265,6 +313,7 @@ export function resetInterfaceScaleState(): void {
   }
   linuxScaleUnlisten = null;
   linuxHostScaleUnlisten = null;
+  pageScaleUnlisten = null;
 }
 
 export const INTERFACE_SCALE_APPLIED_EVENT = 'ink-interface-scale-applied';

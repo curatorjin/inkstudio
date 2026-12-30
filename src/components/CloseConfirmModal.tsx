@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { HelpCircle, Loader2, X } from 'lucide-react';
+import { HelpCircle, Loader2, X } from '../icons';
 import { uiStoreActions, useDocumentStore, useUiStore } from '../stores';
 import {
   SaveDocumentResult,
@@ -193,7 +193,7 @@ export const CloseConfirmModal: React.FC<CloseConfirmModalProps> = React.memo(
       >
         <div className="bg-ui-panel rounded-ui-lg shadow-ui-popover w-full max-w-[430px] overflow-hidden text-xs text-ui-primary border border-ui-default">
           {/* Title Bar */}
-          <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
+          <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
             <div className="flex items-center gap-2 min-w-0">
               <span
                 id="close-confirm-modal-title"

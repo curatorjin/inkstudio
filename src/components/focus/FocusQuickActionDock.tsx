@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronLeft, ChevronRight, Plus, RotateCcw, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Plus, RotateCcw, X } from '../../icons';
 import { COMMAND_CATALOG, CommandActionId, FocusHudPoint } from '../../types/workspace';
 import { useToolStore, useWorkspaceStore, workspaceStoreActions } from '../../stores';
 import {
@@ -67,7 +67,7 @@ const FocusSymmetryQuickToggle: React.FC<{ disabled: boolean }> = React.memo(({ 
             : 'text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover border border-transparent cursor-pointer'
       }`}
     >
-      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="w-3.5 h-3.5">
+      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="ui-icon w-3.5 h-3.5">
         <line x1="8" y1="1.5" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.5" />
         <path d="M5.5 4.5L2.5 8L5.5 11.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
         <path d="M10.5 4.5L13.5 8L10.5 11.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />

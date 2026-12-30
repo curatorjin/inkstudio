@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
-import { Trash2, EyeOff, AlertTriangle, X, FileText } from 'lucide-react';
+import { Trash2, EyeOff, AlertTriangle, X, FileText } from '../icons';
 import { RecentDocument, formatFileSize } from '../utils/recentDocumentsManager';
 import { isImeComposing, useI18n } from '../i18n';
+import { isProjectPath } from '../services/projectManager';
 
 interface DeleteDocumentModalProps {
   isOpen: boolean;
@@ -49,7 +50,7 @@ export const DeleteDocumentModal: React.FC<DeleteDocumentModalProps> = ({
         className="bg-ui-panel rounded-ui-lg shadow-ui-popover w-full max-w-[430px] overflow-hidden text-xs text-ui-primary border border-ui-default"
       >
         {/* Title Bar */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle">
           <div className="flex items-center gap-2 min-w-0">
             <Trash2 className="w-3.5 h-3.5 text-ui-danger shrink-0" />
             <span
@@ -119,24 +120,26 @@ export const DeleteDocumentModal: React.FC<DeleteDocumentModalProps> = ({
               </div>
             </button>
 
-            {/* Action 2: Permanently delete */}
-            <button
-              type="button"
-              onClick={() => onPermanentlyDelete(document)}
-              className="w-full flex items-start gap-3 p-3 rounded-ui-md bg-ui-danger/10 hover:bg-ui-danger/15 border border-ui-danger/30 hover:border-ui-danger/50 text-left transition-colors cursor-pointer"
-            >
-              <div className="w-7 h-7 rounded-ui-sm bg-ui-danger/15 border border-ui-danger/30 flex items-center justify-center shrink-0 text-ui-danger">
-                <AlertTriangle className="w-3.5 h-3.5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-medium text-ui-danger">
-                  {t('Permanently Delete from Disk')}
+            {/* Action 2: Permanently delete. A project is a whole folder, so it is only taken off the list. */}
+            {!isProjectPath(document.path) && (
+              <button
+                type="button"
+                onClick={() => onPermanentlyDelete(document)}
+                className="w-full flex items-start gap-3 p-3 rounded-ui-md bg-ui-danger/10 hover:bg-ui-danger/15 border border-ui-danger/30 hover:border-ui-danger/50 text-left transition-colors cursor-pointer"
+              >
+                <div className="w-7 h-7 rounded-ui-sm bg-ui-danger/15 border border-ui-danger/30 flex items-center justify-center shrink-0 text-ui-danger">
+                  <AlertTriangle className="w-3.5 h-3.5" />
                 </div>
-                <div className="text-[11px] text-ui-danger/80 mt-0.5 leading-snug">
-                  {t('Erases file permanently from storage. Cannot be undone.')}
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-ui-danger">
+                    {t('Permanently Delete from Disk')}
+                  </div>
+                  <div className="text-[11px] text-ui-danger/80 mt-0.5 leading-snug">
+                    {t('Erases file permanently from storage. Cannot be undone.')}
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            )}
           </div>
         </div>
 

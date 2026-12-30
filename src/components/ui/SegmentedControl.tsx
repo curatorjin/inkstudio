@@ -89,6 +89,7 @@ function SegmentedControlInner<T extends string>({
       role={selectionRole === 'radio' ? 'radiogroup' : 'group'}
       aria-label={ariaLabel}
       data-testid={dataTestId}
+      data-segmented
       onKeyDown={handleKeyDown}
       className={`ui-icon-stroke ${
         fullWidth ? 'flex w-full' : 'inline-flex'

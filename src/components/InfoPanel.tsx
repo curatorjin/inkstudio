@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Clock, Crosshair, Layers, Cpu, Monitor, Trash2 } from 'lucide-react';
+import { Clock, Crosshair, Layers, Cpu, Monitor, Trash2 } from '../icons';
 import { CanvasColorMode, LayerItem } from '../types/editor';
 import { ThemePreset, hexToRgb } from '../types/settings';
 import { useDocumentStore, useToolStore, uiStoreActions } from '../stores';

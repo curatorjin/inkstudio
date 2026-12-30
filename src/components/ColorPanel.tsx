@@ -7,9 +7,10 @@ import {
   PanelBottom,
   ChevronDown,
   Trash2,
-} from 'lucide-react';
+} from '../icons';
 import { ColorWheel } from './ColorWheel';
 import { ColorSlider } from './ColorSlider';
+import { OklchDisc } from './OklchDisc';
 import type { SpherePickerSharedState } from './SphereColorPicker';
 
 const LazySphereColorPicker = React.lazy(() =>
@@ -42,7 +43,12 @@ export interface ColorPanelProps {
   containerHeight?: number;
 }
 
-type ColorPanelTab = 'wheel' | 'slider' | 'sphere';
+const COLOR_PANEL_TABS = ['wheel', 'slider', 'oklch', 'sphere'] as const;
+type ColorPanelTab = (typeof COLOR_PANEL_TABS)[number];
+
+/** The disc in small: yellow on top, blue at the bottom, gray in the middle. */
+const OKLCH_TAB_ICON =
+  'radial-gradient(circle, #a3a3a3 0%, transparent 65%), conic-gradient(#b5a02c, #4fb477, #35aebb, #5b8fe0, #b57bd0, #e0707a, #b5a02c)';
 
 const ACTIVE_SWATCH_SHADOW = 'inset 0 0 0 1.5px #ffffff, inset 0 0 0 2.5px #111111';
 
@@ -63,7 +69,8 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
   const [activeTab, setActiveTab] = useState<ColorPanelTab>(() => {
     try {
       const saved = localStorage.getItem('ink_color_tab');
-      if (saved === 'wheel' || saved === 'slider' || saved === 'sphere') return saved;
+      const tab = COLOR_PANEL_TABS.find((known) => known === saved);
+      if (tab) return tab;
     } catch {
       // ignore
     }
@@ -74,8 +81,8 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
     (s) => s.showInlineSlidersBelowWheel
   );
 
-  const lastNonSphereTabRef = useRef<'wheel' | 'slider'>(
-    activeTab === 'slider' ? 'slider' : 'wheel'
+  const lastNonSphereTabRef = useRef<Exclude<ColorPanelTab, 'sphere'>>(
+    activeTab === 'sphere' ? 'wheel' : activeTab
   );
 
   const safePrimaryColor =
@@ -173,6 +180,8 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
     }
   };
 
+  const handleDiscColorChange = activeTarget === 'primary' ? onPrimaryColorChange : onSecondaryColorChange;
+
   const handleSphereColorChange = useCallback(
     ({ hex }: { hex: string }, commit?: boolean) => {
       const finalHex =
@@ -257,7 +266,11 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
   const inlineHistorySwatches = recentColors.slice(0, inlineSwatchCount);
   const normalizedActiveColor = activeColor.toLowerCase();
 
-  const headerChromeHeight = 52;
+  // Five buttons beside the swatches have to fit the narrowest dock column
+  const isNarrow = containerWidth < 200;
+  const tabSizeClass = isNarrow ? 'w-[18px] h-5' : 'w-5 h-5';
+
+  const headerChromeHeight = isMonoCanvas ? 72 : 52;
   const bodyAvailHeight = containerHeight
     ? Math.max(72, containerHeight - headerChromeHeight)
     : undefined;
@@ -311,15 +324,15 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
           </button>
         </div>
 
-        {/* Wheel / Sliders / 3D Sphere Tabs + Show Sliders Below Wheel Toggle */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        {/* Wheel / Sliders / OKLCH Disc / 3D Sphere Tabs + Show Sliders Below Wheel Toggle */}
+        <div className={`flex items-center shrink-0 ${isNarrow ? '' : 'gap-0.5'}`}>
           <button
             type="button"
             data-testid="color-panel-tab-wheel"
             onClick={() => selectTab('wheel')}
             title={t('Color Wheel')}
             aria-pressed={activeTab === 'wheel'}
-            className={`w-5 h-5 rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
+            className={`${tabSizeClass} rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
               activeTab === 'wheel'
                 ? 'bg-ui-control-active text-ui-accent'
                 : 'text-ui-icon-muted hover:text-ui-primary hover:bg-ui-control-hover'
@@ -334,13 +347,32 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
             onClick={() => selectTab('slider')}
             title={t('Color Sliders')}
             aria-pressed={activeTab === 'slider'}
-            className={`w-5 h-5 rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
+            className={`${tabSizeClass} rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
               activeTab === 'slider'
                 ? 'bg-ui-control-active text-ui-accent'
                 : 'text-ui-icon-muted hover:text-ui-primary hover:bg-ui-control-hover'
             }`}
           >
             <SlidersHorizontal className="w-3 h-3" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="color-panel-tab-oklch"
+            onClick={() => selectTab('oklch')}
+            title={t('OKLCH Disc (Munsell-style)')}
+            aria-label={t('OKLCH Disc (Munsell-style)')}
+            aria-pressed={activeTab === 'oklch'}
+            className={`${tabSizeClass} rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
+              activeTab === 'oklch'
+                ? 'bg-ui-control-active ring-1 ring-ui-accent-border'
+                : 'hover:bg-ui-control-hover'
+            }`}
+          >
+            <span
+              className="w-3 h-3 rounded-full block ring-1 ring-ui-default"
+              style={{ background: OKLCH_TAB_ICON }}
+            />
           </button>
 
           <button
@@ -364,7 +396,7 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
             }
             aria-label={t('3D Sphere Color Picker')}
             aria-pressed={activeTab === 'sphere' || isSphereFloating}
-            className={`w-5 h-5 rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
+            className={`${tabSizeClass} rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
               activeTab === 'sphere' || isSphereFloating
                 ? 'bg-ui-control-active ring-1 ring-ui-accent-border'
                 : 'hover:bg-ui-control-hover'
@@ -392,7 +424,7 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
             }
             aria-label={t('Show Sliders Below Wheel')}
             aria-pressed={activeTab === 'wheel' && showInlineSlidersBelowWheel}
-            className={`w-5 h-5 rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
+            className={`${tabSizeClass} rounded-ui-xs flex items-center justify-center cursor-pointer transition-colors ${
               activeTab === 'wheel' && showInlineSlidersBelowWheel
                 ? 'bg-ui-accent-subtle text-ui-accent border border-ui-accent-border'
                 : 'text-ui-icon-muted hover:text-ui-primary hover:bg-ui-control-hover border border-transparent'
@@ -478,7 +510,24 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
         </button>
       </div>
 
-      {/* Docked Content: Wheel (+ optional Inline Sliders), Sliders, or Inline 3D Sphere */}
+      {/* Why picked colors turn black, white, or gray on this canvas */}
+      {isMonoCanvas && (
+        <div
+          data-testid="color-panel-mode-notice"
+          title={t(
+            'The color mode of this canvas limits its colors. To use every color, create a new canvas in Color mode.'
+          )}
+          className="h-5 px-2 flex items-center shrink-0 border-b border-ui-subtle bg-ui-warning/10 text-ui-warning text-[10px]"
+        >
+          <span className="truncate">
+            {colorMode === 'monochrome'
+              ? t('1-bit: black and white only')
+              : t('Grayscale: shades of gray only')}
+          </span>
+        </div>
+      )}
+
+      {/* Docked Content: Wheel (+ optional Inline Sliders), Sliders, OKLCH Disc, or Inline 3D Sphere */}
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col">
         {activeTab === 'wheel' ? (
           showInlineSlidersBelowWheel ? (
@@ -560,6 +609,14 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
             activeTarget={activeTarget}
             onActiveTargetChange={setActiveTarget}
             hideHeader={true}
+          />
+        ) : activeTab === 'oklch' ? (
+          <OklchDisc
+            color={activeColor}
+            onColorChange={handleDiscColorChange}
+            colorMode={colorMode}
+            containerWidth={containerWidth}
+            containerHeight={bodyAvailHeight}
           />
         ) : (
           <React.Suspense fallback={null}>

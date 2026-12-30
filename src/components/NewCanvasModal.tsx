@@ -9,7 +9,7 @@ import {
   Smartphone,
   Check,
   AlertTriangle,
-} from 'lucide-react';
+} from '../icons';
 import {
   CanvasColorMode,
   CanvasTextureSettings,
@@ -139,7 +139,7 @@ export const CANVAS_PRESETS: PresetCanvas[] = [
     groupLabel: '--Shueisha--',
     width: 6071,
     height: 8598,
-    ratioLabel: 'B5',
+    ratioLabel: 'B4',
     ratioX: 6071,
     ratioY: 8598,
     defaultMode: 'monochrome',
@@ -154,7 +154,7 @@ export const CANVAS_PRESETS: PresetCanvas[] = [
     groupLabel: '--Shueisha--',
     width: 6071,
     height: 8598,
-    ratioLabel: 'B5',
+    ratioLabel: 'B4',
     ratioX: 6071,
     ratioY: 8598,
     defaultMode: 'monochrome',
@@ -715,7 +715,7 @@ export const NewCanvasModal: React.FC<NewCanvasModalProps> = ({
         className="bg-ui-panel rounded-ui-lg shadow-ui-popover border border-ui-default w-full max-w-[780px] max-h-[88vh] flex flex-col overflow-hidden text-xs text-ui-primary"
       >
         {/* Header */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
           <div className="flex items-center gap-2">
             <FilePlus className="w-3.5 h-3.5 text-ui-accent" />
             <h2 id={titleId} className="text-xs font-medium text-ui-primary">
@@ -739,7 +739,10 @@ export const NewCanvasModal: React.FC<NewCanvasModalProps> = ({
           <div className="md:w-[272px] bg-ui-header md:border-r border-b md:border-b-0 border-ui-subtle flex flex-col shrink-0 min-h-0">
             {/* Category Tabs */}
             <div className="p-2 pb-1.5 shrink-0">
-              <div className="grid grid-cols-3 gap-0.5 bg-ui-input p-0.5 rounded-ui-sm border border-ui-subtle">
+              <div
+                data-canvas-categories
+                className="grid grid-cols-3 gap-0.5 bg-ui-input p-0.5 rounded-ui-sm border border-ui-subtle"
+              >
                 {CATEGORY_TABS.map((tab) => {
                   const active = activeTab === tab.id;
                   return (

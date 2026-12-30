@@ -15,13 +15,13 @@ import {
 import { documentStore } from '../../utils/documentStore';
 import type { TileFormat } from '../../utils/tauriEnv';
 import {
+  LASSO_MIN_SPACING_PX,
   computePolygonBounds,
   isPointInSelection,
   selectionMetaToCanvasSelection,
   SelectionTileSnapshot,
 } from '../../utils/selectionUtils';
 import {
-  fromNativeLayerNodeMeta,
   isNativeCanvasActive,
   nativeDeselect,
   nativeSelectAll,
@@ -44,6 +44,7 @@ import {
   nativeSelectionMoveToNewLayer,
   nativeSelectionPaste,
   nativeTransformBegin,
+  whenNativeVectorRasterIdle,
   isCpuCompatibilityModeError,
   nativeTransformCancel,
   nativeTransformCommit,
@@ -52,13 +53,25 @@ import {
   type NativeSelectionCombineMode,
   type NativeTransformSessionSnapshot,
   type NativeWandReferMode,
+  type NativeDocumentMetaSnapshot,
 } from '../../utils/nativeEngineBridge';
 import { documentStoreActions, toolStoreActions, useDocumentStore, useToolStore } from '../../stores';
+import { resolveSelectionCombineMode } from '../../utils/toolParams';
 import { multiplayerService } from '../../services/multiplayerService';
+import { whenLayerMoveIsDone } from '../../utils/layerMoveDrag';
 import { t } from '../../i18n';
 import { meshWarpNeedsGpuMessage } from '../../utils/nativeGpuApi';
 import { PushHistoryStepFn } from './types';
 import { guardCollabEdit } from '../../utils/collabEditGuard';
+import { getEffectiveLockReason, getLockToastMessage, isLayerEffectivelyLocked } from '../layerManager/layerTreeOps';
+
+/** True when edits go to the layer's mask instead of its pixels. */
+function isEditingLayerMask(layer: LayerItem | null | undefined): boolean {
+  return (
+    useDocumentStore.getState().activeEditTarget === 'mask' &&
+    Boolean(layer?.hasMask || layer?.maskCanvas)
+  );
+}
 
 export function nativeTransformSnapshotToSession(
   snap: NativeTransformSessionSnapshot,
@@ -212,10 +225,13 @@ export interface UseSelectionToolsParams {
   activeLayerId: string;
   selectedLayerIds: string[];
   flushPendingHistoryTasks?: () => void;
+  /** Closes the text editor; returns the layer if a text was stored. */
+  finishOpenText?: () => LayerItem | undefined;
   updateLayerThumbnail: (layerId: string, immediate?: boolean) => void;
   pushHistoryStep: PushHistoryStepFn;
   showToast: (msg: string) => void;
-  onSyncNativeLayers?: (layers: LayerItem[], activeLayerId?: string) => void;
+  /** The engine has made a layer that the app does not have yet. */
+  onLayerMade?: (doc: NativeDocumentMetaSnapshot, layerId: string) => void;
   onSelectionClipboardUpdated?: (layerId?: string) => void;
   copySelectionToClipboard?: (
     selection: CanvasSelection,
@@ -268,7 +284,11 @@ export interface UseSelectionToolsResult {
     e: React.PointerEvent<HTMLElement>,
     pt: { x: number; y: number }
   ) => boolean;
-  handleSelectionPointerMove: (pt: { x: number; y: number }) => boolean;
+  /** `samples`: every pen position since the last event (ending at `pt`), for a smooth lasso. */
+  handleSelectionPointerMove: (
+    pt: { x: number; y: number },
+    samples?: Array<{ x: number; y: number }>
+  ) => boolean;
   handleSelectionPointerUp: (
     pt: { x: number; y: number },
     e?: React.PointerEvent<HTMLElement>
@@ -289,13 +309,23 @@ function normalizeTransformMode(mode: unknown): TransformMode {
     : 'affine';
 }
 
-function getCombineMode(e?: React.PointerEvent<HTMLElement>): NativeSelectionCombineMode {
-  if (!e) return 'replace';
-  if (e.shiftKey && e.altKey) return 'intersect';
-  if (e.shiftKey) return 'add';
-  if (e.altKey) return 'subtract';
-  return 'replace';
+function getCombineMode(
+  baseMode: NativeSelectionCombineMode,
+  e?: React.PointerEvent<HTMLElement>
+): NativeSelectionCombineMode {
+  return resolveSelectionCombineMode(baseMode, e);
 }
+
+/** A transform copies the pixels, so a text on its way to Rust has to be there first. */
+const whenTextIsStored = (before: Promise<unknown> | null) =>
+  Promise.all([before, whenNativeVectorRasterIdle()]);
+
+/** What a transform has to wait for before it reads the layer. `null` when it can begin at once. */
+const whenLayerIsReady = (floating: Promise<unknown> | null, hasText: boolean) => {
+  const move = whenLayerMoveIsDone();
+  const before = move ? Promise.all([move, floating]) : floating;
+  return hasText ? whenTextIsStored(before) : before;
+};
 
 export function useSelectionTools({
   dimensions,
@@ -304,8 +334,9 @@ export function useSelectionTools({
   activeLayerId,
   selectedLayerIds,
   flushPendingHistoryTasks,
+  finishOpenText,
   updateLayerThumbnail,
-  onSyncNativeLayers,
+  onLayerMade,
   onSelectionClipboardUpdated,
   showToast,
 }: UseSelectionToolsParams): UseSelectionToolsResult {
@@ -326,6 +357,30 @@ export function useSelectionTools({
   );
   const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const lassoModeRef = useRef<NativeSelectionCombineMode>('replace');
+  const lassoPreviewRafRef = useRef<number | null>(null);
+
+  // The outline is redrawn at most once per frame, however fast the pen reports.
+  const scheduleLassoPreview = useCallback(() => {
+    const flush = () => {
+      const pts = lassoPointsRef.current;
+      if (pts.length === 0) return;
+      setSelection({
+        type: 'lasso',
+        bounds: computePolygonBounds(pts),
+        polygon: [...pts],
+        isDraftPreview: true,
+      });
+    };
+    if (typeof requestAnimationFrame === 'undefined') {
+      flush();
+      return;
+    }
+    if (lassoPreviewRafRef.current !== null) return;
+    lassoPreviewRafRef.current = requestAnimationFrame(() => {
+      lassoPreviewRafRef.current = null;
+      if (isMountedRef.current) flush();
+    });
+  }, []);
 
   const isMountedRef = useRef<boolean>(true);
 
@@ -401,7 +456,13 @@ export function useSelectionTools({
 
   const handleClearSelection = useCallback(() => {
     if (!selection) return;
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
+      return;
+    }
+    const targetMask = isEditingLayerMask(activeLayer);
+    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask)) {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -409,16 +470,22 @@ export function useSelectionTools({
     flushPendingHistoryTasks?.();
     const docId = documentStore.getActiveDocumentId();
     const lid = activeLayerId;
-    void nativeSelectionClearPixels(lid, docId)
+    void nativeSelectionClearPixels(lid, docId, targetMask)
       .then((res) => {
         if (res?.modified) updateLayerThumbnail(lid, true);
       })
       .catch(() => {});
-  }, [selection, activeLayer, activeLayerId, flushPendingHistoryTasks, updateLayerThumbnail, showToast]);
+  }, [selection, layers, activeLayer, activeLayerId, flushPendingHistoryTasks, updateLayerThumbnail, showToast]);
 
   const handleDeleteOutsideSelection = useCallback(() => {
     if (!selection) return;
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
+      return;
+    }
+    const targetMask = isEditingLayerMask(activeLayer);
+    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask)) {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -426,12 +493,12 @@ export function useSelectionTools({
     flushPendingHistoryTasks?.();
     const docId = documentStore.getActiveDocumentId();
     const lid = activeLayerId;
-    void nativeSelectionClearOutside(lid, docId)
+    void nativeSelectionClearOutside(lid, docId, targetMask)
       .then((res) => {
         if (res?.modified) updateLayerThumbnail(lid, true);
       })
       .catch(() => {});
-  }, [selection, activeLayer, activeLayerId, flushPendingHistoryTasks, updateLayerThumbnail, showToast]);
+  }, [selection, layers, activeLayer, activeLayerId, flushPendingHistoryTasks, updateLayerThumbnail, showToast]);
 
   const handleCopySelection = useCallback(() => {
     if (!activeLayer || activeLayer.type !== 'raster') {
@@ -451,7 +518,12 @@ export function useSelectionTools({
   }, [activeLayer, activeLayerId, onSelectionClipboardUpdated, showToast]);
 
   const handleCutSelection = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
+    if (!activeLayer || activeLayer.type !== 'raster') {
       showToast(t('Select an unlocked raster layer to cut'));
       return;
     }
@@ -481,7 +553,12 @@ export function useSelectionTools({
 
   const handleMoveSelectionToNewLayer = useCallback(() => {
     if (!selection) return;
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
+    if (!activeLayer || activeLayer.type !== 'raster') {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -492,12 +569,7 @@ export function useSelectionTools({
     void nativeSelectionMoveToNewLayer(newId, activeLayerId, docId)
       .then((snap) => {
         if (snap) {
-          if (Array.isArray(snap.layers) && snap.layers.length > 0) {
-            onSyncNativeLayers?.(
-              snap.layers.map(fromNativeLayerNodeMeta),
-              snap.activeLayerId ?? newId
-            );
-          }
+          onLayerMade?.(snap, newId);
           updateLayerThumbnail(activeLayerId, true);
           updateLayerThumbnail(newId, true);
           showToast(t('Moved selection to new layer'));
@@ -509,7 +581,7 @@ export function useSelectionTools({
     activeLayer,
     activeLayerId,
     flushPendingHistoryTasks,
-    onSyncNativeLayers,
+    onLayerMade,
     updateLayerThumbnail,
     showToast,
   ]);
@@ -526,12 +598,7 @@ export function useSelectionTools({
       .then((ok) => (ok ? nativeSelectionPaste(newId, docId) : null))
       .then((snap) => {
         if (snap) {
-          if (Array.isArray(snap.layers) && snap.layers.length > 0) {
-            onSyncNativeLayers?.(
-              snap.layers.map(fromNativeLayerNodeMeta),
-              snap.activeLayerId ?? newId
-            );
-          }
+          onLayerMade?.(snap, newId);
           updateLayerThumbnail(newId, true);
           showToast(t('Copied selection to new layer'));
         }
@@ -542,7 +609,7 @@ export function useSelectionTools({
     activeLayer,
     activeLayerId,
     flushPendingHistoryTasks,
-    onSyncNativeLayers,
+    onLayerMade,
     updateLayerThumbnail,
     showToast,
   ]);
@@ -552,7 +619,13 @@ export function useSelectionTools({
       showToast(t('Viewers have read-only access'));
       return;
     }
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
+    const targetMask = isEditingLayerMask(activeLayer);
+    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask)) {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -566,6 +639,7 @@ export function useSelectionTools({
       opacity: 1.0,
       layerId: lid,
       docId,
+      targetMask,
     })
       .then((res) => {
         if (res?.modified) {
@@ -654,23 +728,31 @@ export function useSelectionTools({
         showToast(t('Select a layer to transform'));
         return;
       }
-      if (activeLayer.locked) {
-        showToast(t('Layer is locked'));
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast(getLockToastMessage(lockReason));
         return;
       }
       flushPendingHistoryTasks?.();
+      const text = finishOpenText?.();
+      const newText = layers.some((l) => l.id === text?.id) ? undefined : text;
       const mode = normalizeTransformMode(initialMode);
-      const targets =
-        selectedLayerIds.length > 1
+      const targets = newText
+        ? [newText.id]
+        : selectedLayerIds.length > 1
           ? selectedLayerIds
           : activeLayer.type === 'folder'
             ? [activeLayer.id]
             : [activeLayerId];
       const hasSel = Boolean(selection);
-      const fallbackId = activeLayerId;
+      const fallbackId = newText?.id ?? activeLayerId;
       if (!guardCollabEdit(targets)) return;
 
-      void nativeTransformBegin(mode, targets)
+      // Transform reads the layer, which has a hole where a floating selection was lifted.
+      const floating = selection?.floating ? handleCommitFloatingSelection() : null;
+      const ready = whenLayerIsReady(floating, Boolean(text));
+      const begin = () => nativeTransformBegin(mode, targets);
+      void (ready ? ready.then(begin) : begin())
         .then((snap) => {
           if (!snap || !snap.active) {
             showToast(t('Nothing to transform on selected layer'));
@@ -690,11 +772,14 @@ export function useSelectionTools({
     },
     [
       transformSession?.active,
+      layers,
       activeLayer,
       activeLayerId,
       selectedLayerIds,
       selection,
+      handleCommitFloatingSelection,
       flushPendingHistoryTasks,
+      finishOpenText,
       showToast,
       activateTransformToolState,
     ]
@@ -709,10 +794,14 @@ export function useSelectionTools({
       if (!layerId) return;
       if (!guardCollabEdit(layerId)) return;
       flushPendingHistoryTasks?.();
+      const text = finishOpenText?.();
       const mode = normalizeTransformMode(initialMode);
       const ignoreSelection = opts?.ignoreSelection ?? true;
       const hasSel = ignoreSelection ? false : Boolean(selection);
-      void nativeTransformBegin(mode, [layerId], ignoreSelection)
+      const floating = selection?.floating ? handleCommitFloatingSelection() : null;
+      const ready = whenLayerIsReady(floating, Boolean(text));
+      const begin = () => nativeTransformBegin(mode, [layerId], ignoreSelection);
+      void (ready ? ready.then(begin) : begin())
         .then((snap) => {
           if (!snap || !snap.active) return;
           activateTransformToolState();
@@ -722,7 +811,13 @@ export function useSelectionTools({
           console.warn('[NativeTransform] imported layer begin failed:', err);
         });
     },
-    [selection, flushPendingHistoryTasks, activateTransformToolState]
+    [
+      selection,
+      handleCommitFloatingSelection,
+      flushPendingHistoryTasks,
+      finishOpenText,
+      activateTransformToolState,
+    ]
   );
 
   const quickTransformInFlightRef = useRef(false);
@@ -742,8 +837,9 @@ export function useSelectionTools({
         showToast(t('Select a layer to transform'));
         return;
       }
-      if (activeLayer.locked) {
-        showToast(t('Layer is locked'));
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast(getLockToastMessage(lockReason));
         return;
       }
       flushPendingHistoryTasks?.();
@@ -761,6 +857,7 @@ export function useSelectionTools({
         if (selection?.floating) {
           await handleCommitFloatingSelection();
         }
+        await whenLayerMoveIsDone();
         const snap = await nativeTransformBegin('affine', targets);
         if (!snap || !snap.active) {
           showToast(t('Nothing to transform on selected layer'));
@@ -842,7 +939,7 @@ export function useSelectionTools({
 
   const handleSelectionPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>, pt: { x: number; y: number }): boolean => {
-      const { tool, wandSettings } = useToolStore.getState();
+      const { tool, wandSettings, selectionMode } = useToolStore.getState();
       if (
         tool !== 'select-rect' &&
         tool !== 'select-lasso' &&
@@ -859,7 +956,7 @@ export function useSelectionTools({
       }
 
       e.preventDefault();
-      const combineMode = getCombineMode(e);
+      const combineMode = getCombineMode(selectionMode, e);
       const docId = documentStore.getActiveDocumentId();
 
       // Drag inside existing selection (with no modifier keys) lifts floating selection on GPU
@@ -870,7 +967,7 @@ export function useSelectionTools({
         isPointInSelection(pt.x, pt.y, selection) &&
         tool !== 'select-wand'
       ) {
-        if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+        if (!activeLayer || activeLayer.type !== 'raster' || isLayerEffectivelyLocked(layers, activeLayerId)) {
           return true;
         }
         if (!selection.floating && !guardCollabEdit(activeLayerId)) return true;
@@ -967,7 +1064,7 @@ export function useSelectionTools({
   );
 
   const handleSelectionPointerMove = useCallback(
-    (pt: { x: number; y: number }): boolean => {
+    (pt: { x: number; y: number }, samples?: Array<{ x: number; y: number }>): boolean => {
       const { tool } = useToolStore.getState();
 
       if (selectionDragRef.current?.isDragging) {
@@ -1013,22 +1110,18 @@ export function useSelectionTools({
           return false;
         }
         const pts = lassoPointsRef.current;
-        const last = pts[pts.length - 1];
-        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2) {
-          pts.push(pt);
-          setSelection({
-            type: 'lasso',
-            bounds: computePolygonBounds(pts),
-            polygon: [...pts],
-            isDraftPreview: true,
-          });
+        const before = pts.length;
+        for (const p of samples && samples.length > 0 ? samples : [pt]) {
+          const last = pts[pts.length - 1];
+          if (Math.hypot(p.x - last.x, p.y - last.y) >= LASSO_MIN_SPACING_PX) pts.push(p);
         }
+        if (pts.length !== before) scheduleLassoPreview();
         return true;
       }
 
       return false;
     },
-    [dimensions.height, dimensions.width]
+    [dimensions.height, dimensions.width, scheduleLassoPreview]
   );
 
   const handleSelectionPointerUp = useCallback(

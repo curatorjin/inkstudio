@@ -1,7 +1,6 @@
 import * as THREE from 'three';
+import { OTHER_BONE_PREFIX } from './jointHandles3D';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-
-export type PosePresetName = 'standing' | 'action' | 'sitting' | 'fists' | 'relaxed_palm';
 
 export interface HumanoidBones {
   root?: THREE.Bone;
@@ -304,53 +303,107 @@ export function createProceduralMannequin(): {
   };
 }
 
+/** Splits a bone name into its side and the rest: `mixamorigLeftForeArm` gives left and `forearm`. */
+function readBoneName(name: string): { side: 'left' | 'right' | null; part: string; words: string[] } {
+  const words = name
+    .replace(/^.*[:|]/, '')
+    .replace(/^mixamorig\d*_?/i, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1 $2')
+    .replace(/(\d+)/g, ' $1 ')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  let side: 'left' | 'right' | null = null;
+  const rest: string[] = [];
+  for (const word of words) {
+    const m: RegExpExecArray | null = side ? null : /^(?:(left|right)(.*)|(l|r)|(.+)(left|right))$/.exec(word);
+    if (!m) {
+      rest.push(word);
+      continue;
+    }
+    side = (m[1] ?? m[3] ?? m[5])[0] === 'l' ? 'left' : 'right';
+    if (m[2] || m[4]) rest.push(m[2] || m[4]);
+  }
+  return { side, part: rest.join(''), words: rest };
+}
+
+/** Bones of a hand, a foot, or a helper that carry the name of a limb without being it */
+const NOT_A_LIMB = /thumb|index|middle|ring|pinky|little|finger|toe|twist|roll|metacarpal|target|pole|ctrl|helper/;
+
+function limbOf(part: string): string | null {
+  if (/hand|wrist/.test(part)) return 'Hand';
+  if (/forearm|lowerarm|armlower|elbow/.test(part)) return 'LowerArm';
+  if (/shoulder|clavicle|collar/.test(part)) return 'Shoulder';
+  if (/arm|shldr/.test(part)) return 'UpperArm';
+  if (/foot|ankle/.test(part)) return 'Foot';
+  if (/upleg|upperleg|legupper|thigh|hip/.test(part)) return 'UpperLeg';
+  if (/leg|shin|calf|knee/.test(part)) return 'LowerLeg';
+  return null;
+}
+
 /**
- * Discovers and maps humanoid bones from any loaded 3D GLTF/FBX model
- * based on standard naming conventions (Mixamo, Blender, Three.js, etc.).
+ * Finds the main bones of a person in a model by their names (Mixamo, Blender, 3ds Max, Unreal,
+ * VRM, Daz, and the like).
  */
 export function findHumanoidBones(root: THREE.Object3D): HumanoidBones {
   const bones: HumanoidBones = {};
-
-  const nameMatchPatterns: Array<[keyof HumanoidBones, RegExp]> = [
-    ['head', /head|kubi_atama/i],
-    ['neck', /neck|kubi/i],
-    ['chest', /chest|upper_chest|spine1|spine01/i],
-    ['spine', /spine|spine00/i],
-    ['hips', /hip|hips|pelvis|waist/i],
-
-    ['leftHand', /left.*hand|hand.*l|l_hand|wrist.*l|leftwrist/i],
-    ['leftLowerArm', /left.*fore.*arm|forearm.*l|l_forearm|elbow.*l|leftlowerarm/i],
-    ['leftUpperArm', /left.*arm|arm.*l|l_arm|leftupperarm/i],
-    ['leftShoulder', /left.*shoulder|shoulder.*l|l_shoulder|clavicle.*l/i],
-
-    ['rightHand', /right.*hand|hand.*r|r_hand|wrist.*r|rightwrist/i],
-    ['rightLowerArm', /right.*fore.*arm|forearm.*r|r_forearm|elbow.*r|rightlowerarm/i],
-    ['rightUpperArm', /right.*arm|arm.*r|r_arm|rightupperarm/i],
-    ['rightShoulder', /right.*shoulder|shoulder.*r|r_shoulder|clavicle.*r/i],
-
-    ['leftFoot', /left.*foot|foot.*l|l_foot|ankle.*l|leftankle/i],
-    ['leftLowerLeg', /left.*leg|leg.*l|l_leg|shin.*l|knee.*l|leftlowerleg/i],
-    ['leftUpperLeg', /left.*up.*leg|upleg.*l|l_upleg|thigh.*l|leftupperleg/i],
-
-    ['rightFoot', /right.*foot|foot.*r|r_foot|ankle.*r|rightankle/i],
-    ['rightLowerLeg', /right.*leg|leg.*r|r_leg|shin.*r|knee.*r|rightlowerleg/i],
-    ['rightUpperLeg', /right.*up.*leg|upleg.*r|r_upleg|thigh.*r|rightupperleg/i],
-  ];
+  const torso: THREE.Bone[] = [];
 
   root.traverse((obj) => {
-    if ((obj as THREE.Bone).isBone) {
-      const bone = obj as THREE.Bone;
-      const lower = bone.name.toLowerCase();
+    if (!(obj as THREE.Bone).isBone) return;
+    const bone = obj as THREE.Bone;
+    const { side, part, words } = readBoneName(bone.name);
+    if (words.some((w) => w === 'ik' || w === 'end' || w === 'nub')) return;
+    if (side) {
+      const limb = NOT_A_LIMB.test(part) ? null : limbOf(part);
+      if (limb) bones[side + limb] ??= bone;
+    } else if (/head$|atama$/.test(part)) bones.head ??= bone;
+    else if (/neck|kubi/.test(part)) bones.neck ??= bone;
+    else if (/hips?$|pelvis/.test(part)) bones.hips ??= bone;
+    else if (/spine|chest|torso|abdomen|waist/.test(part) && !torso.some((b) => b.name === bone.name)) torso.push(bone);
+  });
 
-      for (const [key, pattern] of nameMatchPatterns) {
-        if (!bones[key] && pattern.test(lower)) {
-          bones[key] = bone;
-        }
-      }
+  // Some rigs name joints instead of bones, there the shoulder is where the arm starts
+  for (const side of ['left', 'right']) {
+    if (bones[side + 'UpperArm'] || !bones[side + 'LowerArm']) continue;
+    bones[side + 'UpperArm'] = bones[side + 'Shoulder'];
+    delete bones[side + 'Shoulder'];
+  }
+  const chest = torso.find((b) => /chest/i.test(b.name)) ?? torso[1];
+  const spine = torso.find((b) => b !== chest);
+  if (spine) bones.spine = spine;
+  if (chest) bones.chest = chest;
+  return bones;
+}
+
+/** Every other bone that moves some part of the model: fingers, tails, wings, or a whole animal. */
+export function findOtherBones(root: THREE.Object3D, known: HumanoidBones): HumanoidBones {
+  const moving = new Set<THREE.Object3D>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh) return;
+    const { skinIndex, skinWeight } = mesh.geometry.attributes;
+    if (!skinIndex || !skinWeight) return;
+    const used = new Set<number>();
+    for (let i = 0; i < skinIndex.count; i++) {
+      for (let c = 0; c < 4; c++) if (skinWeight.getComponent(i, c) > 0) used.add(skinIndex.getComponent(i, c));
+    }
+    for (const i of used) {
+      for (let b: THREE.Object3D | null = mesh.skeleton.bones[i] ?? null; b && !moving.has(b); b = b.parent) moving.add(b);
     }
   });
 
-  return bones;
+  const others: HumanoidBones = {};
+  // A bone shared by several meshes can come in as nested copies, the outer one moves them all
+  const names = new Set(Object.values(known).map((b) => b?.name));
+  root.traverse((obj) => {
+    if (!(obj as THREE.Bone).isBone || !moving.has(obj) || names.has(obj.name)) return;
+    if (/twist|roll/i.test(obj.name)) return;
+    names.add(obj.name);
+    others[OTHER_BONE_PREFIX + obj.name] = obj as THREE.Bone;
+  });
+  return others;
 }
 
 /**
@@ -370,6 +423,19 @@ function applyWorldRotationDeltaToBone(
   const localDelta = invParent.multiply(worldRotDelta).multiply(parentWorldQuat);
   bone.quaternion.premultiply(localDelta).normalize();
   bone.updateMatrixWorld(true);
+}
+
+/** Turns a bone so that `end`, somewhere down its chain, points at a target. */
+export function aimBoneAt(bone: THREE.Bone, end: THREE.Object3D, target: THREE.Vector3): void {
+  bone.updateMatrixWorld(true);
+  const from = bone.getWorldPosition(new THREE.Vector3());
+  const now = end.getWorldPosition(new THREE.Vector3()).sub(from);
+  const wanted = target.clone().sub(from);
+  if (now.lengthSq() < 1e-10 || wanted.lengthSq() < 1e-10) return;
+  applyWorldRotationDeltaToBone(
+    bone,
+    new THREE.Quaternion().setFromUnitVectors(now.normalize(), wanted.normalize())
+  );
 }
 
 /**
@@ -551,102 +617,4 @@ export function createIKHandles(): {
   }
 
   return { container, handles };
-}
-
-/**
- * Applies studio pose presets to humanoid mannequin bones.
- */
-export function applyPosePreset(bones: HumanoidBones, preset: PosePresetName): void {
-  // Reset all bones to identity rotation and restore default hip height first
-  for (const key of Object.keys(bones)) {
-    const b = bones[key];
-    if (b) {
-      b.quaternion.identity();
-    }
-  }
-  if (bones.hips) {
-    bones.hips.position.set(0, 0.95, 0);
-  }
-
-  const rad = (deg: number) => (deg * Math.PI) / 180;
-
-  switch (preset) {
-    case 'standing': {
-      // Natural upright hero pose: slightly relaxed arms and shoulders
-      if (bones.leftUpperArm) bones.leftUpperArm.rotation.set(rad(8), 0, rad(12));
-      if (bones.rightUpperArm) bones.rightUpperArm.rotation.set(rad(8), 0, rad(-12));
-      if (bones.leftLowerArm) bones.leftLowerArm.rotation.set(rad(-14), 0, 0);
-      if (bones.rightLowerArm) bones.rightLowerArm.rotation.set(rad(-14), 0, 0);
-      if (bones.leftUpperLeg) bones.leftUpperLeg.rotation.set(0, 0, rad(4));
-      if (bones.rightUpperLeg) bones.rightUpperLeg.rotation.set(0, 0, rad(-4));
-      break;
-    }
-
-    case 'action': {
-      // Dynamic manga action battle pose
-      if (bones.hips) bones.hips.rotation.set(rad(12), rad(-20), 0);
-      if (bones.chest) bones.chest.rotation.set(rad(-8), rad(25), 0);
-      if (bones.head) bones.head.rotation.set(rad(-10), rad(-15), 0);
-
-      // Guard arm (Left)
-      if (bones.leftUpperArm) bones.leftUpperArm.rotation.set(rad(-45), rad(20), rad(30));
-      if (bones.leftLowerArm) bones.leftLowerArm.rotation.set(rad(-85), 0, 0);
-
-      // Cocked punch arm (Right)
-      if (bones.rightUpperArm) bones.rightUpperArm.rotation.set(rad(25), rad(-30), rad(-40));
-      if (bones.rightLowerArm) bones.rightLowerArm.rotation.set(rad(-110), 0, 0);
-
-      // Deep battle stance legs
-      if (bones.leftUpperLeg) bones.leftUpperLeg.rotation.set(rad(-35), rad(-15), rad(10));
-      if (bones.leftLowerLeg) bones.leftLowerLeg.rotation.set(rad(60), 0, 0);
-
-      if (bones.rightUpperLeg) bones.rightUpperLeg.rotation.set(rad(25), rad(20), rad(-15));
-      if (bones.rightLowerLeg) bones.rightLowerLeg.rotation.set(rad(35), 0, 0);
-      break;
-    }
-
-    case 'sitting': {
-      // Seated pose (90 degree hips, 90 degree knees)
-      if (bones.hips) bones.hips.position.y = 0.55;
-      if (bones.spine) bones.spine.rotation.set(rad(6), 0, 0);
-
-      if (bones.leftUpperLeg) bones.leftUpperLeg.rotation.set(rad(-85), rad(10), 0);
-      if (bones.leftLowerLeg) bones.leftLowerLeg.rotation.set(rad(90), 0, 0);
-
-      if (bones.rightUpperLeg) bones.rightUpperLeg.rotation.set(rad(-85), rad(-10), 0);
-      if (bones.rightLowerLeg) bones.rightLowerLeg.rotation.set(rad(90), 0, 0);
-
-      // Hands resting on knees
-      if (bones.leftUpperArm) bones.leftUpperArm.rotation.set(rad(-15), 0, rad(12));
-      if (bones.leftLowerArm) bones.leftLowerArm.rotation.set(rad(-55), 0, 0);
-
-      if (bones.rightUpperArm) bones.rightUpperArm.rotation.set(rad(-15), 0, rad(-12));
-      if (bones.rightLowerArm) bones.rightLowerArm.rotation.set(rad(-55), 0, 0);
-      break;
-    }
-
-    case 'fists': {
-      // Clenched fist rotations on wrists and arm readiness
-      if (bones.leftHand) bones.leftHand.rotation.set(rad(-20), rad(10), rad(15));
-      if (bones.rightHand) bones.rightHand.rotation.set(rad(-20), rad(-10), rad(-15));
-      if (bones.leftLowerArm) bones.leftLowerArm.rotation.set(rad(-35), 0, 0);
-      if (bones.rightLowerArm) bones.rightLowerArm.rotation.set(rad(-35), 0, 0);
-      break;
-    }
-
-    case 'relaxed_palm': {
-      // Natural open resting palms
-      if (bones.leftHand) bones.leftHand.rotation.set(rad(5), rad(-8), 0);
-      if (bones.rightHand) bones.rightHand.rotation.set(rad(5), rad(8), 0);
-      if (bones.leftLowerArm) bones.leftLowerArm.rotation.set(rad(-10), 0, 0);
-      if (bones.rightLowerArm) bones.rightLowerArm.rotation.set(rad(-10), 0, 0);
-      break;
-    }
-  }
-
-  // Update matrix world for all bones
-  for (const key of Object.keys(bones)) {
-    const b = bones[key];
-    if (b) b.updateMatrixWorld(true);
-  }
 }

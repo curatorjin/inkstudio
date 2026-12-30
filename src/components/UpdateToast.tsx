@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowDownToLine, ArrowRight, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, X } from '../icons';
 import { isTauriEnvironment } from '../hooks/useMultiplayer';
 import { updaterService } from '../services/updaterService';
 import { useUpdaterStore } from '../stores/useUpdaterStore';

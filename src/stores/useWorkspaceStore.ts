@@ -84,6 +84,7 @@ import {
   resolveDockedRestoreTarget,
 } from '../utils/dockPanelToggle';
 import { createStore } from './createStore';
+import { t } from '../i18n';
 import { uiStoreActions, useUiStore } from './useUiStore';
 
 export interface WorkspaceStoreState {
@@ -179,6 +180,7 @@ function persistCurrentWorkspace(): void {
     migratedPanels: s.migratedPanels,
     migratedQuickBrushDefaults: s.migratedQuickBrushDefaults ?? true,
     migratedCommandBarSaveIncremental: s.migratedCommandBarSaveIncremental ?? true,
+    migratedHeaderCollabButton: true,
   };
   saveWorkspaceState(payload);
 }
@@ -273,7 +275,7 @@ export const workspaceStoreActions = {
     options?: { includeAppearance?: boolean; appearance?: AppearanceConfig }
   ): SavedWorkspaceProfile {
     const prev = useWorkspaceStore.getState();
-    const trimmedName = rawName.trim().slice(0, 48) || `Workspace ${prev.savedWorkspaces.length + 1}`;
+    const trimmedName = rawName.trim().slice(0, 48) || t('Workspace {n}', { n: prev.savedWorkspaces.length + 1 });
     const nowIso = new Date().toISOString();
     const bundledAppearance = options?.includeAppearance
       ? options.appearance ?? useUiStore.getState().appSettings.appearance

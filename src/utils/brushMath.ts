@@ -327,6 +327,7 @@ export function isNaturalPaintBrush(bs: Partial<BrushSettings> | undefined): boo
   return Boolean(
     bs.renderMode === 'bristle-ribbon' ||
       bs.renderMode === 'bristle-hybrid' ||
+      bs.renderMode === 'oil-stamp' ||
       bs.naturalPaint?.enabled ||
       bs.impasto?.enabled
   );

@@ -1,7 +1,7 @@
 import React, { useCallback } from 'react';
 import {
-  AdjustmentLayerData,
   AdjustmentType,
+  AdjustmentLayerData,
   CanvasColorMode,
   CanvasDimensions,
   CanvasSelection,
@@ -13,6 +13,7 @@ import {
   TileDelta,
 } from '../types/editor';
 import { documentStore } from '../utils/documentStore';
+import { isAdjustmentType } from '../utils/adjustmentTypes';
 import { guardCollabEdit } from '../utils/collabEditGuard';
 import {
   FilmGrainParams,
@@ -25,27 +26,32 @@ import {
   HueSaturationParams,
   PosterizationParams,
   LevelCorrectionParams,
-  toNativeFilterSpec,
+  toNativeImageOp,
   toNativeTonalSpec,
 } from '../utils/toolConfigs';
+import { FILTER_LABELS, type FilterParams } from '../utils/filterDefinitions';
 import {
-  nativeClearToolPreview,
-  nativeImageOpApply,
-  nativeImageOpPreview,
-  nativeLayerHistogram,
-} from '../utils/nativeEngineBridge';
+  applyImageOp,
+  clearImageOpPreview,
+  requestImageOpPreview,
+} from '../utils/imageOpPreview';
+import { nativeLayerHistogram, nativeSelectionFillColor } from '../utils/nativeEngineBridge';
+import { findSameToneLayer } from '../utils/toneCatalog';
 import { HalftoneDotShape } from '../utils/screentoneEngine';
 import type { ToneLayerSettings } from '../types/editor';
 import { SimpleToneSettings } from '../components/SimpleToneModal';
-import { useUiStore, uiStoreActions } from '../stores';
-import { t, tc } from '../i18n';
+import { documentStoreActions, useUiStore, uiStoreActions } from '../stores';
+import { t, tc, td } from '../i18n';
+import { getEffectiveLockReason, getLockToastMessage } from './layerManager/layerTreeOps';
 import { PushHistoryStepFn } from './drawing';
 
 export type AnyFilterParams =
   | GaussianBlurParams
   | MotionBlurParams
   | UnsharpMaskParams
-  | FilmGrainParams;
+  | FilmGrainParams
+  | AdjustmentLayerData
+  | FilterParams;
 
 export type AnyTonalParams =
   | BrightnessContrastParams
@@ -87,6 +93,7 @@ export interface UseTonalAndFilterActionsParams {
   ) => void;
   updateAdjustmentData: (layerId: string, data: AdjustmentLayerData) => void;
   updateLayerStyles: (layerId: string, styles: LayerStyles) => void;
+  previewLayerStyles: (layerId: string | undefined, styles: LayerStyles | null) => void;
   fillScreentoneSelection: (
     selection: CanvasSelection | null,
     density: number,
@@ -113,9 +120,11 @@ export interface UseTonalAndFilterActionsParams {
 export function useTonalAndFilterActions({
   hasOpenDocument,
   dimensions,
+  layers,
   activeLayer,
   activeLayerId,
   selection,
+  setActiveLayerId,
   updateLayerThumbnail,
   handleCommitFloatingSelection,
   pushHistoryStepRef,
@@ -124,6 +133,7 @@ export function useTonalAndFilterActions({
   addAdjustmentLayer,
   updateAdjustmentData,
   updateLayerStyles,
+  previewLayerStyles,
   fillScreentoneSelection,
   applyExpressionColorOfPreview,
   applyLayerColorPermanently,
@@ -135,6 +145,8 @@ export function useTonalAndFilterActions({
       layerId?: string,
       initialType: AdjustmentType = 'curves'
     ) => {
+      // A layer of a newer app version can have a kind without a dialog
+      if (!isAdjustmentType(initialType)) return;
       uiStoreActions.setAdjustmentModalState({
         isOpen: true,
         layerId: layerId || undefined,
@@ -164,7 +176,7 @@ export function useTonalAndFilterActions({
   const handleOpenLayerStylesModal = useCallback(
     (layerId?: string) => {
       const targetId = layerId || activeLayerId;
-      if (targetId) {
+      if (targetId && guardCollabEdit(targetId)) {
         uiStoreActions.setLayerStylesModalState({
           isOpen: true,
           layerId: targetId,
@@ -187,26 +199,80 @@ export function useTonalAndFilterActions({
     [updateLayerStyles, showToast]
   );
 
-  const handleApplyFilter = useCallback(
-    (type: FilterType, params?: AnyFilterParams) => {
+  const handlePreviewLayerStyles = useCallback(
+    (styles: LayerStyles | null) => {
+      previewLayerStyles(useUiStore.getState().layerStylesModalState.layerId, styles);
+    },
+    [previewLayerStyles]
+  );
+
+  /** Tells the user what is wrong and returns false when `type` can't run on the active layer. */
+  const canFilterActiveLayer = useCallback(
+    (type: FilterType): boolean => {
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast(getLockToastMessage(lockReason));
+        return false;
+      }
       if (
         !hasOpenDocument ||
         !activeLayer ||
-        activeLayer.type !== 'raster' ||
-        activeLayer.locked
+        activeLayer.type !== 'raster'
       ) {
         showToast(t('Select an unlocked raster layer to apply filter'));
+        return false;
+      }
+      if (type === 'color-to-alpha' && activeLayer.alphaLocked) {
+        showToast(t('Unlock transparent pixels to use Color to Alpha'));
+        return false;
+      }
+      return guardCollabEdit(activeLayerId);
+    },
+    [hasOpenDocument, activeLayer, activeLayerId, showToast]
+  );
+
+  const handleOpenFilter = useCallback(
+    (type: FilterType) => {
+      if (!canFilterActiveLayer(type)) return;
+      if (selection?.floating) {
+        handleCommitFloatingSelection();
+      }
+      uiStoreActions.openFilterModal(type);
+    },
+    [canFilterActiveLayer, selection, handleCommitFloatingSelection]
+  );
+
+  const handleFilterPreviewChange = useCallback(
+    (type: FilterType, params: AnyFilterParams, enabled: boolean) => {
+      if (!enabled) {
+        clearImageOpPreview();
         return;
       }
+      requestImageOpPreview(
+        toNativeImageOp(type, params as Record<string, unknown>),
+        activeLayerId,
+        documentStore.getActiveDocumentId()
+      );
+    },
+    [activeLayerId]
+  );
+
+  const handleFilterClose = useCallback(() => {
+    clearImageOpPreview();
+    uiStoreActions.closeFilterModal();
+  }, []);
+
+  const handleApplyFilter = useCallback(
+    (type: FilterType, params?: AnyFilterParams) => {
       if (dimensions.width <= 0 || dimensions.height <= 0) return;
-      if (!guardCollabEdit(activeLayerId)) return;
+      if (!canFilterActiveLayer(type)) return;
 
       const targetLayerId = activeLayerId;
       const docId = documentStore.getActiveDocumentId();
-      const spec = toNativeFilterSpec(type, (params ?? {}) as Record<string, unknown>);
-      const filterName = tc('filterName', type.replace('-', ' '));
+      const op = toNativeImageOp(type, (params ?? {}) as Record<string, unknown>);
+      const filterName = td(FILTER_LABELS[type] ?? type);
 
-      void nativeImageOpApply({ category: 'filter', filter: spec }, targetLayerId, docId)
+      void applyImageOp(op, targetLayerId, docId)
         .then((res) => {
           if (res?.modified) {
             updateLayerThumbnail(targetLayerId, true);
@@ -218,7 +284,7 @@ export function useTonalAndFilterActions({
           showToast(t('Failed to apply filter'));
         });
     },
-    [hasOpenDocument, activeLayer, activeLayerId, dimensions, updateLayerThumbnail, showToast]
+    [canFilterActiveLayer, activeLayerId, dimensions, updateLayerThumbnail, showToast]
   );
 
   const getTonalLabel = useCallback((type: TonalCorrectionType) => {
@@ -242,10 +308,14 @@ export function useTonalAndFilterActions({
 
   const handleOpenTonalModal = useCallback(
     (type: TonalCorrectionType) => {
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast(getLockToastMessage(lockReason));
+        return;
+      }
       if (
         !hasOpenDocument ||
         !activeLayer ||
-        activeLayer.locked ||
         activeLayer.type !== 'raster'
       ) {
         return;
@@ -310,16 +380,34 @@ export function useTonalAndFilterActions({
       const state = useUiStore.getState().tonalModalState;
       if (!state.isOpen || !state.targetLayerId) return;
       if (!enabled) {
-        void nativeClearToolPreview();
+        clearImageOpPreview();
         return;
       }
       const docId = documentStore.getActiveDocumentId();
       const tonal = toNativeTonalSpec(type, (params ?? {}) as Record<string, unknown>);
-      void nativeImageOpPreview({ category: 'tonal', tonal }, state.targetLayerId, docId).catch(
-        () => {}
-      );
+      requestImageOpPreview({ category: 'tonal', tonal }, state.targetLayerId, docId);
     },
     []
+  );
+
+  const applyTonalToLayer = useCallback(
+    (type: TonalCorrectionType, params: AnyTonalParams, targetLayerId: string) => {
+      if (!guardCollabEdit(targetLayerId)) return;
+      const docId = documentStore.getActiveDocumentId();
+      const tonal = toNativeTonalSpec(type, (params ?? {}) as Record<string, unknown>);
+      const label = getTonalLabel(type);
+      void applyImageOp({ category: 'tonal', tonal }, targetLayerId, docId)
+        .then((res) => {
+          if (res?.modified) {
+            updateLayerThumbnail(targetLayerId, true);
+          }
+          showToast(t('Applied {label}', { label }));
+        })
+        .catch((err) => {
+          console.error('[NativeTonal] apply failed:', err);
+        });
+    },
+    [updateLayerThumbnail, getTonalLabel, showToast]
   );
 
   const handleTonalApply = useCallback(
@@ -329,9 +417,6 @@ export function useTonalAndFilterActions({
       const targetLayerId = state.targetLayerId;
       // The lock may have changed while the dialog was open.
       if (!guardCollabEdit(targetLayerId)) return;
-      const docId = documentStore.getActiveDocumentId();
-      const tonal = toNativeTonalSpec(type, (params ?? {}) as Record<string, unknown>);
-      const label = getTonalLabel(type);
 
       uiStoreActions.setTonalModalState({
         isOpen: false,
@@ -343,25 +428,15 @@ export function useTonalAndFilterActions({
         bounds: { x0: 0, y0: 0, x1: 0, y1: 0 },
       });
 
-      void nativeImageOpApply({ category: 'tonal', tonal }, targetLayerId, docId)
-        .then((res) => {
-          if (res?.modified) {
-            updateLayerThumbnail(targetLayerId, true);
-          }
-          showToast(t('Applied {label}', { label }));
-        })
-        .catch((err) => {
-          console.error('[NativeTonal] apply failed:', err);
-          void nativeClearToolPreview();
-        });
+      applyTonalToLayer(type, params, targetLayerId);
     },
-    [updateLayerThumbnail, getTonalLabel, showToast]
+    [applyTonalToLayer]
   );
 
   const handleTonalCancel = useCallback(() => {
     const state = useUiStore.getState().tonalModalState;
     if (!state.isOpen) return;
-    void nativeClearToolPreview();
+    clearImageOpPreview();
     uiStoreActions.setTonalModalState({
       isOpen: false,
       type: state.type,
@@ -374,10 +449,14 @@ export function useTonalAndFilterActions({
   }, []);
 
   const handleApplyReverseGradient = useCallback(() => {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
     if (
       !hasOpenDocument ||
       !activeLayer ||
-      activeLayer.locked ||
       activeLayer.type !== 'raster'
     ) {
       return;
@@ -388,7 +467,7 @@ export function useTonalAndFilterActions({
     }
     const targetLayerId = activeLayerId;
     const docId = documentStore.getActiveDocumentId();
-    void nativeImageOpApply(
+    void applyImageOp(
       { category: 'tonal', tonal: { kind: 'reverse-gradient' } },
       targetLayerId,
       docId
@@ -434,6 +513,28 @@ export function useTonalAndFilterActions({
       if (selection?.floating) {
         handleCommitFloatingSelection();
       }
+      if (settings.combine && selection) {
+        const same = findSameToneLayer(layers, {
+          ...settings.extras,
+          toneDotShape: settings.dotShape,
+          toneFrequency: settings.frequency,
+          toneAngle: settings.angle,
+          toneDensity: settings.density,
+        });
+        if (same && guardCollabEdit(same.id)) {
+          setActiveLayerId(same.id);
+          const docId = documentStore.getActiveDocumentId();
+          void nativeSelectionFillColor({ color: '#000000', layerId: same.id, docId })
+            .then((res) => {
+              if (!res?.modified) return;
+              updateLayerThumbnail(same.id, true);
+              if (docId) documentStoreActions.markDocumentDirty(docId, true);
+            })
+            .catch(() => {});
+          showToast(t('Added to "{name}"', { name: same.name }));
+          return;
+        }
+      }
       const { id, tileDeltas, layerTreeDelta } = fillScreentoneSelection(
         selection,
         settings.density,
@@ -461,7 +562,16 @@ export function useTonalAndFilterActions({
       }
       showToast(t('Created Screentone Layer ({density}%)', { density: settings.density }));
     },
-    [selection, handleCommitFloatingSelection, fillScreentoneSelection, pushHistoryStepRef, showToast]
+    [
+      layers,
+      selection,
+      setActiveLayerId,
+      updateLayerThumbnail,
+      handleCommitFloatingSelection,
+      fillScreentoneSelection,
+      pushHistoryStepRef,
+      showToast,
+    ]
   );
 
   const handleApplyExpressionColor = useCallback(
@@ -545,9 +655,15 @@ export function useTonalAndFilterActions({
     handleApplyAdjustment,
     handleOpenLayerStylesModal,
     handleApplyLayerStyles,
+    handlePreviewLayerStyles,
+    handleOpenFilter,
+    handleFilterPreviewChange,
+    handleFilterClose,
     handleApplyFilter,
     handleOpenTonalModal,
     handleTonalPreviewChange,
+    applyTonalToLayer,
+    getTonalLabel,
     handleTonalApply,
     handleTonalCancel,
     handleApplyReverseGradient,

@@ -10,18 +10,18 @@ import {
   CopyPlus,
   Eye,
   EyeOff,
-  Compass,
-} from 'lucide-react';
+  Library,
+} from '../icons';
 import {
-  Camera3DPreset,
   Gizmo3DMode,
   Shading3DMode,
   TOOL_3D_BEHAVIOR_RULES,
   Tool3DMode,
 } from '../utils/tool3DRules';
-import { PosePresetName } from '../utils/mannequin3D';
 import { PRIMITIVE_3D_ITEMS } from '../utils/primitives3D';
+import { Camera3DControls } from './Camera3DControls';
 import { LightSourceWidget } from './LightSourceWidget';
+import { FigureControls } from './MannequinControls';
 import { Primitive3DIcon } from './Primitive3DIcon';
 import {
   scene3DBridge,
@@ -31,10 +31,11 @@ import {
   use3DStore,
   useDocumentStore,
   useUiStore,
+  workspaceStoreActions,
 } from '../stores';
 import { isImeComposing, useI18n } from '../i18n';
 
-type Inspector3DTab = 'transform' | 'light' | 'scene' | 'pose';
+type Inspector3DTab = 'transform' | 'camera' | 'light' | 'scene' | 'pose';
 
 interface NumericAxisRowProps {
   label: string;
@@ -106,6 +107,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
   const isMannequinActive = use3DStore((s) => s.isMannequinActive);
   const activeIKHandle = use3DStore((s) => s.activeIKHandle);
   const showIKHandles = use3DStore((s) => s.showIKHandles);
+  const poseMode = use3DStore((s) => s.poseMode);
   const isBaking = use3DStore((s) => s.isBaking);
   const modelTransform = use3DStore((s) => s.modelTransform);
   const lighting = use3DStore((s) => s.lighting);
@@ -114,9 +116,6 @@ export const Tool3DPropertyInspector: React.FC = () => {
   const toonOutline = use3DStore((s) => s.toonOutline);
   const opacity = use3DStore((s) => s.opacity);
   const showGrid = use3DStore((s) => s.showGrid);
-  const perspective = use3DStore((s) => s.perspective);
-  const fov = use3DStore((s) => s.fov);
-  const syncCameraPerspective = use3DStore((s) => s.syncCameraPerspective);
 
   const [activeTab, setActiveTab] = useState<Inspector3DTab>('transform');
   const [showRules, setShowRules] = useState(false);
@@ -146,7 +145,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
       <div className="p-2.5 space-y-2.5 overflow-y-auto flex-1">
         <div className="text-[11px] font-medium text-ui-primary">{t('3D Studio Tool')}</div>
         <p className="text-[10px] text-ui-muted leading-relaxed">
-          {t('Open the 3D reference stage to create primitives or drop .glb / .gltf / .obj models directly onto the canvas.')}
+          {t('Open the 3D reference stage to create primitives or drop .glb / .gltf / .obj / .fbx models directly onto the canvas.')}
         </p>
         <button
           type="button"
@@ -186,6 +185,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
   const uniformScalePct = Math.round(modelTransform.scale[0] * 100);
   const tabs: Array<[Inspector3DTab, string]> = [
     ['transform', t('Edit')],
+    ['camera', t('Camera')],
     ['light', tc('3d', 'Light')],
     ['scene', t('View')],
     ...(isMannequinActive ? ([['pose', t('Pose')]] as Array<[Inspector3DTab, string]>) : []),
@@ -218,11 +218,20 @@ export const Tool3DPropertyInspector: React.FC = () => {
         <button
           type="button"
           onClick={() => scene3DBridge.triggerFilePicker?.()}
-          title={t('Click to browse or drag & drop .glb, .gltf, or .obj onto canvas')}
+          title={t('Click to browse or drag & drop .glb, .gltf, .obj, or .fbx onto canvas')}
           className="w-full flex items-center justify-center gap-1.5 py-1 rounded-ui-sm bg-ui-input hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
         >
           <Upload className="w-3 h-3 text-ui-accent" />
-          <span>{t('Import 3D Model (.glb / .obj)')}</span>
+          <span>{t('Import 3D Model (.glb / .fbx / .obj)')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => workspaceStoreActions.focusOrOpenPanel('materials-3d')}
+          className="w-full flex items-center justify-center gap-1.5 py-1 rounded-ui-sm bg-ui-input hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
+        >
+          <Library className="w-3 h-3 text-ui-accent" />
+          <span>{t('3D Materials')}</span>
         </button>
 
         {/* Quick 3D Primitives */}
@@ -230,7 +239,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
           <span className="text-[9px] uppercase tracking-wider text-ui-muted">
             {t('Primitives')}
           </span>
-          <div className="grid grid-cols-5 gap-0.5">
+          <div data-primitive-grid className="grid grid-cols-5 gap-0.5">
             {PRIMITIVE_3D_ITEMS.map((item) => {
               const isSelected = modelKind === 'primitive' && activePrimitiveType === item.type;
               return (
@@ -257,15 +266,17 @@ export const Tool3DPropertyInspector: React.FC = () => {
         {/* Inspector Section Tabs */}
         <div
           className={`grid gap-0.5 bg-ui-input border border-ui-subtle p-0.5 rounded-ui-sm ${
-            tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+            tabs.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
           }`}
         >
           {tabs.map(([tabId, label]) => (
             <button
               key={tabId}
               type="button"
+              data-testid={`inspector-3d-tab-${tabId}`}
+              title={label}
               onClick={() => setActiveTab(tabId)}
-              className={`py-1 rounded-ui-xs text-[10px] transition-colors cursor-pointer ${
+              className={`py-1 min-w-0 truncate rounded-ui-xs text-[10px] transition-colors cursor-pointer ${
                 activeTab === tabId
                   ? 'bg-ui-control-active text-ui-primary font-medium'
                   : 'text-ui-muted hover:text-ui-primary'
@@ -638,45 +649,10 @@ export const Tool3DPropertyInspector: React.FC = () => {
           </>
         )}
 
+        {activeTab === 'camera' && <Camera3DControls />}
+
         {activeTab === 'scene' && (
           <>
-            {/* Camera Angle Presets */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase tracking-wider text-ui-muted">
-                  {t('Camera Angle')}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => scene3DBridge.resetCamera?.()}
-                  className="text-[10px] text-ui-muted hover:text-ui-primary cursor-pointer"
-                >
-                  {t('Reset')}
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                {(
-                  [
-                    ['front', 'Front'],
-                    ['threeQuarter', '3/4'],
-                    ['side', 'Side'],
-                    ['back', 'Back'],
-                    ['top', 'Top'],
-                    ['lowAngle', 'Low'],
-                  ] as Array<[Camera3DPreset, string]>
-                ).map(([preset, lbl]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => scene3DBridge.setCameraPreset?.(preset)}
-                    className="py-1 rounded-ui-xs bg-ui-input hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
-                  >
-                    {tc('3dCam', lbl)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Shading Style */}
             <div className="space-y-1 pt-1 border-t border-ui-subtle">
               <span className="text-[10px] uppercase tracking-wider text-ui-muted">{t('Shading')}</span>
@@ -726,7 +702,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
               )}
 
               <label className="flex items-center justify-between text-[10px] text-ui-secondary pt-1 cursor-pointer">
-                <span>{t('Manga Outline Preview')}</span>
+                <span>{t('3D Outline')}</span>
                 <input
                   type="checkbox"
                   checked={toonOutline}
@@ -735,26 +711,8 @@ export const Tool3DPropertyInspector: React.FC = () => {
               </label>
             </div>
 
-            {/* Perspective & Reference Opacity */}
+            {/* Reference Opacity */}
             <div className="space-y-2 pt-1 border-t border-ui-subtle">
-              <div>
-                <div className="flex justify-between text-[10px] mb-0.5">
-                  <span className="text-ui-muted">{t('Perspective (FOV)')}</span>
-                  <span className="font-ui-mono tabular-nums text-ui-primary">
-                    {perspective.toFixed(1)}x · {fov}°
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.3}
-                  max={2.5}
-                  step={0.05}
-                  value={perspective}
-                  onChange={(e) => scene3DBridge.applyPerspectiveDollyZoom?.(parseFloat(e.target.value))}
-                  className="w-full"
-                />
-              </div>
-
               <div>
                 <div className="flex justify-between text-[10px] mb-0.5">
                   <span className="text-ui-muted">{t('Stage Opacity')}</span>
@@ -772,7 +730,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
               </div>
             </div>
 
-            {/* Guides & Perspective Ruler Sync */}
+            {/* Guides */}
             <div className="space-y-1.5 pt-1 border-t border-ui-subtle">
               <label className="flex items-center justify-between text-[10px] text-ui-secondary cursor-pointer">
                 <span>{t('Floor Grid')}</span>
@@ -782,108 +740,72 @@ export const Tool3DPropertyInspector: React.FC = () => {
                   onChange={(e) => store3DActions.setShowGrid(e.target.checked)}
                 />
               </label>
-              <label className="flex items-center justify-between text-[10px] text-ui-secondary cursor-pointer">
-                <span>{t('Live Sync Perspective Ruler')}</span>
-                <input
-                  type="checkbox"
-                  checked={syncCameraPerspective}
-                  onChange={(e) => store3DActions.setSyncCameraPerspective(e.target.checked)}
-                />
-              </label>
-              <button
-                type="button"
-                onClick={() => scene3DBridge.syncPerspectiveRulerNow?.()}
-                className="w-full flex items-center justify-center gap-1 py-1 rounded-ui-xs bg-ui-input hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
-              >
-                <Compass className="w-3 h-3 text-ui-accent" />
-                <span>{t('Sync Ruler to Camera Now')}</span>
-              </button>
             </div>
           </>
         )}
 
         {activeTab === 'pose' && isMannequinActive && (
-          <>
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase tracking-wider text-ui-muted">
-                {t('Pose Presets')}
-              </span>
-              <div className="grid grid-cols-2 gap-1">
-                {(
-                  [
-                    ['standing', 'Standing'],
-                    ['action', 'Action'],
-                    ['sitting', 'Seated'],
-                    ['fists', 'Fists'],
-                    ['relaxed_palm', 'Relaxed'],
-                  ] as Array<[PosePresetName, string]>
-                ).map(([preset, lbl]) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => scene3DBridge.applyPosePreset?.(preset)}
-                    className="py-1.5 px-2 rounded-ui-xs bg-ui-input hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-primary text-left transition-colors cursor-pointer"
-                  >
-                    {td(lbl)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-1 border-t border-ui-subtle">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase tracking-wider text-ui-muted">
-                  {t('IK Limb Handles')}
-                </span>
-                {activeIKHandle && (
-                  <button
-                    type="button"
-                    onClick={() => scene3DBridge.selectIKTarget?.(null)}
-                    className="text-[10px] text-ui-muted hover:text-ui-primary cursor-pointer"
-                  >
-                    {t('Done')}
-                  </button>
+          <FigureControls
+            poseExtras={
+              <div className="space-y-1.5 pt-1 border-t border-ui-subtle">
+                {poseMode === 'limbs' && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase tracking-wider text-ui-muted">
+                        {t('IK Limb Handles')}
+                      </span>
+                      {activeIKHandle && (
+                        <button
+                          type="button"
+                          onClick={() => scene3DBridge.selectIKTarget?.(null)}
+                          className="text-[10px] text-ui-muted hover:text-ui-primary cursor-pointer"
+                        >
+                          {t('Done')}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-ui-muted leading-snug">
+                      {t('Click any colored joint sphere on the canvas or pick a limb below to drag it.')}
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          ['head', 'Head'],
+                          ['leftHand', 'L-Hand'],
+                          ['rightHand', 'R-Hand'],
+                          ['leftFoot', 'L-Foot'],
+                          ['rightFoot', 'R-Foot'],
+                        ] as const
+                      ).map(([limb, lbl]) => (
+                        <button
+                          key={limb}
+                          type="button"
+                          onClick={() =>
+                            scene3DBridge.selectIKTarget?.(activeIKHandle === limb ? null : limb)
+                          }
+                          className={`py-1 px-1 rounded-ui-xs text-[10px] border transition-colors cursor-pointer ${
+                            activeIKHandle === limb
+                              ? 'bg-ui-accent text-ui-accent-contrast border-transparent font-medium'
+                              : 'bg-ui-input border-ui-subtle text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover'
+                          }`}
+                        >
+                          {t(lbl)}
+                        </button>
+                      ))}
+                    </div>
+                  </>
                 )}
+                <label className="flex items-center justify-between text-[10px] text-ui-secondary pt-1 cursor-pointer">
+                  <span>{t('Show Joint Spheres')}</span>
+                  <input
+                    type="checkbox"
+                    checked={showIKHandles}
+                    onChange={(e) => store3DActions.setShowIKHandles(e.target.checked)}
+                  />
+                </label>
               </div>
-              <p className="text-[10px] text-ui-muted leading-snug">
-                {t('Click any colored joint sphere on the canvas or pick a limb below to drag it.')}
-              </p>
-              <div className="grid grid-cols-3 gap-1">
-                {(
-                  [
-                    ['head', 'Head'],
-                    ['leftHand', 'L-Hand'],
-                    ['rightHand', 'R-Hand'],
-                    ['leftFoot', 'L-Foot'],
-                    ['rightFoot', 'R-Foot'],
-                  ] as const
-                ).map(([limb, lbl]) => (
-                  <button
-                    key={limb}
-                    type="button"
-                    onClick={() =>
-                      scene3DBridge.selectIKTarget?.(activeIKHandle === limb ? null : limb)
-                    }
-                    className={`py-1 px-1 rounded-ui-xs text-[10px] border transition-colors cursor-pointer ${
-                      activeIKHandle === limb
-                        ? 'bg-ui-accent text-ui-accent-contrast border-transparent font-medium'
-                        : 'bg-ui-input border-ui-subtle text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover'
-                    }`}
-                  >
-                    {t(lbl)}
-                  </button>
-                ))}
-              </div>
-              <label className="flex items-center justify-between text-[10px] text-ui-secondary pt-1 cursor-pointer">
-                <span>{t('Show Joint Spheres')}</span>
-                <input
-                  type="checkbox"
-                  checked={showIKHandles}
-                  onChange={(e) => store3DActions.setShowIKHandles(e.target.checked)}
-                />
-              </label>
-            </div>
-          </>
+            }
+          />
         )}
 
         {/* Collapsible 3D Behavior Rules Reference */}

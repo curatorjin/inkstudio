@@ -218,6 +218,8 @@ pub struct NativeStrokePipeline {
     last_timestamp_ms: f64,
     tips: TipShaping,
     pen_trace: Option<String>,
+    /// The points are a finished path (see [`Self::replace_with_path`]).
+    fixed_path: bool,
 }
 
 impl Default for NativeStrokePipeline {
@@ -240,6 +242,7 @@ impl NativeStrokePipeline {
             last_timestamp_ms: 0.0,
             pen_trace: None,
             tips: TipShaping::default(),
+            fixed_path: false,
         }
     }
 
@@ -277,7 +280,41 @@ impl NativeStrokePipeline {
         &self.committed_points
     }
 
+    #[inline]
+    pub fn is_ruler_active(&self) -> bool {
+        self.ruler.is_active()
+    }
+
+    /// Replaces the stroke just begun with a finished path that has the pressure, width and tilt
+    /// of its first point everywhere. Nothing is stabilized or tapered, and `end` adds nothing.
+    pub fn replace_with_path(&mut self, path: &[[f64; 2]], corners: &[bool]) -> PipelineStepOutput {
+        let Some(&style) = self.committed_points.first() else {
+            return PipelineStepOutput::default();
+        };
+        self.fixed_path = true;
+        self.committed_points.clear();
+        self.spline = SplineGenerator::new(if self.config.smoothing { 0.0 } else { 1.0 });
+        let mut sealed_segments = Vec::new();
+        for (i, p) in path.iter().enumerate() {
+            let pt = StrokePoint {
+                x: p[0],
+                y: p[1],
+                is_corner: corners.get(i).copied().unwrap_or(false),
+                ..style
+            };
+            self.committed_points.push(pt);
+            sealed_segments.extend(self.spline.push_knot(pt));
+        }
+        sealed_segments.extend(self.spline.finish());
+        PipelineStepOutput {
+            sealed_segments,
+            initial_point: self.committed_points.first().copied(),
+            finalized_points: None,
+        }
+    }
+
     pub fn reset(&mut self) {
+        self.fixed_path = false;
         self.active = false;
         self.stabilizer.reset();
         self.spline.reset();
@@ -397,6 +434,7 @@ impl NativeStrokePipeline {
         config: StrokePipelineConfig,
     ) -> PipelineStepOutput {
         self.config = config;
+        self.fixed_path = false;
         self.active = true;
         self.committed_points.clear();
         self.tips = TipShaping::default();
@@ -636,7 +674,7 @@ impl NativeStrokePipeline {
     /// Generates ephemeral predicted head segments at wall-clock `now_ms` with dwell decay &
     /// curvature damping.
     pub fn build_predicted_head_at(&self, now_ms: f64) -> Vec<CubicBezierSegment> {
-        if !self.active || self.committed_points.is_empty() {
+        if !self.active || self.fixed_path || self.committed_points.is_empty() {
             return Vec::new();
         }
         build_predicted_segments_at(
@@ -657,6 +695,13 @@ impl NativeStrokePipeline {
     pub fn end(&mut self, lift_timestamp_ms: f64) -> PipelineStepOutput {
         if !self.active {
             return PipelineStepOutput::default();
+        }
+        if self.fixed_path {
+            self.active = false;
+            return PipelineStepOutput {
+                finalized_points: Some(self.committed_points.clone()),
+                ..Default::default()
+            };
         }
         let mut sealed_segments = Vec::new();
 
@@ -733,6 +778,7 @@ impl NativeStrokePipeline {
                 lift_timestamp_ms,
                 self.tips.peak_pressure,
                 self.tips.d_ref,
+                self.config.zoom,
                 |p| {
                     calculate_stroke_width(
                         p,
@@ -793,6 +839,15 @@ const TIP_MAX_STROKE_SHARE: f32 = 0.45;
 const TIP_CURL_ZONE_WIDTHS: f32 = 5.0;
 /// Most the continued tip may keep turning (radians, ~11 deg).
 const TIP_CURL_MAX_TURN_RAD: f64 = 0.2;
+/// The heading and curvature a tip continues are read from at least this much of the line (screen
+/// px). On a thin line a few widths are only a few pixels, where the rounding of the pen position
+/// looks like a real bend and the tip of a straight hatch swerved off by several pixels.
+const TIP_HEADING_BASELINE_PX: f64 = 48.0;
+/// That longer stretch ends where the line turned more than this (radians) from its final heading,
+/// so a corner or a tight curve before the tip never steers it.
+const TIP_HEADING_MAX_TURN_RAD: f64 = 0.6;
+/// A line that bows less than this (screen px) over that stretch counts as straight.
+const TIP_STRAIGHT_BOW_PX: f64 = 0.5;
 /// Line drawn this recently before the lift (a frame or two) may still become part of the release
 /// point; anything shown longer than that stays exactly as the user saw it.
 const TIP_OUT_VISIBLE_MS: f64 = 30.0;
@@ -872,6 +927,7 @@ fn shape_release_tip(
     lift_timestamp_ms: f64,
     peak_pressure: f32,
     d_ref: f32,
+    zoom: f64,
     width_of: impl Fn(f32) -> f32,
 ) {
     let n = points.len();
@@ -939,7 +995,7 @@ fn shape_release_tip(
         return;
     }
 
-    if straighten_release_curl(points, &arc, w_end, frozen) {
+    if straighten_release_curl(points, &arc, w_end, frozen, zoom) {
         s = 0.0;
         for i in 1..n {
             s += (points[i].x - points[i - 1].x).hypot(points[i].y - points[i - 1].y);
@@ -971,6 +1027,7 @@ fn straighten_release_curl(
     arc: &[f64],
     w_end: f32,
     first: usize,
+    zoom: f64,
 ) -> bool {
     let n = points.len();
     if n < 3 {
@@ -989,32 +1046,46 @@ fn straighten_release_curl(
         return false; // no real release at the end
     }
 
-    // Heading and curvature of the line over the last ~2 widths before the release.
+    // Heading and curvature of the line over the last ~2 widths before the release, or over
+    // [`TIP_HEADING_BASELINE_PX`] when that is longer and the line runs smoothly that far.
     let at_or_before = |a: f64| arc[..=r].iter().rposition(|&x| x <= a).unwrap_or(0);
-    let i0 = at_or_before(arc[r] - 2.0 * w);
-    let i1 = at_or_before(arc[r] - 1.0 * w).max(i0);
     let dir = |a: usize, b: usize| {
         let (dx, dy) = (points[b].x - points[a].x, points[b].y - points[a].y);
         let len = dx.hypot(dy);
         (len > 1e-6).then(|| (dy.atan2(dx), len))
     };
+    let wrap = |a: f64| {
+        (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+    };
+    let near = at_or_before(arc[r] - 2.0 * w);
+    let far = at_or_before(arc[r] - TIP_HEADING_BASELINE_PX / zoom.clamp(0.05, 64.0));
+    let mut i0 = near;
+    if let Some((th_near, _)) = dir(near, r) {
+        while i0 > far {
+            let turned = dir(i0 - 1, i0)
+                .is_some_and(|(th, _)| wrap(th - th_near).abs() > TIP_HEADING_MAX_TURN_RAD);
+            if turned {
+                break;
+            }
+            i0 -= 1;
+        }
+    }
+    let i1 = at_or_before(0.5 * (arc[i0] + arc[r])).max(i0);
     let Some((th2, len2)) = dir(i1, r).or_else(|| dir(i0, r)) else {
         return false;
     };
     let mut kappa = match (i0 < i1).then(|| dir(i0, i1)).flatten() {
         Some((th1, len1)) => {
-            let turn = (th2 - th1 + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
-                - std::f64::consts::PI;
-            turn / (0.5 * (len1 + len2)).max(1e-6)
+            wrap(th2 - th1) / (0.5 * (len1 + len2)).max(1e-6)
         }
         None => 0.0,
     };
-    // Tangent at the release start: the direction of the last segment into it, advanced by half
-    // that segment's turn, so the tip leaves exactly the way the drawn line arrives (no kink).
-    let theta0 = match dir(r - 1, r) {
-        Some((th_last, len_last)) => th_last + kappa * 0.5 * len_last,
-        None => th2 + kappa * 0.5 * len2,
-    };
+    // A bow no deeper than the rounding of the pen position is a straight line.
+    let chord = arc[r] - arc[i0];
+    let bow_px = kappa.abs() * chord * chord / 8.0 * zoom;
+    kappa *= (1.0 - TIP_STRAIGHT_BOW_PX / bow_px.max(1e-9)).max(0.0);
+    // Heading of the line itself at the release start (its curvature carried to that point).
+    let theta0 = th2 + kappa * 0.5 * len2;
 
     // Tip length: how far the pen still went forward along the line.
     let (ox, oy) = (points[r].x, points[r].y);

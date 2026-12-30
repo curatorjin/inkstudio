@@ -5,6 +5,9 @@
 //! composition swapchain with `SetMaximumFrameLatency(1)` + waitable frame latency object.
 //! Also supports headless offscreen rendering for automated GPU tests.
 
+pub(crate) mod early;
+
+use crate::gpu_texture::EngineTextures;
 use crate::brush::{
     BrushTextureKind, CommittedTileBatch, GpuBrushDab, GpuBrushEngine, NativeBrushConfig,
     StrokeDabEmitter,
@@ -60,6 +63,82 @@ const SOFTWARE_ADAPTER_LABEL: &str = "WARP";
 const SOFTWARE_ADAPTER_LABEL: &str = "software";
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const SOFTWARE_ADAPTER_LABEL: &str = "llvmpipe";
+
+/// Layout of the brush cursor overlay.
+fn create_cursor_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("ink-cursor-bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    })
+}
+
+fn create_cursor_pipeline(
+    device: &wgpu::Device,
+    cursor_bgl: &wgpu::BindGroupLayout,
+    surface_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let cursor_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("ink-cursor-shader"),
+        source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(CURSOR_SHADER_WGSL)),
+    });
+    let cursor_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("ink-cursor-pl"),
+        bind_group_layouts: &[Some(cursor_bgl)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ink-cursor-pipeline"),
+            layout: Some(&cursor_pl),
+            vertex: wgpu::VertexState {
+                module: &cursor_shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &cursor_shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: surface_format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+}
 
 /// Logs which shader compiler built the renderer. Only DX12 has a choice (DXC / FXC / Auto);
 /// Metal and Vulkan always use their single path, so there it just names the API.
@@ -156,7 +235,7 @@ fn create_cursor_sdf_texture(
     height: u32,
     distances: &[f32],
 ) -> wgpu::Texture {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = device.create_engine_texture(&wgpu::TextureDescriptor {
         label: Some("ink-cursor-shape-sdf"),
         size: wgpu::Extent3d {
             width,
@@ -345,7 +424,7 @@ fn external_bytes_per_row(width: u32) -> u32 {
 
 #[cfg(target_os = "linux")]
 fn create_external_texture(device: &wgpu::Device, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = device.create_engine_texture(&wgpu::TextureDescriptor {
         label: Some("ink-engine-external-frame"),
         size: wgpu::Extent3d {
             width,
@@ -714,7 +793,7 @@ impl GpuRenderer {
         let device = env.device.clone();
         let queue = env.queue.clone();
         let format = wgpu::TextureFormat::Bgra8Unorm;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-engine-headless-target"),
             size: wgpu::Extent3d {
                 width,
@@ -880,6 +959,29 @@ impl GpuRenderer {
         } else {
             &[false]
         };
+        // The device the host started before its windows existed, when it fits.
+        if target.is_visual() {
+            if let Some(early) = early::take(preferences) {
+                let label = early.compiler_label;
+                match Self::build_from_early(
+                    early,
+                    target.clone(),
+                    doc_width,
+                    doc_height,
+                    vram_budget_bytes,
+                    preferences,
+                ) {
+                    Ok(renderer) => {
+                        log_shader_compiler(label);
+                        return Ok(renderer);
+                    }
+                    Err(err) => {
+                        eprintln!("[ink-engine] Early graphics start failed ({label}): {err}");
+                        attempt_errors.push(format!("{label} early start: {err}"));
+                    }
+                }
+            }
+        }
         for &software_pass in software_passes {
             if software_pass && !preferences.force_software_adapter {
                 eprintln!(
@@ -940,11 +1042,7 @@ impl GpuRenderer {
                 // (avoids waking sleeping secondary GPUs or probing all DXGI adapters on cold launch).
                 // Fall back to full `enumerate_adapters` multi-adapter iteration only if this fails!
                 let t_enum = std::time::Instant::now();
-                let req_power = match preferences.power_preference {
-                    GpuPowerPreference::HighPerformance => wgpu::PowerPreference::HighPerformance,
-                    GpuPowerPreference::LowPower => wgpu::PowerPreference::LowPower,
-                    GpuPowerPreference::Default => wgpu::PowerPreference::None,
-                };
+                let req_power = Self::wgpu_power_preference(preferences);
                 let fast_adapter = pollster::block_on(instance.request_adapter(
                     &wgpu::RequestAdapterOptions {
                         power_preference: req_power,
@@ -980,6 +1078,7 @@ impl GpuRenderer {
                         primary_vram,
                         preferences,
                         false,
+                        None,
                     ) {
                         Ok(renderer) => {
                             log_shader_compiler(compiler_label);
@@ -1040,6 +1139,7 @@ impl GpuRenderer {
                             fb_vram,
                             preferences,
                             false,
+                            None,
                         ) {
                             return Ok(renderer);
                         }
@@ -1052,6 +1152,7 @@ impl GpuRenderer {
                             fb_vram.min(64 * 1024 * 1024),
                             preferences,
                             true,
+                            None,
                         ) {
                             return Ok(renderer);
                         }
@@ -1112,6 +1213,7 @@ impl GpuRenderer {
                         primary_vram,
                         preferences,
                         false,
+                        None,
                     ) {
                         Ok(renderer) => {
                             log_shader_compiler(compiler_label);
@@ -1140,6 +1242,7 @@ impl GpuRenderer {
                         conservative_vram,
                         preferences,
                         true,
+                        None,
                     ) {
                         Ok(renderer) => {
                             log_shader_compiler(compiler_label);
@@ -1202,6 +1305,73 @@ impl GpuRenderer {
         }
     }
 
+    fn wgpu_power_preference(preferences: GpuInitPreferences) -> wgpu::PowerPreference {
+        match preferences.power_preference {
+            GpuPowerPreference::HighPerformance => wgpu::PowerPreference::HighPerformance,
+            GpuPowerPreference::LowPower => wgpu::PowerPreference::LowPower,
+            GpuPowerPreference::Default => wgpu::PowerPreference::None,
+        }
+    }
+
+    fn request_engine_device(
+        adapter: &wgpu::Adapter,
+        conservative_limits: bool,
+    ) -> Result<(wgpu::Device, wgpu::Queue), String> {
+        let adapter_limits = adapter.limits();
+        let mut required_limits = if conservative_limits {
+            wgpu::Limits::default()
+        } else {
+            let mut limits = wgpu::Limits::default().using_resolution(adapter_limits.clone());
+            // `using_resolution` only copies 1D/2D/3D texture dimensions and leaves
+            // `max_texture_array_layers` at the WebGPU default (256), artificially capping
+            // `GpuTilePool` at 256 slots (128 MB) instead of the adapter's hardware limit (2048 on DX12).
+            limits.max_texture_array_layers = adapter_limits.max_texture_array_layers;
+            limits
+        };
+        // Paged stroke pools bind every page of up to two pools in one shader (see
+        // `brush::stroke_pages`). Every D3D12 device exposes at least 128 SRVs per stage (resource
+        // binding tier 1), so asking for 32 is safe even in conservative mode.
+        required_limits.max_sampled_textures_per_shader_stage = required_limits
+            .max_sampled_textures_per_shader_stage
+            .max(crate::brush::stroke_pages::STROKE_POOL_MIN_SAMPLED_TEXTURES)
+            .min(adapter_limits.max_sampled_textures_per_shader_stage);
+
+        // Use `MemoryHints::MemoryUsage` (8 MB min / 64 MB max device blocks, 4 MB host blocks)
+        // instead of `Performance` (128-256 MB per D3D12 heap category) so low-VRAM iGPUs &
+        // ResourceHeapTier 1 adapters never OOM during cold launch.
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ink-engine-dx12-device"),
+            // Empty unless `INK_PROF_GPU_PASSES` asks for GPU pass timestamps (profiling only).
+            required_features: crate::gpu_timing::required_features(adapter.features()),
+            required_limits,
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("Failed to create DX12 wgpu device: {e}"))
+    }
+
+    /// Builds the renderer on a device from [`early::start`].
+    fn build_from_early(
+        early: early::EarlyGpu,
+        target: SurfaceTarget,
+        doc_width: u32,
+        doc_height: u32,
+        vram_budget_bytes: u64,
+        preferences: GpuInitPreferences,
+    ) -> Result<Self, String> {
+        Self::try_build_on_adapter(
+            early.instance,
+            early.adapter,
+            target,
+            doc_width,
+            doc_height,
+            vram_budget_bytes,
+            preferences,
+            false,
+            Some((early.device, early.queue, early.pipelines)),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn try_build_on_adapter(
         instance: wgpu::Instance,
@@ -1212,6 +1382,7 @@ impl GpuRenderer {
         vram_budget_bytes: u64,
         gpu_preferences: GpuInitPreferences,
         conservative_limits: bool,
+        prepared: Option<(wgpu::Device, wgpu::Queue, early::FirstFramePipelines)>,
     ) -> Result<Self, String> {
         #[cfg(target_os = "linux")]
         let mut wayland_binding: Option<WaylandSurfaceBinding> = None;
@@ -1272,6 +1443,7 @@ impl GpuRenderer {
             adapter_info.name.clone()
         };
 
+        #[cfg(not(target_os = "windows"))]
         let adapter_limits = adapter.limits();
         // Every D3D12 device has at least 128 per stage; old Vulkan drivers may have fewer. Such an
         // adapter can't run the brush shaders, so it is skipped (window targets then get the CPU
@@ -1287,38 +1459,15 @@ impl GpuRenderer {
                 crate::brush::stroke_pages::STROKE_POOL_MIN_SAMPLED_TEXTURES
             ));
         }
-        let mut required_limits = if conservative_limits {
-            wgpu::Limits::default()
-        } else {
-            let mut limits = wgpu::Limits::default().using_resolution(adapter_limits.clone());
-            // `using_resolution` only copies 1D/2D/3D texture dimensions and leaves
-            // `max_texture_array_layers` at the WebGPU default (256), artificially capping
-            // `GpuTilePool` at 256 slots (128 MB) instead of the adapter's hardware limit (2048 on DX12).
-            limits.max_texture_array_layers = adapter_limits.max_texture_array_layers;
-            limits
-        };
-        // Paged stroke pools bind every page of up to two pools in one shader (see
-        // `brush::stroke_pages`). Every D3D12 device exposes at least 128 SRVs per stage (resource
-        // binding tier 1), so asking for 32 is safe even in conservative mode.
-        required_limits.max_sampled_textures_per_shader_stage = required_limits
-            .max_sampled_textures_per_shader_stage
-            .max(crate::brush::stroke_pages::STROKE_POOL_MIN_SAMPLED_TEXTURES)
-            .min(adapter_limits.max_sampled_textures_per_shader_stage);
-
         let profile_init = std::env::var_os("INK_ENGINE_PROFILE_INIT").is_some();
         let t_dev = std::time::Instant::now();
-        // Use `MemoryHints::MemoryUsage` (8 MB min / 64 MB max device blocks, 4 MB host blocks)
-        // instead of `Performance` (128-256 MB per D3D12 heap category) so low-VRAM iGPUs &
-        // ResourceHeapTier 1 adapters never OOM during cold launch.
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("ink-engine-dx12-device"),
-            // Empty unless `INK_PROF_GPU_PASSES` asks for GPU pass timestamps (profiling only).
-            required_features: crate::gpu_timing::required_features(adapter.features()),
-            required_limits,
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("Failed to create DX12 wgpu device: {e}"))?;
+        let (device, queue, prepared_pipelines) = match prepared {
+            Some((device, queue, pipelines)) => (device, queue, Some(pipelines)),
+            None => {
+                let (device, queue) = Self::request_engine_device(&adapter, conservative_limits)?;
+                (device, queue, None)
+            }
+        };
         if profile_init {
             eprintln!("[gpu-init] request_device('{}'): {:.1} ms", adapter_name, t_dev.elapsed().as_secs_f64() * 1000.0);
         }
@@ -1336,11 +1485,13 @@ impl GpuRenderer {
                 // device-rebuild recovery loops!
                 if matches!(err, wgpu::Error::Validation { .. }) {
                     val_count.fetch_add(1, Ordering::Relaxed);
+                    crate::gpu_log::error("GPU validation error", &err.to_string());
                     eprintln!(
                         "[ink-engine] Non-fatal wgpu validation error (device retained): {err}"
                     );
                 } else {
                     let msg = err.to_string();
+                    crate::gpu_log::error("Fatal GPU error", &msg);
                     eprintln!("[ink-engine] Fatal wgpu device error (triggering recovery): {msg}");
                     if let Ok(mut g) = fatal_msg.lock() {
                         if g.is_none() {
@@ -1354,6 +1505,7 @@ impl GpuRenderer {
             let lost_msg = Arc::clone(&last_fatal_error);
             device.set_device_lost_callback(move |reason, message| {
                 if !matches!(reason, wgpu::DeviceLostReason::Destroyed) {
+                    crate::gpu_log::error("GPU device lost", &format!("{reason:?}: {message}"));
                     eprintln!(
                         "[ink-engine] DX12 device lost ({reason:?}): {message}"
                     );
@@ -1465,7 +1617,7 @@ impl GpuRenderer {
             } else {
                 let (w, h) = headless_dims.unwrap_or((64, 64));
                 let format = wgpu::TextureFormat::Bgra8Unorm;
-                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                let texture = device.create_engine_texture(&wgpu::TextureDescriptor {
                     label: Some("ink-engine-headless-target"),
                     size: wgpu::Extent3d {
                         width: w,
@@ -1525,20 +1677,45 @@ impl GpuRenderer {
                 u64::from(init_w) * u64::from(init_h),
                 crate::compositor::target_policy::effective_largest_display_pixels(),
             );
+        crate::gpu_log::info(&format!(
+            "GPU adapter: '{}', driver='{}', vendor=0x{:04X}, device=0x{:04X}, type={:?}, backend={:?}, layer_targets='{}'",
+            adapter_name,
+            format!("{} {}", adapter_info.driver, adapter_info.driver_info).trim(),
+            adapter_info.vendor,
+            adapter_info.device,
+            adapter_info.device_type,
+            adapter_info.backend,
+            viewport_target_reason,
+        ));
         if profile_init {
             eprintln!("[gpu-init] compositor targets: {viewport_target_reason}");
         }
         let t_sub = std::time::Instant::now();
-        let build_startup_subsystems = move |device: wgpu::Device, queue: wgpu::Queue| {
+        // Shaders compiled for other formats than this window's are useless.
+        let prepared_pipelines = prepared_pipelines.filter(|p| {
+            p.surface_format == surface_format && p.target_format == viewport_target_format
+        });
+        let build_startup_subsystems = move |device: wgpu::Device,
+                                             queue: wgpu::Queue,
+                                             prepared: Option<early::FirstFramePipelines>| {
             let tc = std::time::Instant::now();
-            let compositor = WgpuCompositor::new_with_target_format(
-                &device,
-                &queue,
-                surface_format,
-                viewport_target_format,
-                init_w,
-                init_h,
-            );
+            let (compositor, prepared_cursor) = match prepared {
+                Some(p) => (
+                    WgpuCompositor::new_with_pipelines(&device, &queue, p.compositor, init_w, init_h),
+                    Some((p.cursor_bgl, p.cursor)),
+                ),
+                None => (
+                    WgpuCompositor::new_with_target_format(
+                        &device,
+                        &queue,
+                        surface_format,
+                        viewport_target_format,
+                        init_w,
+                        init_h,
+                    ),
+                    None,
+                ),
+            };
             if profile_init {
                 eprintln!(
                     "[gpu-init] WgpuCompositor::new: {:.1} ms",
@@ -1563,36 +1740,10 @@ impl GpuRenderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let cursor_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("ink-cursor-bgl"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: None,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
+            let (cursor_bgl, cursor_pipeline) = prepared_cursor.unwrap_or_else(|| {
+                let bgl = create_cursor_bgl(&device);
+                let pipeline = create_cursor_pipeline(&device, &bgl, surface_format);
+                (bgl, pipeline)
             });
             let cursor_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("ink-cursor-shape-sampler"),
@@ -1612,41 +1763,6 @@ impl GpuRenderer {
                 &cursor_placeholder,
                 &cursor_sampler,
             );
-            let cursor_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("ink-cursor-shader"),
-                source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(CURSOR_SHADER_WGSL)),
-            });
-            let cursor_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("ink-cursor-pl"),
-                bind_group_layouts: &[Some(&cursor_bgl)],
-                immediate_size: 0,
-            });
-            let cursor_pipeline =
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("ink-cursor-pipeline"),
-                    layout: Some(&cursor_pl),
-                    vertex: wgpu::VertexState {
-                        module: &cursor_shader,
-                        entry_point: Some("vs_main"),
-                        buffers: &[],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &cursor_shader,
-                        entry_point: Some("fs_main"),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: surface_format,
-                            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview_mask: None,
-                    cache: None,
-                });
             (
                 compositor,
                 brush_engine,
@@ -1668,15 +1784,16 @@ impl GpuRenderer {
         ) = {
             let dev_clone = device.clone();
             let q_clone = queue.clone();
+            let prepared_clone = prepared_pipelines.clone();
             match std::thread::Builder::new()
                 .name("ink-dx12-init".to_string())
                 .stack_size(8 * 1024 * 1024)
-                .spawn(move || build_startup_subsystems(dev_clone, q_clone))
+                .spawn(move || build_startup_subsystems(dev_clone, q_clone, prepared_clone))
             {
                 Ok(handle) => handle
                     .join()
                     .map_err(|_| "DX12 startup subsystem initialization thread panicked".to_string())?,
-                Err(_) => build_startup_subsystems(device.clone(), queue.clone()),
+                Err(_) => build_startup_subsystems(device.clone(), queue.clone(), prepared_pipelines),
             }
         };
 
@@ -1794,6 +1911,7 @@ impl GpuRenderer {
         );
         let comp_pipes = self.compositor.pipelines_arc();
         let (mipmap_bgl, mipmap_cell) = self.tile_pool.mipmap_prewarm_handles();
+        let slot_to_f16_cell = self.tile_pool.slot_to_f16_handle();
         let device = self.device.clone();
         self.prewarm_thread = std::thread::Builder::new()
             .name("ink-engine-prewarm".to_string())
@@ -1819,6 +1937,7 @@ impl GpuRenderer {
                 if !should_continue() {
                     return;
                 }
+                let prewarm_started = std::time::Instant::now();
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let _ = mipmap_cell.get_or_init(|| {
                         GpuTilePool::compile_mipmap_pipeline(&device, &mipmap_bgl)
@@ -1841,6 +1960,7 @@ impl GpuRenderer {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                     brush_first_stroke_task,
                 ));
+                let first_stroke_ms = prewarm_started.elapsed().as_millis();
 
                 // Then the slower, situational ones (28-mode blend, atop, adjustments, impasto,
                 // compute dabs, wet edge, ribbon, Natural Paint).
@@ -1851,7 +1971,22 @@ impl GpuRenderer {
                 if !should_continue() {
                     return;
                 }
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _ = slot_to_f16_cell
+                        .get_or_init(|| GpuTilePool::compile_slot_to_f16(&device));
+                }));
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(brush_rest_task));
+                if should_continue() {
+                    crate::gpu_log::info(&format!(
+                        "Shaders ready: first stroke {first_stroke_ms} ms, all {} ms",
+                        prewarm_started.elapsed().as_millis()
+                    ));
+                    #[cfg(test)]
+                    {
+                        println!("[prewarm] first stroke {first_stroke_ms} ms, all {} ms", prewarm_started.elapsed().as_millis());
+                        crate::shader_stall::PREWARMS_DONE.fetch_add(1, Ordering::Release);
+                    }
+                }
             })
             .ok();
     }
@@ -2052,8 +2187,9 @@ impl GpuRenderer {
         Err("DirectComposition visual targets are only supported on Windows".to_string())
     }
 
-    /// Absolute path of the `dxcompiler.dll` bundled with the app, if both it and its `dxil.dll`
-    /// validator sit next to the running executable. `INK_ENGINE_DXC_PATH` (path to a
+    /// Absolute path of the `dxcompiler.dll` bundled with the app, if it sits next to the running
+    /// executable. It validates shaders itself, `src-tauri/build.rs` rejects versions that would
+    /// still need the closed-source `dxil.dll`. `INK_ENGINE_DXC_PATH` (path to a
     /// `dxcompiler.dll`) overrides the location, e.g. for tests and profiling.
     #[cfg(target_os = "windows")]
     fn bundled_dxc_path() -> Option<String> {
@@ -2061,8 +2197,7 @@ impl GpuRenderer {
             Some(p) => std::path::PathBuf::from(p),
             None => std::env::current_exe().ok()?.parent()?.join("dxcompiler.dll"),
         };
-        let dxil = dxc.with_file_name("dxil.dll");
-        if dxc.is_file() && dxil.is_file() {
+        if dxc.is_file() {
             Some(dxc.to_string_lossy().into_owned())
         } else {
             None
@@ -2143,7 +2278,7 @@ impl GpuRenderer {
         width: u32,
         height: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-poc-canvas-texture"),
             size: wgpu::Extent3d {
                 width: width.max(1),
@@ -2374,15 +2509,14 @@ impl GpuRenderer {
         // pipeline, release compositor BindGroup refs to the old atlas, wait for GPU idle, and
         // DROP the old `GpuTilePool` strictly BEFORE allocating the smaller replacement!
         let (mipmap_bgl, mipmap_pipeline) = self.tile_pool.mipmap_prewarm_handles();
+        let slot_to_f16 = self.tile_pool.slot_to_f16_handle();
         self.compositor.invalidate_all_caches();
         let _ = crate::gpu_sync::wait_idle(&self.device);
         self.tile_pool.0 = None;
         let _ = self.device.poll(wgpu::PollType::Poll);
-        let replacement = GpuTilePool::new(&self.device, pool_budget).with_shared_mipmap(
-            &self.device,
-            mipmap_bgl,
-            mipmap_pipeline,
-        );
+        let replacement = GpuTilePool::new(&self.device, pool_budget)
+            .with_shared_mipmap(&self.device, mipmap_bgl, mipmap_pipeline)
+            .with_slot_to_f16(slot_to_f16);
         self.tile_pool.0 = Some(replacement);
     }
 
@@ -2590,6 +2724,12 @@ impl GpuRenderer {
     /// Hands stroke pool pages (and oversized commit/dab staging buffers) back once they have sat
     /// unused for [`crate::brush::sparse_stroke::STROKE_POOL_IDLE_TTL`]. Cheap no-op otherwise;
     /// the engine calls it from its idle tick.
+    /// Uploads the brush textures and allocates stroke memory ahead of the first dab.
+    pub fn prepare_brush(&mut self, brush: &NativeBrushConfig) {
+        self.brush_engine
+            .prepare_brush(&self.device, &self.queue, brush);
+    }
+
     pub fn release_idle_stroke_pools(&mut self) -> bool {
         let before = self.total_allocated_vram_bytes();
         if !self
@@ -3029,9 +3169,7 @@ impl GpuRenderer {
 
     /// Drops the drafts of strokes whose committed tiles were just applied (handoff).
     pub fn remote_strokes_handoff(&mut self, strokes: &[(String, String)]) {
-        for (peer, stroke) in strokes {
-            self.remote_drafts.dispose_stroke(peer, stroke);
-        }
+        self.remote_drafts.hand_off(strokes);
     }
 
     pub fn remote_drafts_clear_all(&mut self) {
@@ -3368,6 +3506,8 @@ impl GpuRenderer {
         let res = (|| -> Result<(u32, u32, Vec<u8>), String> {
             if preview_brush.is_natural_paint_brush() {
                 let mut sim = BristleRibbonSimulator::new(&preview_brush, 0x51A0_1234);
+                let tip_metrics = self.resolve_brush_tip_metrics(&preview_brush);
+                sim.set_tip_metrics(&preview_brush, 0x51A0_1234, tip_metrics);
                 let mut caps = Vec::with_capacity(512);
                 sim.step_points(&pts, &preview_brush, &mut caps);
                 self.begin_natural_paint_stroke(&doc.id, &layer_id, w, h, preview_brush.clone());
@@ -3513,6 +3653,25 @@ impl GpuRenderer {
         global_pressure_curve: &crate::stroke::GlobalPressureCurve,
         global_pressure_lut: Option<&crate::stroke::CompiledCurveLut>,
     ) -> Result<(u32, u32, Vec<u8>), String> {
+        let strokes: Vec<_> = strokes.iter().map(|s| (brush, s)).collect();
+        self.render_brush_strokes_rgba8(
+            &strokes,
+            width,
+            height,
+            global_pressure_curve,
+            global_pressure_lut,
+        )
+    }
+
+    /// Paints strokes on one empty layer, each with its own brush, and returns the lit picture.
+    pub fn render_brush_strokes_rgba8(
+        &mut self,
+        strokes: &[(&NativeBrushConfig, &crate::types::ScratchpadStrokeInput)],
+        width: u32,
+        height: u32,
+        global_pressure_curve: &crate::stroke::GlobalPressureCurve,
+        global_pressure_lut: Option<&crate::stroke::CompiledCurveLut>,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
         let w = width.clamp(32, 1024);
         let h = height.clamp(32, 1024);
 
@@ -3551,20 +3710,19 @@ impl GpuRenderer {
         let layer_id = doc.layers[0].meta.id.clone();
         doc.active_layer_id = Some(layer_id.clone());
 
-        let brush_pressure_lut = brush
-            .effective_pressure_curve()
-            .map(crate::stroke::CompiledCurveLut::compile);
-
         // Reset ephemeral dirty brush state before replaying the scratchpad sequence
         self.clean_dirty_brush(Some("__studio_scratchpad__"));
 
         // Guaranteed cleanup scope so any `?` early return always clears live stroke state,
         // invalidates ephemeral scratchpad GPU tiles, and cleans the scratchpad brush reservoir!
         let res = (|| -> Result<(u32, u32, Vec<u8>), String> {
-            for (stroke_idx, stroke_in) in strokes.iter().enumerate() {
+            for (stroke_idx, &(brush, stroke_in)) in strokes.iter().enumerate() {
                 if stroke_in.points.is_empty() {
                     continue;
                 }
+                let brush_pressure_lut = brush
+                    .effective_pressure_curve()
+                    .map(crate::stroke::CompiledCurveLut::compile);
                 let mut preview_brush = brush.clone();
                 preview_brush.size = preview_brush.size.clamp(0.5, 220.0);
                 if preview_brush.is_effective_eraser() {
@@ -3661,12 +3819,27 @@ impl GpuRenderer {
 
                 if preview_brush.is_natural_paint_brush() {
                     let mut sim = BristleRibbonSimulator::new(&preview_brush, seed as u32);
-                    let mut caps = Vec::with_capacity(512);
-                    sim.step_points(&pts, &preview_brush, &mut caps);
-                    sim.flush_pending_tap(&preview_brush, &mut caps);
+                    let tip_metrics = self.resolve_brush_tip_metrics(&preview_brush);
+                    sim.set_tip_metrics(&preview_brush, seed, tip_metrics);
                     self.begin_natural_paint_stroke(&doc_id, &layer_id, w, h, preview_brush.clone());
                     if let Some(layer) = doc.layer(&layer_id).cloned() {
-                        let _ = self.dispatch_natural_paint_capsules(&doc, &layer, &caps, None);
+                        // Small batches, as on the canvas: the brush has to meet the paint it has
+                        // just laid, and the paint sensors read one pressure per batch.
+                        let batches = pts.chunks(8);
+                        let last = batches.len() - 1;
+                        let mut caps = Vec::with_capacity(512);
+                        for (i, batch) in batches.enumerate() {
+                            caps.clear();
+                            sim.step_points(batch, &preview_brush, &mut caps);
+                            if i == last {
+                                sim.flush_pending_tap(&preview_brush, &mut caps);
+                            }
+                            let (velocity, taper) = sim.take_batch_context();
+                            self.brush_engine_mut()
+                                .natural_paint
+                                .set_pending_bristle_context(velocity, taper);
+                            let _ = self.dispatch_natural_paint_capsules(&doc, &layer, &caps, None);
+                        }
                     }
                     let batch = self.commit_natural_paint_to_layer()?;
                     if let Some(layer) = doc.layer_mut(&layer_id) {
@@ -4073,7 +4246,7 @@ impl GpuRenderer {
         if config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
             return None;
         }
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-viewport-capture-offscreen"),
             size: wgpu::Extent3d {
                 width,
@@ -4611,7 +4784,7 @@ impl GpuRenderer {
                 }
                 *cur_w = w;
                 *cur_h = h;
-                *texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                *texture = self.device.create_engine_texture(&wgpu::TextureDescriptor {
                     label: Some("ink-engine-headless-target"),
                     size: wgpu::Extent3d {
                         width: w,
@@ -5692,6 +5865,8 @@ impl GpuRenderer {
         self.last_composite_encode_ns = t_encode.elapsed().as_nanos().min(u64::MAX as u128) as u64;
 
         // Phase 6: Floating selection pixels + animated display-resolution GPU Marching Ants
+        self.selection_overlay
+            .set_outline_visible(display.show_selection_outline);
         if self.selection_overlay.has_visible_ants() {
             let ants_time = self.ants_start_instant.elapsed().as_secs_f32();
             self.selection_overlay.encode_floating_and_ants(

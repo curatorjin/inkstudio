@@ -7,7 +7,7 @@
 //! - Wayland subsurface: `EngineHandle::capture_viewport_frame` (a GPU readback of the next
 //!   frame, or a copy of the CPU renderer's frame).
 
-use super::geometry::{sanitize_scale, CompositionTier};
+use super::geometry::{sanitize_scale, snapshot_scale, CompositionTier};
 use super::overlay::{self, MATTE_RGB};
 use super::{on_main_thread, HOST, RUNTIME, WINDOW_SCALE};
 use gtk::cairo;
@@ -124,6 +124,13 @@ pub fn capture_app_window() -> Result<(u32, u32, Vec<u8>), String> {
         .map_err(|_| "Timed out waiting for the window snapshot".to_string())?
 }
 
+/// Marks the WebKit snapshot with its real scale. WebKit returns physical pixels with a device
+/// scale of 1, which drew the canvas at half size and position on a 200% monitor.
+fn tag_snapshot_scale(ui: &cairo::ImageSurface, view_w_logical: i32, window_scale: i32) {
+    let s = f64::from(snapshot_scale(ui.width(), view_w_logical, window_scale));
+    ui.set_device_scale(s, s);
+}
+
 /// Main thread: starts the WebKit snapshot; its callback composites and answers `tx`.
 fn snapshot_and_composite(wayland_frame: Option<CanvasLayer>, tx: std::sync::mpsc::SyncSender<Result<(u32, u32, Vec<u8>), String>>) {
     use gtk::prelude::*;
@@ -137,6 +144,7 @@ fn snapshot_and_composite(wayland_frame: Option<CanvasLayer>, tx: std::sync::mps
         let _ = tx.send(Err("The main window has no web view".to_string()));
         return;
     };
+    let view = webview.clone();
     webview.snapshot(
         SnapshotRegion::Visible,
         SnapshotOptions::TRANSPARENT_BACKGROUND,
@@ -148,6 +156,7 @@ fn snapshot_and_composite(wayland_frame: Option<CanvasLayer>, tx: std::sync::mps
                     cairo::ImageSurface::try_from(surface).map_err(|_| "WebKit snapshot is not an image surface".to_string())
                 })
                 .and_then(|ui| {
+                    tag_snapshot_scale(&ui, view.allocation().width(), view.scale_factor());
                     let mut canvas = match tier {
                         CompositionTier::GtkOverlay => overlay_canvas_layer(),
                         CompositionTier::WaylandSubsurface => wayland_frame,
@@ -233,6 +242,21 @@ mod tests {
         // No canvas at all (hidden): UI over the matte.
         let (_, _, out) = composite_ui_over_canvas(&ui, None).unwrap();
         assert_eq!(pixel(&out, 4, 3, 1), [0x16, 0x16, 0x16, 255]);
+    }
+
+    #[test]
+    fn untagged_hidpi_snapshot_keeps_the_canvas_full_size() {
+        // What WebKit really returns on a 2x monitor: 8x4 px for a 4x2 view, device scale 1.
+        let ui = ui_surface(8, 4, [0, 0, 0, 0]);
+        assert_eq!(ui.device_scale(), (1.0, 1.0));
+        tag_snapshot_scale(&ui, 4, 2);
+        let mut canvas = red_canvas(6, 4, 2, 0);
+        canvas.scale = 2;
+        let (w, h, out) = composite_ui_over_canvas(&ui, Some(&mut canvas)).unwrap();
+        assert_eq!((w, h), (8, 4));
+        assert_eq!(pixel(&out, w, 1, 0), [0x16, 0x16, 0x16, 255], "matte left of the viewport");
+        assert_eq!(pixel(&out, w, 2, 0), [0, 0, 255, 255], "canvas starts at its viewport");
+        assert_eq!(pixel(&out, w, 7, 3), [0, 0, 255, 255], "and reaches the far corner");
     }
 
     #[test]

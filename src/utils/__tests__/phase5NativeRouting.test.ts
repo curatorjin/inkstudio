@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BUILTIN_BRUSHES, getBuiltinBrushConfig } from '../presetBrushes';
+import { PACK_BRUSHES } from '../brushPack';
 import {
   buildNativeBrushConfigPayload,
   canNativeEngineHandleBrush,
@@ -14,19 +15,23 @@ import {
 // Must match `NATURAL_PAINT_PRESET_IDS` in crates/ink-engine/src/phase5_tests/natural_paint_presets.rs
 const NATURAL_PAINT_PRESET_IDS = [
   'impasto-bristle-oil',
+  'smooth-thick-paint',
   'wet-mixing-filbert',
+  'wide-hog-flat-oil',
   'dry-bristle-rake',
+  'splayed-fan-foliage',
+  'oil-round-sable',
   'heavy-body-acrylic',
   'palette-knife-impasto',
   'velvet-gouache',
   'granulating-watercolor',
-  'oil-bristle-blender',
   'pastel-stick-canvas',
-  'wide-hog-flat-oil',
-  'splayed-fan-foliage',
   'sumi-ink-wash-natural',
-  'matte-casein-tempera',
-  'gilded-trowel-knife',
+  'oil-bristle-blender',
+  'oil-mop-blender',
+  'oil-fan-blender',
+  'oil-finger-blender',
+  'oil-knife-blender',
 ];
 
 describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () => {
@@ -35,7 +40,7 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
 
   it('routes 100% of built-in brush presets natively on raster layers and mask mode', () => {
     expect(BUILTIN_BRUSHES.map((b) => b.id)).toEqual([
-      // Pen (10)
+      // Pen (13)
       'g-pen',
       'real-g-pen',
       'textured-pen',
@@ -46,6 +51,9 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
       'blender-ink-rough',
       'blender-marker-chisel',
       'blender-marker-bold',
+      'maru-pen',
+      'monoline-fineliner',
+      'fude-brush-pen',
       // Sketch (12)
       'mechanical-pencil-03',
       'hb-graphite-pencil',
@@ -59,7 +67,11 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
       'square-conte-chalk',
       'textured-chalk-layin',
       'toned-chalk-scumble',
-      // Brush (8)
+      // Brush (12)
+      'soft-airbrush',
+      'hard-round',
+      'soft-round-brush',
+      'flat-cel-color',
       'alla-prima-portrait-flat',
       'classical-impasto-filbert',
       'comfy-flat-gouache',
@@ -68,15 +80,22 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
       'lost-and-found-wedge',
       'splash-speed-rake',
       'kolinsky-detail-sable',
-      // Blend (6)
+      // Blend (7)
+      'simple-blender',
       'chalk-grain-blender',
       'charcoal-paper-tortillon',
       'chamois-soft-blush',
       'feathered-soften-mop',
       'blender-oil-smear',
       'hair-fur-rake-smudge',
-      // Natural Paint (14)
+      // Natural Paint (18)
       ...NATURAL_PAINT_PRESET_IDS,
+      // Eraser (3)
+      'tool-eraser',
+      'soft-eraser',
+      'kneaded-eraser',
+      // Brush pack: listed in brushPack.ts
+      ...PACK_BRUSHES.map((b) => b.id),
     ]);
     for (const preset of BUILTIN_BRUSHES) {
       const cfg = getBuiltinBrushConfig(preset.id);
@@ -94,7 +113,7 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
         preset: preset.id,
         ...cfg,
       };
-      const tool = preset.id.startsWith('eraser') ? 'eraser' : 'brush';
+      const tool = preset.category === 'eraser' ? 'eraser' : 'brush';
       expect(canNativeEngineHandleBrush(tool, bs, rasterLayer, false)).toBe(true);
       expect(canNativeEngineHandleBrush(tool, bs, rasterLayer, true)).toBe(true);
       expect(canNativeEngineHandleBrush(tool, bs, vectorLayer, false)).toBe(false);
@@ -148,6 +167,7 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
 
   it('serializes every built-in Natural Paint preset as a native bristle-ribbon brush', async () => {
     for (const id of NATURAL_PAINT_PRESET_IDS) {
+      if (id === 'granulating-watercolor') continue; // a wash, see below
       const def = BUILTIN_BRUSHES.find((b) => b.id === id);
       expect(def, id).toBeTruthy();
       expect(def!.category).toBe('natural-paint');
@@ -186,6 +206,19 @@ describe('Phase 5: 100% Native Rust + wgpu Brush Routing & Serialization', () =>
       const imp = payload.impasto as Record<string, unknown>;
       expect(imp.enabled, id).toBe(s.impasto!.enabled);
       expect(imp.depth, id).toBe(s.impasto!.depth);
+      expect([bristle.hairDetail, bristle.body, np.streaks], id).toEqual([
+        s.bristle!.hairDetail ?? 0,
+        s.bristle!.body ?? 0,
+        s.naturalPaint!.streaks ?? 0,
+      ]);
     }
+  });
+
+  it('paints the built-in watercolor as a wash, not with bristles', async () => {
+    const cfg = getBuiltinBrushConfig('granulating-watercolor')!;
+    const bs = { color: '#112233', preset: 'granulating-watercolor', ...cfg } as BrushSettings;
+    const payload = await buildNativeBrushConfigPayload('brush', bs, '#112233', '#ffffff', false);
+    expect(payload.renderMode).toBe('stamp');
+    expect((payload.watercolor as Record<string, unknown>).enabled).toBe(true);
   });
 });

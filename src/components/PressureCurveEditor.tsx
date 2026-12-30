@@ -1,5 +1,5 @@
 import React, { useRef, useState, useMemo, useCallback } from 'react';
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { RotateCcw, Trash2 } from '../icons';
 import { PressureCurvePoint, PressureCurveSettings } from '../types/settings';
 import {
   CSP_PRESSURE_CURVE_PRESETS,
@@ -587,7 +587,7 @@ export const PressureCurveEditor: React.FC<PressureCurveEditorProps> = ({
         />
 
         {/* Area fill under effective curve */}
-        {areaPathD && <path d={areaPathD} fill="var(--ui-accent-subtle)" />}
+        {areaPathD && <path d={areaPathD} fill="var(--ui-accent)" fillOpacity={0.14} />}
 
         {/* Subtle dashed base control spline when gamma/range shifts effective curve */}
         {hasInputCalibration && rawCurvePathD && (

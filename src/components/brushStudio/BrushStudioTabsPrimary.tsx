@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { Upload, Trash2, Plus } from 'lucide-react';
+import { Upload, Trash2, Plus } from '../../icons';
 import type {
   BristleProfilePreset,
   BristleSettings,
@@ -10,6 +10,7 @@ import type {
   CspSubTipOrder,
   CspTaperSettings,
   CspTipFlipMode,
+  DualBrushCompositeMode,
   GrainMappingMode,
   SurfaceTextureId,
 } from '../../types/editor';
@@ -137,6 +138,7 @@ export const ShapeBristlesTab: React.FC<BrushStudioTabProps> = ({ bs, onPatch })
             { id: 'stamp', label: t('Stamp') },
             { id: 'bristle-ribbon', label: t('Bristle Ribbon') },
             { id: 'bristle-hybrid', label: t('Bristle Hybrid') },
+            { id: 'oil-stamp', label: t('Oil Stamp') },
           ]}
           onChange={(mode) =>
             onPatch({
@@ -338,6 +340,24 @@ export const ShapeBristlesTab: React.FC<BrushStudioTabProps> = ({ bs, onPatch })
           valueLabel={`${Math.round((bristle.edgeRidge ?? 0.2) * 100)}%`}
           onChange={(v) => patchBristle({ edgeRidge: v / 100 })}
         />
+        <StudioSlider
+          label={t('Fine Hairs')}
+          value={Math.round((bristle.hairDetail ?? 0) * 100)}
+          min={0}
+          max={100}
+          defaultValue={0}
+          valueLabel={`${Math.round((bristle.hairDetail ?? 0) * 100)}%`}
+          onChange={(v) => patchBristle({ hairDetail: v / 100 })}
+        />
+        <StudioSlider
+          label={t('Paint Body')}
+          value={Math.round((bristle.body ?? 0) * 100)}
+          min={0}
+          max={100}
+          defaultValue={0}
+          valueLabel={`${Math.round((bristle.body ?? 0) * 100)}%`}
+          onChange={(v) => patchBristle({ body: v / 100 })}
+        />
       </StudioSection>
 
       <StudioSection
@@ -390,6 +410,12 @@ export const ShapeBristlesTab: React.FC<BrushStudioTabProps> = ({ bs, onPatch })
           description={t('Rotate the brush cursor preview to track brush direction')}
           checked={resolveBrushCursorRotationSpec(bs, 'brush').enabled}
           onChange={(v) => onPatch({ rotateCursor: v })}
+        />
+        <StudioToggle
+          label={t('Hide cursor')}
+          description={t('Show no cursor over the canvas with this brush. Useful on screen tablets')}
+          checked={Boolean(bs.hideCursor)}
+          onChange={(v) => onPatch({ hideCursor: v })}
         />
         <div className="grid grid-cols-2 gap-2">
           <StudioSegmented<CspTipFlipMode>
@@ -712,6 +738,15 @@ export const TextureGrainTab: React.FC<BrushStudioTabProps> = ({ bs, onPatch }) 
           onChange={(v) => onPatch({ naturalPaint: { ...natural, dryBrush: v / 100 } })}
         />
         <StudioSlider
+          label={t('Paint Streaks')}
+          value={Math.round((natural.streaks ?? 0) * 100)}
+          min={0}
+          max={100}
+          defaultValue={0}
+          valueLabel={`${Math.round((natural.streaks ?? 0) * 100)}%`}
+          onChange={(v) => onPatch({ naturalPaint: { ...natural, streaks: v / 100 } })}
+        />
+        <StudioSlider
           label={t('Scale')}
           value={Math.round((bs.paperTextureScale ?? 1.0) * 100)}
           min={20}
@@ -752,11 +787,13 @@ export const TextureGrainTab: React.FC<BrushStudioTabProps> = ({ bs, onPatch }) 
           value={bs.paperTextureMode ?? 'compare'}
           options={[
             { id: 'height', label: tc('textureMode', 'Height') },
+            { id: 'height-linear', label: tc('textureMode', 'Height (Linear)') },
             { id: 'compare', label: tc('textureMode', 'Compare') },
             { id: 'multiply', label: tc('blendMode', 'Multiply') },
             { id: 'subtract', label: tc('blendMode', 'Subtract') },
             { id: 'overlay', label: tc('blendMode', 'Overlay') },
             { id: 'outline', label: tc('textureMode', 'Outline') },
+            { id: 'color-dodge', label: tc('blendMode', 'Color Dodge') },
           ]}
           onChange={(v) => onPatch({ paperTextureMode: v })}
         />
@@ -943,40 +980,23 @@ export const DualBrushTab: React.FC<BrushStudioTabProps> = ({ bs, onPatch }) => 
               />
             </div>
 
-            <StudioSegmented<
-              | 'multiply'
-              | 'subtract'
-              | 'darken'
-              | 'height'
-              | 'linear-burn'
-              | 'color-burn'
-              | 'compare-density'
-              | 'overlay'
-              | 'screen'
-            >
+            <StudioSegmented<DualBrushCompositeMode>
               label={t('Composite Blend Mode')}
-              value={
-                (bs.dualBrushCompositeMode as
-                  | 'multiply'
-                  | 'subtract'
-                  | 'darken'
-                  | 'height'
-                  | 'linear-burn'
-                  | 'color-burn'
-                  | 'compare-density'
-                  | 'overlay'
-                  | 'screen') || 'multiply'
-              }
+              value={(bs.dualBrushCompositeMode as DualBrushCompositeMode) || 'multiply'}
               options={[
                 { id: 'multiply', label: tc('blendMode', 'Multiply') },
                 { id: 'subtract', label: tc('blendMode', 'Subtract') },
                 { id: 'darken', label: tc('blendMode', 'Darken') },
                 { id: 'height', label: tc('textureMode', 'Height') },
+                { id: 'height-photoshop', label: tc('textureMode', 'Height (Linear)') },
                 { id: 'linear-burn', label: tc('dualBlend', 'Lin Burn') },
                 { id: 'color-burn', label: tc('dualBlend', 'Col Burn') },
+                { id: 'color-burn-photoshop', label: tc('dualBlend', 'Col Burn (Solid)') },
                 { id: 'compare-density', label: tc('textureMode', 'Compare') },
                 { id: 'overlay', label: tc('blendMode', 'Overlay') },
                 { id: 'screen', label: tc('blendMode', 'Screen') },
+                { id: 'add-glow', label: tc('blendMode', 'Add (Glow)') },
+                { id: 'color-dodge', label: tc('blendMode', 'Color Dodge') },
               ]}
               onChange={(v) => patchDual({ dualBrushCompositeMode: v })}
             />

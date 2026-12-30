@@ -20,7 +20,7 @@ import {
   RotateCw,
   Scale,
   Upload,
-} from 'lucide-react';
+} from '../../icons';
 import { createSafeWebGLRenderer } from '../../services/bake3DService';
 import {
   createNormalDepthOverrideMaterial,
@@ -1812,7 +1812,7 @@ export const Studio3DViewport = forwardRef<Studio3DViewportHandle, Studio3DViewp
       if (files.length === 0) return;
       const modelFiles = files.filter((f) => detect3DModelFormat(f.name) !== null);
       if (modelFiles.length === 0) {
-        const msg = t('Unsupported 3D format. Please upload a .glb, .gltf, or .obj file.');
+        const msg = t('Unsupported 3D format. Please upload a .glb, .gltf, .obj, or .fbx file.');
         setLoadError(msg);
         onNotify?.(msg);
         return;
@@ -2056,7 +2056,7 @@ export const Studio3DViewport = forwardRef<Studio3DViewportHandle, Studio3DViewp
         {/* Bottom-left subtle active model & scene badge */}
         {selectedItem && (
           <div className="pointer-events-none absolute bottom-1.5 left-1.5 z-10 flex items-center gap-1.5 px-1.5 py-0.5 rounded-ui-xs bg-ui-void/65 backdrop-blur-xs border border-ui-subtle/60 text-[9.5px] text-ui-secondary">
-            <span className="truncate max-w-[140px]">{selectedItem.name}</span>
+            <span className="truncate max-w-[140px]">{td(selectedItem.name)}</span>
             {items.length > 1 && (
               <span className="font-ui-mono text-[9px] text-ui-accent">
                 +{items.length - 1}
@@ -2105,7 +2105,7 @@ export const Studio3DViewport = forwardRef<Studio3DViewportHandle, Studio3DViewp
         {isDragOverFile && (
           <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-1.5 bg-ui-void/80 border-2 border-dashed border-ui-accent rounded-ui-md text-ui-accent">
             <Upload className="w-6 h-6" />
-            <span className="text-[11px] font-medium">{t('Drop .GLB / .GLTF / .OBJ to Add to Scene')}</span>
+            <span className="text-[11px] font-medium">{t('Drop .GLB / .GLTF / .OBJ / .FBX to Add to Scene')}</span>
           </div>
         )}
 

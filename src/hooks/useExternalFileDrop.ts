@@ -1,3 +1,4 @@
+import { useDocumentStore } from '../stores';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ExternalDropZoneKind,
@@ -122,8 +123,8 @@ export function useExternalFileDrop({
         const model3D = filterDropped3DModelFiles(fileList);
         if (model3D.accepted.length > 0) {
           try {
-            await import3DModelFile(model3D.accepted[0]);
-            return 1;
+            for (const file of model3D.accepted) await import3DModelFile(file);
+            return model3D.accepted.length;
           } catch (err) {
             console.warn('Dropped 3D model import failed:', err);
             showToast(t('Failed to import dropped 3D model.'));
@@ -138,7 +139,7 @@ export function useExternalFileDrop({
 
       if (dropZone === '3d-stage') {
         if (fileList.length > 0) {
-          showToast(t('Unsupported file type. Drop a .glb, .gltf, or .obj 3D model.'));
+          showToast(t('Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.'));
         }
         return 0;
       }
@@ -153,7 +154,7 @@ export function useExternalFileDrop({
           showToast(
             is3DModeActiveRef.current
               ? t(
-                  'Unsupported file type. Drop .glb, .gltf, .obj 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.'
+                  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.'
                 )
               : t('Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.')
           );
@@ -164,6 +165,7 @@ export function useExternalFileDrop({
       // Collab: viewers cannot add layers; refuse before any native import runs.
       if (!guardCollabEdit([])) return 0;
       const importedNames: string[] = [];
+      const docId = useDocumentStore.getState().activeDocumentId;
       let failedCount = 0;
 
       // Import in reverse order so the first dropped file lands at the top and stays active.
@@ -182,7 +184,7 @@ export function useExternalFileDrop({
         }
       }
 
-      if (importedNames.length > 0) {
+      if (importedNames.length > 0 && useDocumentStore.getState().activeDocumentId === docId) {
         onMarkDirty();
         if (topCreatedId) {
           onImageImported?.(topCreatedId);
@@ -213,9 +215,10 @@ export function useExternalFileDrop({
         const model3DPaths = filterDropped3DModelPaths(paths);
         if (model3DPaths.accepted.length > 0) {
           try {
-            const modelFile = await readTauriDropped3DModelFile(model3DPaths.accepted[0]);
-            await import3DModelFile(modelFile);
-            return 1;
+            for (const path of model3DPaths.accepted) {
+              await import3DModelFile(await readTauriDropped3DModelFile(path));
+            }
+            return model3DPaths.accepted.length;
           } catch (err) {
             console.warn('Failed to read or load dropped 3D model file:', err);
             showToast(t('Failed to read dropped 3D model file.'));
@@ -226,7 +229,7 @@ export function useExternalFileDrop({
 
       if (dropZone === '3d-stage') {
         if (paths.length > 0) {
-          showToast(t('Unsupported file type. Drop a .glb, .gltf, or .obj 3D model.'));
+          showToast(t('Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.'));
         }
         return 0;
       }
@@ -237,7 +240,7 @@ export function useExternalFileDrop({
           showToast(
             is3DModeActiveRef.current
               ? t(
-                  'Unsupported file type. Drop .glb, .gltf, .obj 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.'
+                  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.'
                 )
               : t('Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.')
           );
@@ -267,6 +270,7 @@ export function useExternalFileDrop({
 
       if (!guardCollabEdit([])) return 0;
       const importedNames: string[] = [];
+      const docId = useDocumentStore.getState().activeDocumentId;
       let decodeFailedCount = 0;
       let currentTarget: LayerInsertTarget | undefined = target;
       let topCreatedId: string | null = null;
@@ -282,7 +286,7 @@ export function useExternalFileDrop({
         }
       }
 
-      if (importedNames.length > 0) {
+      if (importedNames.length > 0 && useDocumentStore.getState().activeDocumentId === docId) {
         onMarkDirty();
         if (topCreatedId) {
           onImageImported?.(topCreatedId);

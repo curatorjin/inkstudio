@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColorSetsPanel } from '../ColorSetsPanel';
 import { ColorHistoryPanel } from '../ColorHistoryPanel';
 import { ColorPanel } from '../ColorPanel';
+import { hexToOklch } from '../../utils/themeEngine';
 import { renderPanelIcon } from '../DockWorkspace';
 import {
   COLOR_HISTORY_STORAGE_KEY,
@@ -639,6 +640,74 @@ describe('Color Palette Ecosystem Upgrade', () => {
       useToolStore.reset();
     });
     expect(useToolStore.getState().recentColors).toEqual([]);
+  });
+
+  it('ColorPanel says why colors are limited on monochrome and grayscale canvases only', () => {
+    const render = (colorMode: 'color' | 'grayscale' | 'monochrome') =>
+      act(() => {
+        root ??= createRoot(dom.container as unknown as Element);
+        root.render(
+          <ColorPanel
+            primaryColor="#000000"
+            secondaryColor="#ffffff"
+            onPrimaryColorChange={vi.fn()}
+            onSecondaryColorChange={vi.fn()}
+            onSwapColors={vi.fn()}
+            colorMode={colorMode}
+          />
+        );
+      });
+    const notice = () => dom.container.findByAttr('data-testid', 'color-panel-mode-notice');
+
+    render('monochrome');
+    expect(notice()?.textContent).toBe('1-bit: black and white only');
+    render('grayscale');
+    expect(notice()?.textContent).toBe('Grayscale: shades of gray only');
+    render('color');
+    expect(notice()).toBeNull();
+  });
+
+  it('ColorPanel opens the OKLCH disc from its own button and picks colors on it', () => {
+    const onPrimaryColorChange = vi.fn();
+    act(() => {
+      root = createRoot(dom.container as unknown as Element);
+      root.render(
+        <ColorPanel
+          primaryColor="#808080"
+          secondaryColor="#ffffff"
+          onPrimaryColorChange={onPrimaryColorChange}
+          onSecondaryColorChange={vi.fn()}
+          onSwapColors={vi.fn()}
+          colorMode="color"
+        />
+      );
+    });
+    expect(dom.container.findByAttr('data-testid', 'oklch-disc')).toBeNull();
+    triggerClick(dom.container.findByAttr('data-testid', 'color-panel-tab-oklch'));
+    expect(dom.container.findByAttr('data-testid', 'oklch-disc')).not.toBeNull();
+    expect(localStorage.getItem('ink_color_tab')).toBe('oklch');
+
+    const canvas = dom.container.findByAttr('data-testid', 'oklch-disc-canvas')!;
+    const props = getReactProps(canvas)!;
+    const rect = canvas.getBoundingClientRect();
+    const pointer = (x: number, y: number) => ({
+      button: 0,
+      pointerId: 1,
+      clientX: rect.left + x,
+      clientY: rect.top + y,
+      shiftKey: false,
+      currentTarget: canvas,
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    // Right of the center is green, and the lightness of the gray stays
+    act(() => props.onPointerDown(pointer(120, 70)));
+    act(() => props.onPointerUp(pointer(120, 70)));
+    const [hex, commit] = onPrimaryColorChange.mock.lastCall!;
+    expect(commit).toBe(true);
+    const color = hexToOklch(hex)!;
+    expect(color.l).toBeCloseTo(hexToOklch('#808080')!.l, 2);
+    expect(color.c).toBeGreaterThan(0.04);
   });
 
   it('ColorPanel toggles inline sliders below Color Wheel and opens/selects from inline Color History dropdown next to hex input', () => {

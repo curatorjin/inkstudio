@@ -131,6 +131,7 @@ export const FINGER_ASSIGNABLE_TOOLS: readonly ToolType[] = [
   'pipette',
   'liquify',
   'fill',
+  'easy-fill',
   'select-lasso',
   'select-rect',
   'select-pen',
@@ -140,6 +141,7 @@ export const FINGER_ASSIGNABLE_TOOLS: readonly ToolType[] = [
   'gradient',
   'pen',
   'object',
+  'move',
 ] as const;
 
 export const DEFAULT_TOUCH_GESTURE_SETTINGS: TouchGestureSettings = {

@@ -8,7 +8,7 @@ import {
   Repeat,
   SkipBack,
   X,
-} from 'lucide-react';
+} from '../../icons';
 import { TimelapseDurationPreset } from '../../utils/timelapseEngine';
 import { formatTimecode, TimelapsePlaybackSpeed } from './useTimelapsePreviewPlayer';
 import { useI18n } from '../../i18n';

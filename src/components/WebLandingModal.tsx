@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Users, Monitor, ArrowRight, X, Download, ExternalLink, Copy, Check } from 'lucide-react';
+import { Users, Monitor, ArrowRight, X, Download, ExternalLink, Copy, Check } from '../icons';
 import { isTauriEnvironment } from '../hooks/useMultiplayer';
 import {
   DEEP_LINK_SCHEME,
@@ -226,7 +226,7 @@ export const WebLandingModal: React.FC<WebLandingModalProps> = ({
         className="w-full max-w-md rounded-ui-lg border border-ui-default bg-ui-panel shadow-ui-popover flex flex-col overflow-hidden text-xs text-ui-primary"
       >
         {/* Header */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Users className="w-3.5 h-3.5 text-ui-accent shrink-0" />
             <h2 id="web-landing-modal-title" className="text-xs font-medium text-ui-primary truncate">

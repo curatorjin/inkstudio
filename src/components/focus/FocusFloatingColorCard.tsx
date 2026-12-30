@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeftRight, ChevronDown, Minus, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Minus, X } from '../../icons';
 import { CanvasColorMode } from '../../types/editor';
 import { FocusHudPoint } from '../../types/workspace';
 import { toolStoreActions, useToolStore, workspaceStoreActions } from '../../stores';

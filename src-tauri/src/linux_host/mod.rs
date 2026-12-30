@@ -63,6 +63,7 @@ struct PendingStartupCommands {
     pressure_curve: Option<GlobalPressureCurve>,
     rulers: Option<(Option<StraightRulerConfig>, Option<PerspectiveRulerConfig>)>,
     symmetry_ruler: Option<Option<SymmetryRulerConfig>>,
+    quick_shape_enabled: Option<bool>,
     stabilizer_mode: Option<(StabilizerMode, f32)>,
     cursor_pro_options: Option<CursorProConfig>,
     policy: Option<InteractionPolicy>,
@@ -94,6 +95,9 @@ static TOPLEVEL_DRAW_QUEUED: AtomicBool = AtomicBool::new(false);
 /// on the GTK main thread as soon as GTK reports a new scale, which is before WebKit (and so
 /// the frontend) sees it: a `SetViewport` measured at the new scale never meets a stale one.
 static WINDOW_SCALE: LazyLock<Arc<AtomicI32>> = LazyLock::new(|| Arc::new(AtomicI32::new(1)));
+
+/// WebKitGTK's own page scale as `f64` bits (`webkit::page_scale_for_dpi`); 0 = not read yet.
+static PAGE_SCALE_BITS: AtomicU64 = AtomicU64::new(0);
 
 const NOT_ACTIVE: &str = "Native engine is not active";
 
@@ -167,6 +171,25 @@ fn monitor_pixels(display: &gtk::gdk::Display) -> u64 {
     geometry::largest_monitor_pixels(&monitors)
 }
 
+/// Factor between the page's CSS pixels and GTK's logical pixels, without the interface scale.
+pub fn page_scale() -> f64 {
+    match PAGE_SCALE_BITS.load(Ordering::Acquire) {
+        0 => 1.0,
+        bits => f64::from_bits(bits),
+    }
+}
+
+/// Reads the font DPI again and tells the frontend when the page scale changed. Main thread only.
+fn refresh_page_scale(app_handle: &tauri::AppHandle) {
+    let previous = page_scale();
+    let scale = webkit::current_page_scale(previous);
+    PAGE_SCALE_BITS.store(scale.to_bits(), Ordering::Release);
+    if scale != previous {
+        log_engine_line(&format!("WebKitGTK page scale changed to {scale:.4} (system font DPI)"));
+        let _ = app_handle.emit(EVENT_PAGE_SCALE_CHANGED, scale);
+    }
+}
+
 fn setup_gtk_host(webview: &webkit2gtk::WebView, app_handle: tauri::AppHandle) -> Result<HostSetup, String> {
     webkit::configure_webview(webview);
     let widget: gtk::Widget = webview.clone().upcast();
@@ -238,6 +261,12 @@ fn setup_gtk_host(webview: &webkit2gtk::WebView, app_handle: tauri::AppHandle) -
     };
 
     let mut handlers = Vec::new();
+    refresh_page_scale(&app_handle);
+    if let Some(settings) = gtk::Settings::default() {
+        let app_handle = app_handle.clone();
+        let id = settings.connect_gtk_xft_dpi_notify(move |_| refresh_page_scale(&app_handle));
+        handlers.push((settings.upcast::<glib::Object>(), id));
+    }
     let win_obj: glib::Object = window.clone().upcast();
     let view_obj: glib::Object = widget.clone().upcast();
 
@@ -277,6 +306,7 @@ fn setup_gtk_host(webview: &webkit2gtk::WebView, app_handle: tauri::AppHandle) -
             // The web view converts CSS to physical pixels with this scale; without the
             // event it keeps sending viewports sized for the scale the window started with.
             let _ = app_handle.emit(EVENT_WINDOW_SCALE_CHANGED, scale);
+            refresh_page_scale(&app_handle);
         }),
     ));
     handlers.push((
@@ -771,6 +801,9 @@ fn replay_pending(engine: &EngineHandle, pending: PendingStartupCommands) {
     if let Some((straight, perspective)) = pending.rulers {
         engine.send_command(EngineCommand::SetRulers { straight, perspective });
     }
+    if let Some(enabled) = pending.quick_shape_enabled {
+        engine.send_command(EngineCommand::SetQuickShapeEnabled(enabled));
+    }
     if let Some(sym) = pending.symmetry_ruler {
         engine.send_command(EngineCommand::SetSymmetryRuler(sym));
     }
@@ -837,6 +870,9 @@ fn spawn_event_bridge(
                             ));
                         }
                         let _ = app_handle.emit(EVENT_DIAGNOSTICS, diag);
+                    }
+                    EngineEvent::QuickShape(ev) => {
+                        let _ = app_handle.emit(EVENT_QUICK_SHAPE, ev);
                     }
                     EngineEvent::PointerStat { doc_x, doc_y, pressure } => {
                         let _ = app_handle.emit(EVENT_POINTER_STAT, NativePointerStatPayload { doc_x, doc_y, pressure });
@@ -919,10 +955,10 @@ fn spawn_event_bridge(
                     EngineEvent::SelectionChanged { doc_id, selection } => {
                         let _ = app_handle.emit(EVENT_SELECTION_CHANGED, NativeSelectionChangedPayload { doc_id, selection });
                     }
-                    EngineEvent::AutoCreatedCel { doc_id, frame_index, layer, insert_index } => {
+                    EngineEvent::AutoCreatedCel { doc_id, frame_index, layer, folder } => {
                         let _ = app_handle.emit(
                             EVENT_AUTO_CREATED_CEL,
-                            NativeAutoCreatedCelPayload { doc_id, frame_index, layer, insert_index },
+                            NativeAutoCreatedCelPayload { doc_id, frame_index, layer, folder },
                         );
                     }
                     EngineEvent::ViewportInvalidated => {
@@ -1267,6 +1303,11 @@ pub fn render_document_flattened(doc_id: Option<String>, options: FlattenOptions
     request(30, "GPU document flatten", |reply| EngineCommand::RenderDocumentFlattened { doc_id, options, reply })
 }
 
+/// Flattens a document that is not open in the document manager.
+pub fn render_snapshot_flattened(doc: Arc<ink_engine::Document>, options: FlattenOptions) -> Result<(u32, u32, Vec<u8>), String> {
+    request(120, "GPU page flatten", |reply| EngineCommand::RenderSnapshotFlattened { doc, options, reply })
+}
+
 pub fn render_layer_thumbnail_gpu(doc_id: Option<String>, layer_id: String, max_dim: u32) -> Result<(u32, u32, Vec<u8>), String> {
     request(10, "GPU layer thumbnail", |reply| EngineCommand::RenderLayerThumbnail { doc_id, layer_id, max_dim, reply })
 }
@@ -1328,6 +1369,14 @@ pub fn set_rulers(straight: Option<StraightRulerConfig>, perspective: Option<Per
         |(straight, perspective)| EngineCommand::SetRulers { straight, perspective },
         |p, v| p.rulers = Some(v),
     );
+}
+
+pub fn set_quick_shape_enabled(enabled: bool) {
+    send_or_queue(enabled, EngineCommand::SetQuickShapeEnabled, |p, v| p.quick_shape_enabled = Some(v));
+}
+
+pub fn quick_shape_apply(id: u32, points: Vec<[f64; 3]>) {
+    send(EngineCommand::QuickShapeApply { id, points });
 }
 
 pub fn set_symmetry_ruler(config: Option<SymmetryRulerConfig>) {

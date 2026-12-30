@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
-import { Lock, Unlock, Magnet, Crosshair, X, Move, RotateCw } from 'lucide-react';
+import { Lock, Unlock, Magnet, Crosshair, X, Move, RotateCw } from '../icons';
 import { StraightRuler } from '../types/perspective';
 import { CanvasDimensions } from '../types/editor';
 import { CanvasNavigationHandle } from '../hooks/useCanvasNavigation';

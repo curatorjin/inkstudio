@@ -23,7 +23,7 @@ export interface UpdaterStoreState {
   isBannerDismissed: boolean;
   isModalOpen: boolean;
   /**
-   * `false` when this installation cannot replace itself (Linux `.deb` / `.rpm`): the UI then
+   * `false` when this installation cannot replace itself (Windows portable, Linux `.deb` / `.rpm`): the UI then
    * links to the GitHub release instead of downloading and installing.
    */
   canSelfUpdate: boolean;

@@ -484,20 +484,19 @@ export function calculatePerspectiveFromCamera(
     const cy = M[1] * dx + M[5] * dy + M[9] * dz;
     const cw = M[3] * dx + M[7] * dy + M[11] * dz;
 
-    if (Math.abs(cw) < 1e-4) {
-      return null;
-    }
+    // From the canvas center. A direction parallel to the picture never converges, so its point goes as
+    // far away as possible, and so do points that are too far: moved straight outwards, to keep the angle.
+    const isParallel = Math.abs(cw) < 1e-4;
+    const offX = ((isParallel ? cx : cx / cw) * docWidth) / 2;
+    const offY = (-(isParallel ? cy : cy / cw) * docHeight) / 2;
+    const length = Math.hypot(offX, offY);
+    if (length < 1e-9) return null;
 
-    const ndcX = cx / cw;
-    const ndcY = cy / cw;
-
-    const docX = (ndcX + 1.0) * 0.5 * docWidth;
-    const docY = (1.0 - ndcY) * 0.5 * docHeight;
-
-    const MAX_COORD = 50000;
+    const MAX_DISTANCE = 200000;
+    const scale = isParallel || length > MAX_DISTANCE ? MAX_DISTANCE / length : 1;
     return {
-      x: Math.max(-MAX_COORD, Math.min(MAX_COORD, Math.round(docX))),
-      y: Math.max(-MAX_COORD, Math.min(MAX_COORD, Math.round(docY))),
+      x: Math.round(docWidth / 2 + offX * scale),
+      y: Math.round(docHeight / 2 + offY * scale),
       cw,
     };
   };

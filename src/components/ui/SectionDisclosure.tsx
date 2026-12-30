@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from '../../icons';
 
 export interface SectionDisclosureProps {
   title: string;
@@ -44,6 +44,7 @@ const SectionDisclosureInner: React.FC<SectionDisclosureProps> = ({
   >
     <button
       type="button"
+      data-section-head
       aria-expanded={open}
       onClick={onToggle}
       className={`ui-icon-stroke w-full flex items-center justify-between gap-2 text-left transition-colors cursor-pointer select-none focus:outline-none focus-visible:bg-ui-control-hover ${
@@ -67,6 +68,7 @@ const SectionDisclosureInner: React.FC<SectionDisclosureProps> = ({
 
       {summary !== undefined && summary !== null && (
         <span
+          data-section-summary={summaryTone}
           className={`font-ui-mono tabular-nums text-[10px] shrink-0 ${SUMMARY_TONE_CLASSES[summaryTone]}`}
         >
           {summary}

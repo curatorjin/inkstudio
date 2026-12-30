@@ -1,0 +1,76 @@
+name: AUR package
+
+# Builds packaging/aur on Arch Linux, installs the result and starts the app. Nothing is
+# published: the .pkg.tar.zst is kept as a run artifact.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packaging/aur/**'
+      - '.github/workflows/aur.yml'
+  pull_request:
+    paths:
+      - 'packaging/aur/**'
+      - '.github/workflows/aur.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: package (Arch Linux)
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # makepkg refuses to run as root.
+      - name: Prepare the build user
+        run: |
+          pacman -Syu --noconfirm --needed namcap xorg-server-xvfb xorg-xauth vulkan-swrast
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          cp -r packaging/aur /home/builder/aur
+          chown -R builder: /home/builder/aur
+
+      - name: Check .SRCINFO
+        run: |
+          cd /home/builder/aur
+          sudo -u builder makepkg --printsrcinfo > /tmp/SRCINFO
+          diff -u .SRCINFO /tmp/SRCINFO
+
+      - name: Build and install
+        run: |
+          cd /home/builder/aur
+          sudo -u builder makepkg -si --noconfirm
+          namcap PKGBUILD ./*.pkg.tar.zst || true
+
+      - name: Check the installed files
+        run: |
+          pacman -Ql ink-studio-bin
+          test -x /usr/bin/ink-studio
+          grep -F 'x-scheme-handler/inkstudio' /usr/share/applications/*.desktop
+          test -f /usr/share/mime/packages/ink-studio.xml
+          ldd /usr/bin/ink-studio > /tmp/ldd.txt
+          if grep 'not found' /tmp/ldd.txt; then exit 1; fi
+
+      # `timeout` ends the app after 30 s with 124; any other status means it quit by itself.
+      - name: Start the app
+        run: |
+          status=0
+          sudo -u builder xvfb-run -a -s '-screen 0 1600x1000x24' \
+            dbus-run-session -- timeout -k 10 30 ink-studio || status=$?
+          echo "exit status: $status"
+          [ "$status" -eq 124 ] || [ "$status" -eq 137 ]
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ink-studio-arch-package
+          if-no-files-found: error
+          path: /home/builder/aur/*.pkg.tar.zst

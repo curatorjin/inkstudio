@@ -1647,3 +1647,57 @@ fn test_wave2b_fresh_stylus_down_breaks_stale_stylus_nav_lock() {
 
     handle.shutdown();
 }
+
+/// On the GPU the held stroke is painted again along the shape, and the freehand ink is gone.
+#[test]
+fn test_quick_shape_replaces_the_held_stroke_dx12() {
+    let _guard = crate::lock_dx12_test();
+    let Some((handle, mut producers)) = spawn_test_engine(512, 512) else {
+        return;
+    };
+    handle.send_command(EngineCommand::SetQuickShapeEnabled(true));
+    std::thread::sleep(Duration::from_millis(40));
+    let push = |producers: &mut InputProducers, x: f32, y: f32, phase: u8| {
+        assert!(producers.wintab.push(NativeInputSample {
+            phys_x: x,
+            phys_y: y,
+            pressure: if phase == 3 { 0.0 } else { 0.9 },
+            timestamp_ms: clock::now_ms(),
+            buttons: if phase == 3 { 0 } else { 1 },
+            phase,
+            backend: 1,
+            ..Default::default()
+        }));
+    };
+    for (x, y, phase) in [(100.0, 100.0, 1), (180.0, 180.0, 2), (260.0, 180.0, 2), (340.0, 100.0, 2)] {
+        push(&mut producers, x, y, phase);
+    }
+    let deadline = Instant::now() + crate::COLD_SHADER_TIMEOUT;
+    let id = 'hold: loop {
+        assert!(Instant::now() < deadline, "the hold must be reported");
+        for ev in handle.events().try_iter() {
+            if let EngineEvent::QuickShape(q) = ev {
+                break 'hold q.id;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    };
+    for y1 in [140.0, 100.0] {
+        let points = (0..=30)
+            .map(|i| {
+                let t = i as f64 / 30.0;
+                [100.0 + 240.0 * t, 100.0 + (y1 - 100.0) * t, f64::from(i == 0 || i == 30)]
+            })
+            .collect();
+        handle.send_command(EngineCommand::QuickShapeApply { id, points });
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    push(&mut producers, 340.0, 100.0, 3);
+    assert!(wait_for_stroke_commit(&handle, crate::COLD_SHADER_TIMEOUT));
+    for x in [104, 220, 336] {
+        assert!(read_active_layer_pixel(&handle, x, 100)[3] > 180, "line at {x}");
+    }
+    assert_eq!(read_active_layer_pixel(&handle, 220, 180)[3], 0, "no freehand ink");
+    assert_eq!(read_active_layer_pixel(&handle, 330, 138)[3], 0, "no earlier shape");
+    handle.shutdown();
+}

@@ -12,7 +12,7 @@ import {
   Loader2,
   BookmarkPlus,
   Share2,
-} from 'lucide-react';
+} from '../icons';
 import type { BrushSettings } from '../types/editor';
 import type {
   CollabChatMessage,
@@ -356,7 +356,7 @@ export const CollabRoomOverlay: React.FC<CollabRoomOverlayProps> = React.memo(
           ) : (
             <div className="w-72 rounded-ui-lg border border-ui-default bg-ui-floating text-ui-primary shadow-ui-popover overflow-hidden flex flex-col">
               {/* Overlay Header */}
-              <div className="h-9 px-2.5 flex items-center justify-between gap-2 border-b border-ui-subtle bg-ui-header">
+              <div data-title-bar="true" className="h-9 px-2.5 flex items-center justify-between gap-2 border-b border-ui-subtle bg-ui-header">
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${

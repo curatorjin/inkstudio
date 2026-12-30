@@ -1,8 +1,6 @@
 //! Natural Paint built-in preset rendering tests.
 //!
-//! Builds every built-in Natural Paint preset exactly as `buildNativeBrushConfigPayload`
-//! (`src/utils/nativeEngineBridge.ts`) serializes the definitions in `src/utils/presetBrushes.ts`,
-//! drives them with tablet-like strokes (touchdown / lift-off pressure ramps, dense samples,
+//! Takes every built-in Natural Paint preset of `src/utils/presetBrushes.ts` and drives them with tablet-like strokes (touchdown / lift-off pressure ramps, dense samples,
 //! multi-batch dispatch like the live engine) and verifies coverage, relief and pigment mixing.
 //!
 //! `test_np_visual_preset_scenes` (ignored) writes reference renders to `INK_VISUAL_OUT`
@@ -19,239 +17,35 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// Built-in Natural Paint preset ids (must match `presetBrushes.ts`).
-pub(super) const NATURAL_PAINT_PRESET_IDS: [&str; 14] = [
+pub(super) const NATURAL_PAINT_PRESET_IDS: [&str; 18] = [
     "impasto-bristle-oil",
+    "smooth-thick-paint",
     "wet-mixing-filbert",
+    "wide-hog-flat-oil",
     "dry-bristle-rake",
+    "splayed-fan-foliage",
+    "oil-round-sable",
     "heavy-body-acrylic",
     "palette-knife-impasto",
     "velvet-gouache",
     "granulating-watercolor",
-    "oil-bristle-blender",
     "pastel-stick-canvas",
-    "wide-hog-flat-oil",
-    "splayed-fan-foliage",
     "sumi-ink-wash-natural",
-    "matte-casein-tempera",
-    "gilded-trowel-knife",
+    "oil-bristle-blender",
+    "oil-mop-blender",
+    "oil-fan-blender",
+    "oil-finger-blender",
+    "oil-knife-blender",
 ];
 
-#[allow(clippy::too_many_arguments)]
-fn preset_json(
-    id: &str,
-    size: f32,
-    min_size: f32,
-    flow: f32,
-    opacity: f32,
-    hardness: f32,
-    spacing: f32,
-    tilt_scale: f32,
-    render_mode: &str,
-    bristle: Value,
-    mixing_mode: &str,
-    amount: f32,
-    density: f32,
-    stretch: f32,
-    natural: Value,
-    impasto: Value,
-    surface: &str,
-    grain: f32,
-    paper_mode: &str,
-    paper_scale: f32,
-    paper_contrast: f32,
-) -> Value {
-    json!({
-        "size": size,
-        "minSizeFactor": min_size,
-        "flow": flow,
-        "opacity": opacity,
-        "hardness": hardness,
-        "antiAlias": 2,
-        "spacing": spacing,
-        "usePressure": true,
-        "useTilt": true,
-        "tiltScale": tilt_scale,
-        "presetKey": id,
-        "renderMode": render_mode,
-        "bristle": bristle,
-        "colorMixing": true,
-        "perceptualMixing": true,
-        "mixingMode": mixing_mode,
-        "amountOfPaint": amount,
-        "densityOfPaint": density,
-        "colorStretch": stretch,
-        "naturalPaint": natural,
-        "impasto": impasto,
-        "surfaceTextureId": surface,
-        "grainMappingMode": "canvas-locked",
-        "grain": grain,
-        "textureDensity": grain,
-        "paperTextureMode": paper_mode,
-        "paperTextureScale": paper_scale,
-        "paperTextureContrast": paper_contrast,
-    })
-}
+/// The preset settings of `presetBrushes.ts`, written by `naturalPaintPresetsFile.test.ts`.
+const NATURAL_PAINT_PRESETS_JSON: &str = include_str!("natural_paint_presets.json");
 
-fn bristle(profile: &str, count: u32, clump: f32, stiff: f32, len: f32, splay: f32, irr: f32, ridge: f32) -> Value {
-    json!({
-        "profile": profile, "count": count, "clumping": clump, "stiffness": stiff,
-        "length": len, "splay": splay, "irregularity": irr, "edgeRidge": ridge,
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn natural(pig: f32, load: f32, depl: f32, wet: f32, visc: f32, charge: f32, dry: f32, gran: f32) -> Value {
-    json!({
-        "enabled": true, "spatialMixing": true, "pigmentMixingStrength": pig, "paintLoad": load,
-        "depletionRate": depl, "wetness": wet, "viscosity": visc, "autoClean": true,
-        "chargePerPressure": charge, "dryBrush": dry, "granulation": gran, "penetrationCurve": 1.0,
-    })
-}
-
-fn impasto(enabled: bool, depth: f32, relief: f32, gloss: f32, contrast: f32, az: f32, el: f32) -> Value {
-    json!({
-        "enabled": enabled, "depth": depth, "bristleRelief": relief, "gloss": gloss,
-        "reliefContrast": contrast, "lightAzimuth": az, "lightElevation": el,
-    })
-}
-
-/// Native config for a built-in Natural Paint preset (mirrors `presetBrushes.ts` 1:1).
+/// Native config for a built-in Natural Paint preset.
 pub(super) fn natural_preset(id: &str, fg: [f32; 3]) -> NativeBrushConfig {
-    let mut v = match id {
-        "impasto-bristle-oil" => preset_json(
-            id, 46.0, 0.35, 0.94, 1.0, 0.88, 0.05, 1.15, "bristle-ribbon",
-            bristle("filbert", 24, 0.56, 0.64, 1.0, 0.34, 0.44, 0.32),
-            "impasto_mix", 0.88, 0.96, 0.74,
-            natural(0.9, 0.88, 0.2, 0.54, 0.68, 0.52, 0.32, 0.0),
-            impasto(true, 0.86, 0.90, 0.50, 0.72, 225.0, 32.0),
-            "linen-canvas", 0.46, "compare", 0.85, 24.0,
-        ),
-        "wet-mixing-filbert" => preset_json(
-            id, 54.0, 0.38, 0.94, 1.0, 0.86, 0.045, 1.25, "bristle-ribbon",
-            bristle("filbert", 32, 0.36, 0.56, 1.15, 0.38, 0.3, 0.22),
-            "running_color", 0.76, 0.94, 0.85,
-            natural(0.95, 0.76, 0.14, 0.82, 0.4, 0.48, 0.24, 0.0),
-            impasto(true, 0.66, 0.72, 0.56, 0.60, 225.0, 34.0),
-            "linen-canvas", 0.36, "compare", 0.85, 20.0,
-        ),
-        "dry-bristle-rake" => preset_json(
-            id, 48.0, 0.42, 0.94, 1.0, 0.94, 0.05, 1.2, "bristle-ribbon",
-            bristle("rake", 34, 0.58, 0.84, 0.95, 0.28, 0.52, 0.14),
-            "blend", 0.9, 0.97, 0.72,
-            natural(0.86, 0.9, 0.26, 0.42, 0.68, 0.5, 0.34, 0.0),
-            impasto(true, 0.58, 0.86, 0.34, 0.64, 225.0, 36.0),
-            "linen-canvas", 0.38, "compare", 0.85, 26.0,
-        ),
-        "heavy-body-acrylic" => preset_json(
-            id, 42.0, 0.32, 0.95, 1.0, 0.92, 0.05, 1.1, "bristle-ribbon",
-            bristle("flat", 30, 0.38, 0.76, 0.9, 0.25, 0.3, 0.28),
-            "blend", 0.9, 0.96, 0.58,
-            natural(0.85, 0.9, 0.18, 0.45, 0.62, 0.45, 0.24, 0.0),
-            impasto(true, 0.62, 0.64, 0.34, 0.58, 225.0, 36.0),
-            "fine-cotton", 0.32, "compare", 0.85, 18.0,
-        ),
-        "palette-knife-impasto" => preset_json(
-            id, 56.0, 0.45, 0.96, 1.0, 0.98, 0.045, 1.35, "bristle-ribbon",
-            bristle("knife", 16, 0.05, 0.96, 0.65, 0.15, 0.18, 0.92),
-            "impasto_mix", 0.85, 0.98, 0.76,
-            natural(0.9, 0.85, 0.36, 0.68, 0.78, 0.58, 0.44, 0.0),
-            impasto(true, 0.92, 0.32, 0.68, 0.82, 225.0, 30.0),
-            "coarse-burlap", 0.44, "compare", 0.85, 26.0,
-        ),
-        // (palette knife also sets sharpCorners: true; applied below)
-        "velvet-gouache" => preset_json(
-            id, 38.0, 0.28, 0.94, 1.0, 0.86, 0.05, 1.0, "bristle-ribbon",
-            bristle("filbert", 34, 0.18, 0.48, 1.05, 0.32, 0.2, 0.08),
-            "blend", 0.88, 0.96, 0.55,
-            natural(0.88, 0.88, 0.14, 0.55, 0.35, 0.38, 0.18, 0.0),
-            impasto(true, 0.16, 0.22, 0.04, 0.25, 225.0, 42.0),
-            "gesso-board", 0.28, "multiply", 0.9, 16.0,
-        ),
-        "granulating-watercolor" => {
-            let mut v = preset_json(
-                id, 44.0, 0.22, 0.58, 0.72, 0.65, 0.055, 1.35, "bristle-ribbon",
-                bristle("round", 28, 0.14, 0.32, 1.35, 0.52, 0.22, 0.05),
-                "blend", 0.72, 0.65, 0.65,
-                natural(0.92, 0.72, 0.12, 0.68, 0.15, 0.45, 0.14, 0.76),
-                impasto(false, 0.0, 0.0, 0.0, 0.0, 225.0, 42.0),
-                "cold-press-watercolor", 0.56, "multiply", 0.95, 24.0,
-            );
-            v["wetEdge"] = json!(0.58);
-            v["wetEdgeRadius"] = json!(3.0);
-            v
-        }
-        "oil-bristle-blender" => preset_json(
-            id, 52.0, 0.35, 0.9, 1.0, 0.75, 0.05, 1.2, "bristle-ribbon",
-            bristle("fan", 32, 0.34, 0.62, 1.15, 0.42, 0.35, 0.14),
-            "smear", 0.0, 0.92, 0.85,
-            natural(0.92, 0.0, 0.0, 0.92, 0.45, 0.35, 0.22, 0.0),
-            impasto(true, 0.45, 0.68, 0.32, 0.48, 225.0, 36.0),
-            "linen-canvas", 0.3, "compare", 0.85, 0.0,
-        ),
-        "pastel-stick-canvas" => preset_json(
-            id, 32.0, 0.4, 0.92, 1.0, 0.88, 0.055, 1.85, "bristle-hybrid",
-            bristle("flat", 26, 0.22, 0.88, 0.7, 0.55, 0.48, 0.15),
-            "blend", 0.85, 0.92, 0.48,
-            natural(0.86, 0.85, 0.26, 0.4, 0.74, 0.72, 0.66, 0.0),
-            impasto(true, 0.38, 0.32, 0.14, 0.52, 315.0, 45.0),
-            "rough-pastel", 0.78, "compare", 0.95, 36.0,
-        ),
-        "wide-hog-flat-oil" => preset_json(
-            id, 56.0, 0.36, 0.95, 1.0, 0.92, 0.048, 1.2, "bristle-ribbon",
-            bristle("flat", 38, 0.44, 0.72, 0.95, 0.3, 0.36, 0.42),
-            "impasto_mix", 0.84, 0.96, 0.72,
-            natural(0.92, 0.84, 0.24, 0.62, 0.64, 0.54, 0.38, 0.0),
-            impasto(true, 0.74, 0.8, 0.44, 0.66, 225.0, 34.0),
-            "linen-canvas", 0.42, "compare", 0.86, 24.0,
-        ),
-        "splayed-fan-foliage" => preset_json(
-            id, 64.0, 0.4, 0.92, 1.0, 0.9, 0.05, 1.35, "bristle-ribbon",
-            bristle("fan", 36, 0.64, 0.78, 1.25, 0.56, 0.58, 0.16),
-            "blend", 0.82, 0.94, 0.64,
-            natural(0.88, 0.82, 0.3, 0.46, 0.58, 0.48, 0.48, 0.0),
-            impasto(true, 0.48, 0.78, 0.28, 0.56, 225.0, 36.0),
-            "coarse-burlap", 0.46, "compare", 0.85, 26.0,
-        ),
-        "sumi-ink-wash-natural" => {
-            let mut v = preset_json(
-                id, 40.0, 0.18, 0.82, 0.9, 0.76, 0.05, 1.4, "bristle-ribbon",
-                bristle("round", 26, 0.32, 0.42, 1.4, 0.48, 0.36, 0.08),
-                "blend", 0.78, 0.86, 0.68,
-                natural(0.9, 0.78, 0.34, 0.72, 0.18, 0.62, 0.42, 0.58),
-                impasto(false, 0.0, 0.0, 0.0, 0.0, 225.0, 42.0),
-                "cold-press-watercolor", 0.5, "multiply", 0.92, 24.0,
-            );
-            v["wetEdge"] = json!(0.48);
-            v["wetEdgeRadius"] = json!(2.5);
-            v
-        }
-        "matte-casein-tempera" => preset_json(
-            id, 42.0, 0.3, 0.94, 1.0, 0.88, 0.05, 1.1, "bristle-hybrid",
-            bristle("filbert", 30, 0.28, 0.62, 0.95, 0.28, 0.32, 0.14),
-            "blend", 0.86, 0.96, 0.52,
-            natural(0.92, 0.86, 0.22, 0.48, 0.52, 0.46, 0.36, 0.0),
-            impasto(true, 0.24, 0.36, 0.02, 0.34, 225.0, 42.0),
-            "gesso-board", 0.36, "compare", 0.9, 20.0,
-        ),
-        "gilded-trowel-knife" => {
-            let mut v = preset_json(
-                id, 46.0, 0.34, 0.96, 1.0, 0.98, 0.045, 1.25, "bristle-hybrid",
-                bristle("custom", 14, 0.06, 0.95, 0.62, 0.12, 0.16, 0.88),
-                "impasto_mix", 0.88, 0.98, 0.68,
-                natural(0.90, 0.88, 0.28, 0.58, 0.76, 0.55, 0.34, 0.0),
-                impasto(true, 0.86, 0.26, 0.74, 0.82, 225.0, 32.0),
-                "linen-canvas", 0.34, "compare", 0.85, 22.0,
-            );
-            v["sharpCorners"] = json!(true);
-            v["customTipAngleDynamics"] = json!("direction");
-            v["tipKey"] = json!("tip:gilded-trowel-knife-256");
-            v
-        }
-        other => panic!("unknown natural paint preset {other}"),
-    };
-    if id == "palette-knife-impasto" {
-        v["sharpCorners"] = json!(true);
-    }
+    let mut presets: Value = serde_json::from_str(NATURAL_PAINT_PRESETS_JSON).expect("preset file is JSON");
+    let mut v = presets[id].take();
+    assert!(v.is_object(), "unknown natural paint preset {id}");
     v["fgColor"] = json!(fg);
     serde_json::from_value(v).expect("natural paint preset deserializes into NativeBrushConfig")
 }
@@ -391,13 +185,17 @@ fn test_np_every_builtin_preset_paints_solid_textured_strokes() {
         let mut doc = make_doc(&format!("np-preset-{id}"), 512, 256);
         let lid = doc.layers[0].meta.id.clone();
         let fg = [0.10, 0.30, 0.70];
-        if *id == "oil-bristle-blender" {
+        let brush = natural_preset(id, fg);
+        if !brush.natural_paint.as_ref().is_some_and(|n| n.enabled) {
+            continue; // the watercolor is a wash of the stamp engine
+        }
+        let is_blender = brush.amount_of_paint < 0.05;
+        if is_blender {
             // Blender carries no paint: give it wet paint to pull
             let base = natural_preset("impasto-bristle-oil", [0.85, 0.15, 0.12]);
             let pts = tablet_stroke(|t| (60.0 + t * 260.0, 128.0), 3.0, 0.9, 0.85, base.size);
             paint_stroke(&mut renderer, &mut doc, &lid, &base, &pts, 900);
         }
-        let brush = natural_preset(id, fg);
         let size = brush.size;
         let pts = tablet_stroke(|t| (60.0 + t * 390.0, 128.0), 3.0, 0.9, 0.85, size);
         let caps = paint_stroke(&mut renderer, &mut doc, &lid, &brush, &pts, 1000 + i as u32);
@@ -412,17 +210,15 @@ fn test_np_every_builtin_preset_paints_solid_textured_strokes() {
         } else {
             assert!(h < 1e-3, "{id}: non-impasto presets must not write relief (mean h {h:.4})");
         }
-        if *id != "oil-bristle-blender" {
+        if !is_blender {
             let opaque = matches!(
                 *id,
                 "impasto-bristle-oil"
                     | "heavy-body-acrylic"
                     | "palette-knife-impasto"
-                    | "wide-hog-flat-oil"
                     | "velvet-gouache"
-                    | "matte-casein-tempera"
+                    | "smooth-thick-paint"
                     | "wet-mixing-filbert"
-                    | "gilded-trowel-knife"
             );
             if opaque {
                 assert!(cov > 0.85, "{id}: opaque body paint must cover the canvas (coverage {cov:.3})");
@@ -652,8 +448,8 @@ fn test_np_visual_preset_scenes() {
                 [0.88, 0.70, 0.22],
             ];
             for (i, id) in NATURAL_PAINT_PRESET_IDS.iter().enumerate() {
-                let y = 60.0 + i as f64 * 102.0;
-                let b = natural_preset(id, colors[i]);
+                let y = 60.0 + i as f64 * 80.0;
+                let b = natural_preset(id, colors[i % colors.len()]);
                 let size = b.size;
                 let pts = tablet_stroke(
                     |t| (60.0 + t * 960.0, y + (t * std::f64::consts::PI * 2.0).sin() * 10.0),

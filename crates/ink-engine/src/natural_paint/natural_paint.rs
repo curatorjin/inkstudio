@@ -14,8 +14,10 @@
 //! - Pass 3 (`cs_color_mix_pickup` + `cs_color_mix_stamp`): Zero-readback GPU 16×16 oriented
 //!   `SpatialTipMixer` for non-bristle CSP `colorMixing` / blender / blur brushes.
 
+use crate::gpu_texture::EngineTextures;
 use crate::brush::shaders::{
     ANALYTICAL_ELLIPSE_SDF_WGSL, DUAL_BRUSH_COMBINE_WGSL, OKLAB_WET_EDGE_WGSL, PAPER_GRAIN_WGSL,
+    COLOR_STREAKS_WGSL, TIP_SAMPLE_WGSL,
 };
 use crate::brush::{
     evaluate_csp_sensor, CompiledSensorLuts, DabPaintTelemetry, DualBrushCompositeMode,
@@ -110,13 +112,13 @@ struct PickupUniforms {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct RasterTileUniforms {
-    /// `[tile_origin_x, tile_origin_y, tile_slot_f, 0.0]`
+    /// `[tile_origin_x, tile_origin_y, tile_slot_f, bristle_count]`
     tile_info: [f32; 4],
     /// `[dry_brush, granulation, penetration_curve, grain_strength]`
     surface0: [f32; 4],
     /// `[paper_scale, paper_rot_rad, dual_grain_depth, brush_size]`
     surface1: [f32; 4],
-    /// `[impasto_depth, bristle_relief, edge_ridge, hardness]`
+    /// `[impasto_depth, bristle_relief, edge_ridge (oil stamp: groove depth), hardness]`
     impasto0: [f32; 4],
     /// `[grain_mode_u, impasto_enabled_u, alpha_lock_u, mixing_mode_u]`
     flags0: [u32; 4],
@@ -124,18 +126,20 @@ struct RasterTileUniforms {
     flags1: [u32; 4],
     /// `[blur_strength, pigment_strength, anti_alias_f, opacity_cap]`
     extra: [f32; 4],
-    /// `[sel_slot_f (-2=none, -1=default, >=0=tile slot), sel_default_f, 0.0, 0.0]`
+    /// `[sel_slot_f (-2=none, -1=default, >=0=tile slot), sel_default_f, color_streak_pattern, bristle_length]`
     sel_info: [f32; 4],
     /// `[x0, y0, x1, y1]` — tight tile-local clipped pixel sub-rect in `[0..256]`
     rect: [u32; 4],
-    /// `[bin_start, bin_count, track_cov_u, 0]` — per-tile binned capsule slice
+    /// `[bin_start, bin_count, track_cov_u, color_streak_amounts]` — per-tile binned capsule slice
     bin_info: [u32; 4],
     /// `[contrast_factor, brightness_norm, inverted_f, rand_cos]`
     paper_fx: [f32; 4],
-    /// `[stroke_off_x, stroke_off_y, rand_sin, 0.0]`
+    /// `[stroke_off_x, stroke_off_y, rand_sin, bristle_body]`
     paper_off: [f32; 4],
     /// Packed 8-neighbor tile slots `(slot + 1) as u16` for seamless cross-tile `use_blur`
     blur_nb: [u32; 4],
+    /// `[hair_detail, streaks, hairs per half brush width, hair width in px]`
+    hair: [f32; 4],
 }
 
 #[repr(C)]
@@ -207,9 +211,10 @@ struct ColorMixTileUniforms {
     flags1: [u32; 4],
     /// `[is_color_tip_u, is_dual_tone_tip_u, tip_layer_count_u, track_cov_u]`
     flags2: [u32; 4],
-    /// `[dual_enabled_i, dual_slot_i, dual_mode_i, mixing_mode_i]`
+    /// `[dual_kind_i (0 off, 1 opacity, 2 color), dual_slot_i, dual_mode_i, mixing_mode_i]`
     dual_info: [i32; 4],
-    /// `[step_norm, 0.0, 0.0, 0.0]` — spacing-normalized deposition factor (`1.0` at ref spacing 0.25)
+    /// `[step_norm, dry_media, csp_rules, 0.0]`; step_norm is the spacing-normalized deposition factor
+    /// (`1.0` at ref spacing 0.25)
     step_info: [f32; 4],
     /// Packed 8-neighbor tile slots `(slot + 1) as u16` for seamless cross-tile `use_blur`
     blur_nb: [u32; 4],
@@ -560,6 +565,7 @@ fn cs_update_bristle_load(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
 
         // Effective squeezed load under stylus pressure
+        let is_oil_stamp = ((flags_bits & 8u) != 0u);
         let squeezed_load = select(
             clamp(cur_load * (1.0 - charge_p * 0.32 + charge_p * 0.62 * pressure), 0.0, 1.0),
             carry_a,
@@ -596,7 +602,25 @@ fn cs_update_bristle_load(@builtin(global_invocation_id) gid: vec3<u32>) {{
         out_cap.rgba0 = vec4<f32>(start_rgb, eff_a0);
         out_cap.rgba1 = vec4<f32>(cur_rgb, eff_a1);
         out_cap.load_h = vec4<f32>(eff_load0, eff_load1, h0, h1);
-        out_cap.cap_meta = vec4<f32>(wetness, u.fg_pigment.w, u.extra.x, length_f);
+        // Where a pixel sits across the brush: x*dx + y*dy + z, from -1 to 1.
+        let half_w = max(f32(flags_bits >> 6u) * 0.125, 0.5);
+        let side = select(1.0, -1.0, (flags_bits & 16u) != 0u) / half_w;
+        out_cap.cap_meta = vec4<f32>(
+            -sin(cap.motion.w) * side,
+            cos(cap.motion.w) * side,
+            cap.strand.y * sign(side),
+            length_f,
+        );
+        if (is_oil_stamp) {{
+            // The dab already carries its own pressure: the paint only thins it as it runs out.
+            // It never runs out completely, or long strokes would end up painting nothing.
+            let left = select(clamp(cur_load / max(init_load, 0.05), 0.35, 1.0), carry_a, is_pure_blender);
+            out_cap.rgba0 = vec4<f32>(cur_rgb, cap.phys.x * blender_gate);
+            out_cap.rgba1 = vec4<f32>(cur_rgb, cap.geom.w * sqrt(left) * blender_gate);
+            out_cap.load_h = vec4<f32>(left, left, 0.0, (0.35 + 0.65 * left) * (0.55 + 0.45 * pressure));
+            // A blender has no paint of its own to show between the picked up colors.
+            out_cap.cap_meta = vec4<f32>(select(fg, cur_rgb, is_pure_blender), length_f);
+        }}
         capsules_out[i] = out_cap;
     }}
 
@@ -636,6 +660,7 @@ struct RasterTileUniforms {{
     paper_fx: vec4<f32>,
     paper_off: vec4<f32>,
     blur_nb: vec4<u32>,
+    hair: vec4<f32>,
 }};
 
 struct RasterTileBatch {{
@@ -743,6 +768,12 @@ fn evaluate_tooth_contact(
     avail: f32,
     grain_depth: f32,
     dry_brush: f32,
+    // Fine hairs (`hair` = how many of them, `h_hair` = the paint on this one) reach between the
+    // threads: the canvas shows as soft broken streaks instead of a hard dot screen.
+    hair: f32,
+    h_hair: f32,
+    // Thin paint a closed brush body still leaves between the threads.
+    film: f32,
 ) -> f32 {{
     let a = clamp(avail, 0.0, 1.0);
     let starve = 1.0 - a;
@@ -763,8 +794,8 @@ fn evaluate_tooth_contact(
     }}
     // Threshold rises toward the weave peaks as the brush dries out
     let cutoff = dryness * 0.96 - 0.08;
-    let soft = 0.12 + (1.0 - dryness) * 0.12;
-    let caught = smoothstep(cutoff - soft, cutoff + soft, h_canvas);
+    let soft = 0.12 + (1.0 - dryness) * 0.12 + hair * 0.16 + film * 0.12;
+    let caught = max(smoothstep(cutoff - soft, cutoff + soft, h_canvas + (h_hair - 0.5) * hair * 0.55), film * a);
     return mix(1.0, caught, clamp(dryness * 2.15, 0.0, 1.0));
 }}
 
@@ -791,6 +822,120 @@ fn np_vnoise1(x: f32) -> f32 {{
     let f = x - i;
     let w = f * f * (3.0 - 2.0 * f);
     return mix(np_hash11(i), np_hash11(i + 1.0), w);
+}}
+
+{TIP_SAMPLE_WGSL}
+
+{COLOR_STREAKS_WGSL}
+
+// Smooth value noise of one bristle lane that changes slowly along the stroke.
+fn np_lane_noise(lane: f32, along: f32, seed: f32) -> f32 {{
+    let row = floor(lane);
+    let f = lane - row;
+    let w = f * f * (3.0 - 2.0 * f);
+    let a = np_vnoise1(along + np_hash11(row * 57.0 + seed) * 4096.0);
+    let b = np_vnoise1(along + np_hash11((row + 1.0) * 57.0 + seed) * 4096.0);
+    return mix(a, b, w);
+}}
+
+struct OilStampHit {{
+    // Paint this dab lays on the pixel, before the opacity ceiling.
+    alpha: f32,
+    // Paint thickness it leaves behind.
+    height: f32,
+    // Share of the opacity the bristles over this pixel reach: dry ones leave the canvas showing.
+    cover: f32,
+    rgb: vec3<f32>,
+}};
+
+// One dab of the brush tip as oil paint, see `GpuBristleCapsule::oil_stamp` for the fields.
+fn eval_oil_stamp(u: RasterTileUniforms, cap: ResolvedCapsule, doc_pos: vec2<f32>) -> OilStampHit {{
+    var hit: OilStampHit;
+    let flags = u32(cap.strand.w + 0.5);
+    let r = cap.geom.x;
+    let hw = max(abs(cap.strand.y) * r, 0.25);
+    let half_size = vec2<f32>(hw, max(sqrt(max(r * r - hw * hw, 0.0)), 0.25));
+    let off = doc_pos - cap.p0_p1.zw;
+    let ca = cos(cap.motion.w);
+    let sa = sin(cap.motion.w);
+    var unit = vec2<f32>(off.x * ca + off.y * sa, off.y * ca - off.x * sa) / half_size;
+    if (cap.strand.y < 0.0) {{
+        unit.y = -unit.y;
+    }}
+    var tip_a = tip_edge_coverage(unit, half_size, false);
+    if (tip_a <= 0.0) {{
+        return hit;
+    }}
+    if (u.flags1.z != 0u) {{
+        let flip = vec2<f32>(
+            select(1.0, -1.0, (flags & 16u) != 0u),
+            select(1.0, -1.0, (flags & 32u) != 0u),
+        );
+        let layer = i32(min((flags >> 6u) & 255u, textureNumLayers(tip_array) - 1u));
+        let tex = sample_tip_filtered(
+            tip_array,
+            surface_sampler,
+            unit * flip * 0.5 + 0.5,
+            layer,
+            vec2<f32>(textureDimensions(tip_array, 0)),
+            max(half_size * 2.0, vec2<f32>(0.5)),
+        );
+        tip_a *= select(tex.a, tex.r, u.flags1.z >= 2u);
+    }} else {{
+        let core = clamp(u.impasto0.w, 0.0, 0.95);
+        tip_a *= 1.0 - smoothstep(core, 1.0, length(unit));
+    }}
+    hit.alpha = tip_a * cap.rgba1.a;
+    if (hit.alpha <= 0.001) {{
+        return hit;
+    }}
+
+    // Bristles stay at their place across the brush, so they comb grooves along the stroke.
+    let seg = cap.p0_p1.zw - cap.p0_p1.xy;
+    let dir = seg / max(length(seg), 1e-4);
+    let across = vec2<f32>(-dir.y, dir.x);
+    let reach = abs(dot(across, vec2<f32>(ca, sa))) * half_size.x
+        + abs(dot(across, vec2<f32>(-sa, ca))) * half_size.y;
+    let v = dot(off, across) / max(reach, 0.5);
+    let along = cap.motion.y / max(u.sel_info.w, 4.0);
+    let lanes = v * max(u.tile_info.w, 4.0);
+    let tufts = np_lane_noise(lanes * 0.22 + 300.0, along * 0.6, 11.0);
+    let hairs = np_lane_noise(lanes * 0.75 + 900.0, along, 47.0);
+    let comb = tufts * 0.55 + hairs * 0.45;
+
+    hit.height = (0.25 + 0.75 * tip_a) * max(1.0 + (comb * 1.6 - 0.9) * 1.8 * u.impasto0.z, 0.05);
+    // Where the brush was set down the paint is crumbly: nothing has combed it yet.
+    let set_down = 1.0 - smoothstep(0.0, u.surface1.w * 0.4, cap.motion.y);
+    if (set_down > 0.0) {{
+        hit.height += (np_lane_noise(lanes * 0.6 + 2500.0, dot(doc_pos, dir) * 0.4, 83.0) - 0.4) * set_down * 0.5;
+    }}
+    hit.height = max(hit.height, 0.0) * cap.load_h.w * u.impasto0.y;
+
+    let dry = clamp(u.surface0.x, 0.0, 1.0);
+    hit.cover = 1.0;
+    if (dry > 0.005) {{
+        let wet = np_lane_noise(lanes * 0.4 + 1700.0, along * 0.25, 29.0) + hairs * 0.25;
+        let patches = np_lane_noise(lanes + 3100.0, dot(doc_pos, dir) * 0.12, 61.0);
+        let least = 0.1 + 0.45 * patches;
+        hit.cover = mix(1.0, mix(least, 1.0, smoothstep(dry - 0.15, dry + 0.35, wet)), min(dry * 3.0, 1.0));
+    }}
+
+    // Wet paint picked up from the canvas sits in some bristles more than in others.
+    let picked = clamp(hairs * 1.6 - 0.15, 0.0, 1.0);
+    hit.rgb = mix_pigments_srgb(cap.cap_meta.rgb, cap.rgba1.rgb, picked, clamp(u.extra.y, 0.0, 1.0));
+    if (u.bin_info.w != 0u) {{
+        let position = streak_position(
+            off,
+            half_size,
+            atan2(dir.y, dir.x),
+            1.0 + cap.motion.y / max(u.surface1.w * 0.5, 0.25),
+            u32(u.sel_info.z + 0.5),
+        );
+        // Wet paint evens the streaks out.
+        let streaked = apply_color_streaks(hit.rgb, position, u.bin_info.w, u.paper_off.xy / 512.0);
+        hit.rgb = mix(hit.rgb, streaked, 0.4);
+    }}
+    return hit;
 }}
 
 fn np_unpack_blur_nb(nb: vec4<u32>, ox: i32, oy: i32, center_slot: i32) -> i32 {{
@@ -936,13 +1081,21 @@ fn cs_raster_natural_paint(
     let pigment_str = clamp(u.extra.y, 0.0, 1.0);
 
     let half_brush_w = max(2.0, u.surface1.w * 0.5);
-    let self_pass_window = max(14.0, half_brush_w * 0.90);
+    // Hairy brushes cover each pass anew, so a bend must not count as crossing itself.
+    let self_pass_window = max(14.0, half_brush_w * select(0.90, 2.0, max(u.hair.x, u.paper_off.w) > 0.005));
     // Anti-aliased strand edge width in px (softer brushes -> softer bristle edges)
     let edge_soft = clamp(1.05 + (1.0 - hardness) * 1.1, 1.0, 2.4);
     // Bristle crest width relative to the strand's coverage radius: narrow crests carve visible
     // parallel grooves between neighboring bristles while coverage stays solid.
     let crest_frac = clamp(0.94 - bristle_relief * 0.26, 0.62, 0.94);
     let inv_crest = 1.0 / crest_frac;
+
+    let hair_detail = clamp(u.hair.x, 0.0, 1.0);
+    let streaks = clamp(u.hair.y, 0.0, 1.0);
+    let body = clamp(u.paper_off.w, 0.0, 1.0);
+    let has_hair = max(max(hair_detail, streaks), body) > 0.005;
+    // Long bristles hold a hair's line for longer.
+    let hair_run = u.hair.w * clamp(u.sel_info.w / max(u.surface1.w, 1.0), 0.2, 3.0);
 
     var has_static_h = false;
     var static_h_canvas = 0.5;
@@ -1000,6 +1153,45 @@ fn cs_raster_natural_paint(
             continue;
         }}
 
+        if ((u32(cap.strand.w + 0.5) & 8u) != 0u) {{
+            let hit = eval_oil_stamp(u, cap, doc_pos);
+            var dab_a = hit.alpha * sel_a;
+            if (dab_a <= 0.001) {{
+                continue;
+            }}
+            if (grain_depth > 0.005) {{
+                if (!has_static_h) {{
+                    static_h_canvas = sample_surface_height(u, doc_pos, cap.motion.y, 0.0, half_brush_w, 1.0, 0.0);
+                    has_static_h = true;
+                }}
+                let avail = clamp((0.28 + 0.72 * cap.geom.z) * sqrt(cap.load_h.y) * 1.12, 0.0, 1.0);
+                dab_a *= evaluate_tooth_contact(static_h_canvas, avail, grain_depth, 0.0, 0.0, 0.5, 0.0);
+            }}
+            did_paint_hit = true;
+            if (use_blur) {{
+                max_blur_f = max(max_blur_f, clamp(blur_str * dab_a * 0.55, 0.0, 0.85));
+            }}
+            let ceiling = clamp(cap.rgba0.a * u.extra.w * hit.cover, 0.0, 1.0);
+            let target_a = min(ceiling, stroke_a + dab_a * (1.0 - stroke_a));
+            if (target_a > stroke_a) {{
+                let inc_a = clamp((target_a - stroke_a) / max(0.001, 1.0 - stroke_a), 0.0, 1.0);
+                cur_col = composite_pigment_over(cur_col, vec4<f32>(hit.rgb, inc_a), pigment_str * 0.5);
+                stroke_a = target_a;
+            }}
+            // The last dab over a pixel decides its color and relief: its trailing edge combs what
+            // the dabs before it have left.
+            let own = dab_a * smoothstep(0.6, 1.0, stroke_a);
+            if (own > 0.002) {{
+                cur_col = vec4<f32>(mix_pigments_srgb(cur_col.rgb, hit.rgb, own, pigment_str), cur_col.a);
+            }}
+            if (impasto_enabled) {{
+                cur_h = mix(cur_h, hit.height * hit.cover, dab_a * 0.4);
+            }}
+            last_arc_u = cap.motion.y;
+            last_bristle = 0;
+            continue;
+        }}
+
         let ab = p1 - p0;
         let ab2 = dot(ab, ab);
         var t = 0.0;
@@ -1025,7 +1217,8 @@ fn cs_raster_natural_paint(
         let is_same_bristle = is_same_pass && (!is_underbed) && (last_bristle == bristle_idx);
 
         // Skip exact duplicate trailing endcap of the same continuous bristle
-        if (is_same_bristle && t <= 0.0001) {{
+        // (in a closed body it fills the wedge between two segments of a bend)
+        if (is_same_bristle && t <= 0.0001 && body <= 0.005) {{
             continue;
         }}
 
@@ -1042,7 +1235,8 @@ fn cs_raster_natural_paint(
         var avail_scale = 1.0;
         if (is_underbed) {{
             // Cohesive paint body: flat plateau with a soft shoulder
-            let flank_t = clamp((norm_d - 0.55) / 0.45, 0.0, 1.0);
+            let core = mix(0.55, 0.60 + 0.28 * hardness, body);
+            let flank_t = clamp((norm_d - core) / (1.0 - core), 0.0, 1.0);
             let core_env = 1.0 - flank_t * flank_t * (3.0 - 2.0 * flank_t);
             base_alpha = interp_a * core_env;
             crest = core_env;
@@ -1061,7 +1255,10 @@ fn cs_raster_natural_paint(
                     let rel = (doc_pos - p0) / max(rad, 1.0);
                     let rot_rel = vec2<f32>(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
                     let tip_uv = rot_rel * 0.5 + vec2<f32>(0.5);
-                    if (tip_uv.x < 0.0 || tip_uv.x > 1.0 || tip_uv.y < 0.0 || tip_uv.y > 1.0) {{
+                    // Anti-aliased tip border (the capsule itself only rounds its two end caps)
+                    let tip_in_px = (vec2<f32>(1.0) - abs(rot_rel)) * max(rad, 1.0);
+                    let tip_edge = clamp(tip_in_px + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+                    if (tip_edge.x * tip_edge.y <= 0.0) {{
                         continue;
                     }}
                     let tdims = max(vec2<f32>(textureDimensions(tip_array, 0)), vec2<f32>(1.0));
@@ -1070,7 +1267,7 @@ fn cs_raster_natural_paint(
                     let tip_lod = max(0.0, log2(max(tdims.x, tdims.y) / max(rad * 2.0, 1.0)));
                     let tip_tex = textureSampleLevel(tip_array, surface_sampler, tip_uv_c, 0, tip_lod);
                     let tip_a = select(tip_tex.a, tip_tex.r, u.flags1.z >= 2u);
-                    base_alpha = base_alpha * tip_a;
+                    base_alpha = base_alpha * tip_a * tip_edge.x * tip_edge.y;
                 }} else {{
                     base_alpha = base_alpha * (1.0 - smoothstep(0.35, 1.0, norm_d));
                 }}
@@ -1084,7 +1281,80 @@ fn cs_raster_natural_paint(
             crest = c1 * (0.55 + 0.45 * c1);
         }}
 
-        base_alpha = base_alpha * sel_a;
+        // Hairs keep their place across the brush, so their grooves and streaks run along the stroke
+        // through every tuft and the paint body below.
+        var hair_h = 0.5;
+        var tone = 0.0;
+        var film_cap = 1.0;
+        var body_shape = 1.0;
+        if (has_hair && !is_hybrid) {{
+            let is_knife = (flags_bits & 4u) != 0u;
+            let across = dot(diff, cap.cap_meta.xy) + cap.cap_meta.z;
+            let lane = across * u.hair.z;
+            let fine = np_lane_noise(lane + 700.0, arc_u / (hair_run * 38.0), 3.0);
+            let tuft = np_lane_noise(lane * 0.27 + 1900.0, arc_u / (hair_run * 95.0), 19.0);
+            hair_h = smoothstep(0.12, 0.88, mix(fine * 0.62 + tuft * 0.38, tuft, select(0.0, 0.85, is_knife)));
+            let relief = hair_detail * select(1.0, 0.22, is_knife);
+            if (is_underbed) {{
+                crest = crest * mix(1.0, 0.45 + 0.85 * hair_h, relief);
+            }} else {{
+                crest = mix(crest, sqrt(max(crest, 0.0)) * (0.22 + 0.98 * hair_h), relief * 0.85);
+                base_alpha *= 1.0 - relief * smoothstep(0.35, 1.0, norm_d) * (1.0 - hair_h) * 0.9;
+            }}
+            tone = (tuft * 0.6 + fine * 0.4 - 0.5) * 2.0 * streaks;
+            let film = smoothstep(0.12, 0.80 + 0.20 * streaks, load * avail_scale * (0.12 + 0.88 * pressure));
+            film_cap = 1.0 - streaks * (1.0 - film) * (0.30 + 0.70 * (1.0 - hair_h)) * 0.92;
+            // Distance from the tuft's line only: the round joints of its segments must not show.
+            let lat = select(norm_d, abs(ab.x * diff.y - ab.y * diff.x) / (sqrt(max(ab2, 1e-6)) * rad), ab2 > 1e-6);
+            if (!is_underbed && !is_knife) {{
+                // A tuft pressed on the canvas squeezes its paint out to both sides.
+                base_alpha *= 1.0 - (1.0 - body) * streaks * (1.0 - smoothstep(0.0, 0.62, lat)) * (0.62 - 0.45 * film);
+            }}
+            if (body > 0.005) {{
+                // Round joints outwards, or every segment of a bend leaves a tooth on the rim.
+                let side = across - cap.cap_meta.z;
+                let out_px = length(diff) * length(cap.cap_meta.xy);
+                let off = select(abs(across), abs(cap.cap_meta.z) + out_px, side * cap.cap_meta.z > 0.0);
+                // The body starts and ends as uneven as its hairs, or round where it is smooth.
+                let tip_hair = np_lane_noise(lane * 0.8 + 3300.0, 0.0, 41.0) * 0.7
+                    + np_lane_noise(lane * 0.21 + 4100.0, 0.0, 43.0) * 0.3;
+                let round_tip = 1.0 - sqrt(max(1.0 - min(off * off, 1.0), 0.0));
+                let bw = half_brush_w;
+                let tip_soft = bw * mix(0.40, 0.14, hardness) + 1.0;
+                let start = bw * mix(round_tip * 1.1, tip_hair * 0.95, hair_detail);
+                var tip_a = smoothstep(start, start + tip_soft, arc_u);
+                if (t >= 1.0 && ab2 > 1e-6) {{
+                    let past = dot(doc_pos - p1, ab) / sqrt(ab2);
+                    let reach = 2.0 + bw * 0.34 * mix(1.0 - round_tip, 1.0 - tip_hair, hair_detail);
+                    tip_a *= 1.0 - smoothstep(reach * 0.55, reach + 1.0, past);
+                }}
+                let rim = clamp(u.impasto0.z, 0.0, 1.0);
+                // Hairs of uneven length fray the edge of the body, soft brushes blur it.
+                let edge = 1.02 - hair_detail * (1.0 - hair_h) * 0.30;
+                let edge_a = 1.0 - smoothstep(edge - mix(0.42, 0.07, hardness), edge, off);
+                // As a ceiling, or the many steps of a stroke would add a soft edge up to a hard one.
+                film_cap *= mix(1.0, edge_a * tip_a, smoothstep(0.0, 0.35, body));
+                if (!is_underbed) {{
+                    base_alpha *= 1.0 - body * 0.8 * smoothstep(0.25, 1.0, lat);
+                }}
+                // Pressed-out paint piles up along the rim and leaves the middle thin.
+                film_cap *= 1.0 - body * streaks * rim * (1.0 - smoothstep(0.40, 0.80, off)) * (1.0 - hair_h) * 0.55;
+                let rail = smoothstep(0.58, 0.86, off) * rim;
+                let blob = u.surface1.w * 0.34;
+                let lumps = np_lane_noise(across * 2.3 + 5300.0, arc_u / blob, 71.0) * 0.6
+                    + np_lane_noise(across * 5.7 + 6100.0, arc_u / (blob * 0.55), 89.0) * 0.28
+                    + np_lane_noise(across * 13.0 + 7100.0, arc_u / (blob * 0.4), 97.0) * 0.12 - 0.5;
+                let dome = sqrt(clamp(1.0 - smoothstep(0.80, 1.04, off), 0.0, 1.0));
+                body_shape = max(0.55 + (hair_h - 0.5) * hair_detail * 0.95 + rail * 0.85
+                    + lumps * (1.0 - hair_detail) * 1.1, 0.05) * dome;
+                // The rounded end of a segment lies lower than the next one, or it leaves a stitch.
+                let seg = sqrt(max(ab2, 1e-6));
+                let beyond = max(dot(doc_pos - p1, ab), dot(p0 - doc_pos, ab)) / seg;
+                body_shape *= 1.0 - 0.45 * smoothstep(0.0, 2.5, beyond);
+            }}
+        }}
+
+        base_alpha = min(base_alpha, film_cap) * sel_a;
         if (base_alpha <= 0.002) {{
             continue;
         }}
@@ -1101,11 +1371,11 @@ fn cs_raster_natural_paint(
             clump = 0.76 + 0.34 * n1 + 0.10 * (n2 - 0.5);
         }}
 
-        let max_local_h = select(
+        let max_local_h = mix(select(
             raw_h * (0.16 + 0.84 * crest) * clump,
             raw_h * (0.30 + 0.70 * crest),
             is_underbed
-        );
+        ), raw_h * body_shape, body);
 
         // Conservative early-outs (already fully covered & sculpted by this same pass)
         // (Only this pass's fresh film counts against the ridge; the retained old relief does not.)
@@ -1151,11 +1421,23 @@ fn cs_raster_natural_paint(
                 0.0,
                 1.0,
             );
-            tooth_contact = evaluate_tooth_contact(h_canvas, avail, grain_depth, dry_brush);
+            var h_tooth = h_canvas;
+            if (has_hair && u.flags1.x != 0u) {{
+                // Threads of real cloth are uneven: some stand higher, for a few stitches.
+                let cloth = doc_pos / u.surface1.x;
+                h_tooth = 0.5 + (h_canvas - 0.5) * 0.72
+                    + (np_lane_noise(cloth.x * 0.31, cloth.y * 0.055, 131.0) - 0.5) * 0.55
+                    + (np_lane_noise(cloth.y * 0.29, cloth.x * 0.07, 137.0) - 0.5) * 0.25;
+            }}
+            tooth_contact = evaluate_tooth_contact(
+                h_tooth, avail, grain_depth, dry_brush, hair_detail, hair_h, body * 0.75 * film_cap,
+            );
         }}
 
         var src_a = base_alpha * tooth_contact;
         var sr_rgb = mix(cap.rgba0.rgb, cap.rgba1.rgb, t);
+        // Thicker paint is deeper in color, not blacker.
+        sr_rgb = select(pow(max(sr_rgb, vec3<f32>(1e-4)), vec3<f32>(1.0 - tone * 0.62)) * (1.0 + tone * 0.10), mix(sr_rgb, vec3<f32>(1.0), tone * 0.26), tone > 0.0);
         // Watercolor granulation: pigment settles into recessed paper valleys and drains off peaks
         if (granulation > 0.005) {{
             // Pigment settles over the paper's dome/valley structure, not its per-texel fiber
@@ -1204,7 +1486,8 @@ fn cs_raster_natural_paint(
             let deposit_a = min(1.0, src_a);
             let km = pigment_str * (0.35 + 0.65 * (1.0 - deposit_a));
             cur_col = composite_pigment_over(cur_col, vec4<f32>(sr_rgb, deposit_a), km);
-            stroke_a = min(1.0, stroke_a + deposit_a * (1.0 - stroke_a));
+            // Hairy brushes cover each pass anew, otherwise only the first touch of a crossing shows.
+            stroke_a = select(min(1.0, stroke_a + deposit_a * (1.0 - stroke_a)), deposit_a, has_hair);
             pass_base_h = cur_h;
             if (impasto_enabled) {{
                 if (mode == 2u) {{
@@ -1222,7 +1505,7 @@ fn cs_raster_natural_paint(
             // re-crossing its own track only extends coverage, never double-deposits)
             // Neighboring bristles of one pass close the body (the brush opacity still caps it)
             let overlap_gain = select(0.85, 0.0, is_same_bristle);
-            let opacity_cap = max(src_a, clamp(u.extra.w, 0.01, 1.0));
+            let opacity_cap = max(src_a, clamp(u.extra.w, 0.01, 1.0) * film_cap * mix(1.0, tooth_contact, body));
             let target_a = min(opacity_cap, max(src_a, stroke_a + src_a * (1.0 - stroke_a) * overlap_gain));
             let a_before = stroke_a;
             if (target_a > stroke_a + 1e-4) {{
@@ -1607,6 +1890,8 @@ fn build_color_mix_stamp_wgsl() -> String {
 
 {ANALYTICAL_ELLIPSE_SDF_WGSL}
 
+{TIP_SAMPLE_WGSL}
+
 {DUAL_BRUSH_COMBINE_WGSL}
 
 struct SpatialTipCell {{
@@ -1816,7 +2101,7 @@ fn cs_color_mix_stamp(
         let aa_level = u.flags0.w;
         let inside = select(
             abs(local.x) <= safe_half.x + 2.5 && abs(local.y) <= safe_half.y + 2.5,
-            abs(norm.x) <= 1.0 && abs(norm.y) <= 1.0,
+            abs(local.x) <= safe_half.x + 0.5 && abs(local.y) <= safe_half.y + 0.5,
             has_tip
         );
 
@@ -1834,8 +2119,7 @@ fn cs_color_mix_stamp(
                 let layer_i = i32(clamp(u32(round(u.fx1.y)), 0u, max_layer));
                 let tdims = max(vec2<f32>(textureDimensions(tip_array, 0)), vec2<f32>(1.0));
                 let dab_diam = max(safe_half * 2.0, vec2<f32>(1.0));
-                let tip_lod = max(0.0, log2(max(tdims.x / dab_diam.x, tdims.y / dab_diam.y)));
-                let tex = textureSampleLevel(tip_array, tip_sampler, tip_uv, layer_i, tip_lod);
+                let tex = sample_tip_filtered(tip_array, tip_sampler, tip_uv, layer_i, tdims, dab_diam);
                 let is_r8_tip = (u.flags0.x >= 2u);
                 mask_a = select(tex.a, tex.r, is_r8_tip);
                 // Tips are stored premultiplied for bleed-free mipmapping (or R8 alpha mask with
@@ -1854,6 +2138,7 @@ fn cs_color_mix_stamp(
                 }} else if (aa_level == 1u) {{
                     mask_a = smoothstep(0.28, 0.72, mask_a);
                 }}
+                mask_a *= tip_edge_coverage(norm, safe_half, aa_level == 0u);
             }} else {{
                 mask_a = eval_analytical_ellipse_shape(norm, safe_half, u.geom.y, aa_level, false);
             }}
@@ -1861,6 +2146,13 @@ fn cs_color_mix_stamp(
             // All 9 CSP Paper Texture Modes + Tooth-Preserving Dry-Media Blend Physics (Chalk Blender / Tortillon)
             let dry_media_str = clamp(u.step_info.y, 0.0, 1.0);
             var dry_peak_transfer = 1.0;
+            // Clip Studio brushes: like in the stamp shader, paper and second brush see the dab with its
+            // density already in it.
+            let csp_deposit = u.step_info.z > 0.5 && u.dual_info.w != 2 && dry_media_str <= 0.01;
+            let dab_flow = select(u.geom.z, 1.0, csp_deposit);
+            if (csp_deposit) {{
+                mask_a = mask_a * u.geom.z;
+            }}
             if (u.flags0.y != 0u && u.fx0.z > 0.005 && mask_a > 1e-4) {{
                 let grain_h = sample_paper_grain_height(
                     paper_tex,
@@ -1900,13 +2192,16 @@ fn cs_color_mix_stamp(
                 }}
             }}
 
-            // Dual Brush secondary mask modulation (all 12 CSP DualBrushCompositeModes)
-            if (u.dual_info.x != 0) {{
-                let s_a = select(0.0, dual_pool_load(lp, u.dual_info.y).a, u.dual_info.y >= 0);
-                mask_a = combine_dual_alpha(mask_a, s_a, u32(max(0, u.dual_info.z)));
+            // Dual Brush: the secondary stroke cuts the mask or (Apply RGB) tints the paint below
+            var dual_px = vec4<f32>(0.0);
+            if (u.dual_info.x != 0 && u.dual_info.y >= 0) {{
+                dual_px = dual_pool_load(lp, u.dual_info.y);
+            }}
+            if (u.dual_info.x == 1) {{
+                mask_a = combine_dual_alpha(mask_a, dual_px.a, u32(max(0, u.dual_info.z)));
             }}
 
-            if (aa_level == 0u) {{
+            if (aa_level == 0u && !csp_deposit) {{
                 mask_a = step(0.5, mask_a);
             }}
             mask_a = mask_a * sel_a;
@@ -1951,7 +2246,7 @@ fn cs_color_mix_stamp(
                         vec4<f32>(bo4.rgb * clamp(bo4.a, 0.0, 1.0), clamp(bo4.a, 0.0, 1.0))
                     );
                     let blur_p = sum_p / 24.0;
-                    let bf = clamp(u.fx0.y * mask_a * pow(clamp(u.geom.z, 0.0, 1.0), 0.55) * 1.15, 0.0, 0.92);
+                    let bf = clamp(u.fx0.y * mask_a * pow(clamp(dab_flow, 0.0, 1.0), 0.55) * 1.15, 0.0, 0.92);
                     let cur_a = clamp(cur_col.a, 0.0, 1.0);
                     let cur_p = vec4<f32>(cur_col.rgb * cur_a, cur_a);
                     let out_p = mix(cur_p, blur_p, bf);
@@ -1979,8 +2274,17 @@ fn cs_color_mix_stamp(
                     }}
                 }}
 
+                if (u.dual_info.x == 2 && dual_px.a > 0.0005) {{
+                    dep_rgb = combine_dual_rgb(
+                        dep_rgb,
+                        clamp(dual_px.rgb / dual_px.a, vec3<f32>(0.0), vec3<f32>(1.0)),
+                        dual_px.a,
+                        u32(max(0, u.dual_info.z)),
+                    );
+                }}
+
                 let is_smear_or_dry = (u.dual_info.w == 2 || dry_media_str > 0.01);
-                var raw_dep = clamp(mask_a * u.geom.z * u.geom.w * mixed.a, 0.0, 1.0);
+                var raw_dep = clamp(mask_a * dab_flow * u.geom.w * mixed.a, 0.0, 1.0);
                 if (is_smear_or_dry) {{
                     raw_dep = clamp(raw_dep * 1.25, 0.0, 1.0);
                 }}
@@ -1995,7 +2299,13 @@ fn cs_color_mix_stamp(
                 // pure blenders authoritative 60-100px carry and loaded oils rich single-stroke body!
                 let paint_boost = 1.0 + smoothstep(0.35, 0.85, u.bg_amount.w) * 0.85;
                 let s_dep = clamp(u.step_info.x * select(paint_boost, 2.1, is_smear_or_dry), 0.22, 1.5);
-                let dep_a = clamp(raw_dep * s_dep / (1.0 - raw_dep * (1.0 - s_dep) * 0.76), 0.0, 1.0);
+                var dep_a = clamp(raw_dep * s_dep / (1.0 - raw_dep * (1.0 - s_dep) * 0.76), 0.0, 1.0);
+                if (csp_deposit) {{
+                    // Clip Studio: "Density of paint" only mixes the opacity of the brush with the
+                    // canvas, "Amount of paint" only the color, and every dab lands in full.
+                    let paint_a = mix(clamp(cur_col.a, 0.0, 1.0), 1.0, u.geom.w);
+                    dep_a = clamp(mask_a * paint_a, 0.0, 1.0);
+                }}
                 if (dep_a > 1e-4) {{
                     let alpha_lock = (u.tile_info.w > 0.5);
                     let old_a = cur_col.a;
@@ -2247,6 +2557,7 @@ fn compile_bristle_pipelines(
     pickup_bgl: &wgpu::BindGroupLayout,
     raster_bgl: &wgpu::BindGroupLayout,
 ) -> BristlePipelines {
+    let _stall = crate::shader_stall::compiling("bristle_pipelines");
     let pickup_src = build_bristle_pickup_wgsl();
     let pickup_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ink-np-pickup-wgsl"),
@@ -2296,6 +2607,7 @@ fn compile_cmix_pipelines(
     cmix_pickup_bgl: &wgpu::BindGroupLayout,
     cmix_stamp_bgl: &wgpu::BindGroupLayout,
 ) -> CmixPipelines {
+    let _stall = crate::shader_stall::compiling("cmix_pipelines");
     let cmix_pickup_src = build_color_mix_pickup_wgsl();
     let cmix_pickup_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ink-np-cmix-pickup-wgsl"),
@@ -2344,6 +2656,7 @@ fn compile_cmix_resolve_pipelines(
     device: &wgpu::Device,
     cmix_resolve_bgl: &wgpu::BindGroupLayout,
 ) -> CmixResolvePipelines {
+    let _stall = crate::shader_stall::compiling("cmix_resolve_pipelines");
     let cmix_resolve_src = build_cmix_resolve_wgsl();
     let cmix_resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ink-np-cmix-resolve-wgsl"),
@@ -2669,7 +2982,7 @@ impl GpuNaturalPaintEngine {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let cmix_wet_padded_tex = device.create_texture(&wgpu::TextureDescriptor {
+        let cmix_wet_padded_tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-np-cmix-wet-padded"),
             size: wgpu::Extent3d {
                 width: 320,
@@ -2685,7 +2998,7 @@ impl GpuNaturalPaintEngine {
         });
         let cmix_wet_padded_view =
             cmix_wet_padded_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let dummy_2d_tex = device.create_texture(&wgpu::TextureDescriptor {
+        let dummy_2d_tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-np-dummy-2d-rgba16f"),
             size: wgpu::Extent3d {
                 width: 1,
@@ -2701,7 +3014,7 @@ impl GpuNaturalPaintEngine {
         });
         let dummy_2d_view = dummy_2d_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let dummy_sel_tex = device.create_texture(&wgpu::TextureDescriptor {
+        let dummy_sel_tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-np-dummy-sel-r8-array"),
             size: wgpu::Extent3d {
                 width: 1,
@@ -3532,6 +3845,9 @@ impl GpuNaturalPaintEngine {
         let sel_default_f = active_sel.map(|s| s.default_alpha_f32()).unwrap_or(1.0);
         let track_cov = self.pools.use_cmix_cov;
         let need_wet_resolve = self.pools.use_cmix_display && track_cov;
+        let [streak_amounts, streak_pattern] = config.dynamics.packed_color_streaks();
+        // Thinner hairs than this alias into noise.
+        let hair_px = (config.size * 0.02).clamp(1.15, 7.0);
 
         self.np_binned_indices_staging.clear();
         let mut raster_jobs: Vec<(u32, [u32; 4])> = Vec::with_capacity(touched_vec.len());
@@ -3573,7 +3889,7 @@ impl GpuNaturalPaintEngine {
                     (coord.tx * TILE_SIZE as i32) as f32,
                     (coord.ty * TILE_SIZE as i32) as f32,
                     slot as f32,
-                    0.0,
+                    bs.count as f32,
                 ],
                 surface0: [
                     eff_dry_brush,
@@ -3590,7 +3906,12 @@ impl GpuNaturalPaintEngine {
                 impasto0: [
                     imp.depth.clamp(0.0, 2.5),
                     imp.bristle_relief.clamp(0.0, 1.5),
-                    bs.edge_ridge.clamp(0.0, 1.5),
+                    // Oil stamps have no edge ridge: for them it is how deep the bristles comb.
+                    if config.render_mode == crate::brush::BrushRenderMode::OilStamp {
+                        bs.irregularity.clamp(0.0, 1.0)
+                    } else {
+                        bs.edge_ridge.clamp(0.0, 1.5)
+                    },
                     config.hardness.clamp(0.0, 1.0),
                 ],
                 flags0: [
@@ -3615,9 +3936,15 @@ impl GpuNaturalPaintEngine {
                     config.anti_alias as f32,
                     config.opacity.clamp(0.01, 1.0),
                 ],
-                sel_info: [sel_slot_f, sel_default_f, 0.0, 0.0],
+                sel_info: [
+                    sel_slot_f,
+                    sel_default_f,
+                    // The pattern fits a float exactly; its "on" bit is only needed in the amounts.
+                    (streak_pattern & 0xFFFF) as f32,
+                    bs.length * config.size.max(1.0),
+                ],
                 rect: *rect,
-                bin_info: [bin_start, bin_count, u32::from(track_cov), 0],
+                bin_info: [bin_start, bin_count, u32::from(track_cov), streak_amounts],
                 paper_fx: [
                     contrast_factor,
                     brightness_norm,
@@ -3628,9 +3955,19 @@ impl GpuNaturalPaintEngine {
                     self.stroke_rand_offset[0] * 512.0,
                     self.stroke_rand_offset[1] * 512.0,
                     rand_rot.sin(),
-                    0.0,
+                    if bs.profile == crate::brush::BristleProfilePreset::Knife {
+                        0.0
+                    } else {
+                        bs.body.clamp(0.0, 1.0)
+                    },
                 ],
                 blur_nb: pack_blur_neighbor_slots(coord, &self.pools.coord_to_slot),
+                hair: [
+                    bs.hair_detail.clamp(0.0, 1.0),
+                    np.streaks.clamp(0.0, 1.0),
+                    config.size.max(1.0) * 0.5 / hair_px,
+                    hair_px,
+                ],
             });
         }
 
@@ -4217,7 +4554,7 @@ impl GpuNaturalPaintEngine {
             [&wgpu::TextureView; crate::brush::stroke_pages::STROKE_POOL_PAGES],
             u64,
             &HashMap<TileCoord, u32>,
-            DualBrushCompositeMode,
+            (DualBrushCompositeMode, bool),
         )>,
     ) -> Option<(f32, f32, f32, f32)> {
         if !self.active || dabs.is_empty() {
@@ -4246,7 +4583,10 @@ impl GpuNaturalPaintEngine {
             est_tile_stamps = est_tile_stamps.saturating_add(span * span);
         }
         let coalesce = dabs.len() > 32 || (max_dab_diam > 280.0 && est_tile_stamps > 64);
-        let extra_scale = if dabs.len() > 32 {
+        // CSP dabs land in full instead of being scaled by their step, so skipping some would tear the
+        // stroke into separate stamps.
+        let min_step_radii = if config.csp_rules { 0.03 } else { 0.08 };
+        let extra_scale = if dabs.len() > 32 && !config.csp_rules {
             (dabs.len() as f32 / 48.0).clamp(1.0, 2.25)
         } else {
             1.0
@@ -4292,9 +4632,9 @@ impl GpuNaturalPaintEngine {
             prev_pos = Some([cx, cy]);
 
             if coalesce && i > 0 && i < last_idx {
-                let min_step = (radius * 0.08 * extra_scale)
+                let min_step = (radius * min_step_radii * extra_scale)
                     .max(diam * huge_min_step_frac)
-                    .max(1.0);
+                    .max(if config.csp_rules { 0.5 } else { 1.0 });
                 if accum_step_dist < min_step {
                     continue;
                 }
@@ -4440,7 +4780,14 @@ impl GpuNaturalPaintEngine {
         };
         let sel_default_f = active_sel.map(|s| s.default_alpha_f32()).unwrap_or(1.0);
         let (dual_view_opt, dual_gen, dual_map, dual_enabled, dual_mode_i) = match dual_secondary {
-            Some((v, g, map, mode)) => (Some(v), g, Some(map), 1i32, mode.as_u32() as i32),
+            // 2 = the second brush blends its color, 1 = only its opacity
+            Some((v, g, map, (mode, blend_color))) => (
+                Some(v),
+                g,
+                Some(map),
+                1 + i32::from(blend_color),
+                mode.as_u32() as i32,
+            ),
             None => (None, 0u64, None, 0i32, 0i32),
         };
         let pigment_str = config.effective_pigment_strength();
@@ -4544,11 +4891,7 @@ impl GpuNaturalPaintEngine {
                 config.effective_grain_strength()
             };
             let flip_x = dab.flip_x_sign();
-            let flip_y = if dab.extra[1].abs() > 0.5 {
-                dab.extra[1]
-            } else {
-                1.0
-            };
+            let flip_y = if dab.extra[1] < 0.0 { -1.0 } else { 1.0 };
 
             let is_dry_media_blend =
                 has_paper != 0 && dab_grain > 0.25 && eff_amount < 0.15 && !config.use_blur;
@@ -4636,7 +4979,7 @@ impl GpuNaturalPaintEngine {
                         has_tip,
                         has_paper,
                         u32::from(config.use_blur),
-                        config.anti_alias.min(3) as u32,
+                        config.raster_anti_alias() as u32,
                     ],
                     flags1: [
                         config.paper_texture_mode.as_u32(),
@@ -4656,7 +4999,12 @@ impl GpuNaturalPaintEngine {
                         dual_mode_i,
                         config.mixing_mode.as_u32() as i32,
                     ],
-                    step_info: [step_norm, dry_media_str, 0.0, 0.0],
+                    step_info: [
+                        step_norm,
+                        dry_media_str,
+                        if config.csp_rules { 1.0 } else { 0.0 },
+                        0.0,
+                    ],
                     blur_nb: pack_blur_neighbor_slots(coord, &self.pools.coord_to_slot),
                 });
             }

@@ -6,11 +6,13 @@ import {
   applyAnchorToDraft,
   applyCropXToDraft,
   applyCropYToDraft,
+  applyCycleGridModeToDraft,
   applyFitBoundsToDraft,
   applyHeightToDraft,
   applyLockRatioToggleToDraft,
   applyRatioPresetToDraft,
   applyResetCropToDraft,
+  applyRotateSpiralToDraft,
   applyScaleContentToggleToDraft,
   applySwapDimensionsToDraft,
   applyWidthToDraft,
@@ -701,8 +703,40 @@ describe('canvasResizeCrop geometry & draft engine', () => {
     draft = applyResetCropToDraft({ ...draft, scaleContent: false });
     expect(isCropModified(draft)).toBe(false);
     expect(cycleCropGridMode('thirds')).toBe('golden');
-    expect(cycleCropGridMode('golden')).toBe('none');
+    expect(cycleCropGridMode('golden')).toBe('spiral');
+    expect(cycleCropGridMode('spiral')).toBe('none');
     expect(cycleCropGridMode('none')).toBe('thirds');
+  });
+
+  it('locks the crop box to the golden ratio while the spiral guide is on', () => {
+    const square = { width: 1000, height: 1000, dpi: 72 };
+    const start = { ...createInitialCanvasResizeDraft(square), gridMode: 'golden' as const };
+
+    const spiral = applyCycleGridModeToDraft(start);
+    expect(spiral).toMatchObject({ gridMode: 'spiral', lockRatio: true, width: 1000, height: 618 });
+
+    // Stepping past the spiral without touching the box gives the earlier one back.
+    const off = applyCycleGridModeToDraft(spiral);
+    expect(off).toEqual({ ...start, gridMode: 'none' });
+
+    // A box edited under the spiral is kept; only the earlier ratio lock returns.
+    const edited = applyCycleGridModeToDraft({ ...spiral, width: 809, height: 500 });
+    expect(edited).toMatchObject({ gridMode: 'none', lockRatio: false, width: 809, height: 500 });
+    expect(edited.spiralRestore).toBeUndefined();
+
+    // A portrait box gets a portrait golden rectangle.
+    const portrait = applyCycleGridModeToDraft({ ...start, width: 500, ratioX: 500 });
+    expect(portrait).toMatchObject({ width: 500, height: 809 });
+  });
+
+  it('rotates the crop spiral through the four corners', () => {
+    let draft = createInitialCanvasResizeDraft({ width: 1000, height: 1000, dpi: 72 });
+    const corners = [draft.spiralCorner];
+    for (let i = 0; i < 4; i++) {
+      draft = applyRotateSpiralToDraft(draft);
+      corners.push(draft.spiralCorner);
+    }
+    expect(corners).toEqual(['top-right', 'bottom-right', 'bottom-left', 'top-left', 'top-right']);
   });
 });
 

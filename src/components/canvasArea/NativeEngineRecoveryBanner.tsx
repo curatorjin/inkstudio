@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Copy, Check, Loader2, RotateCw } from 'lucide-react';
+import { AlertTriangle, Copy, Check, Loader2, RotateCw } from '../../icons';
 import {
   getNativeEngineCrashMessage,
   getNativeEngineStatus,

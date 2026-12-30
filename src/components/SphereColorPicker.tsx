@@ -15,7 +15,7 @@ import {
   Compass,
   Sparkles,
   Minus,
-} from 'lucide-react';
+} from '../icons';
 import {
   HSV,
   RGB,

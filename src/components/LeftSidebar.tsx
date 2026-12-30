@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Paintbrush, Eraser, ArrowLeftRight, Pipette, Sparkles } from 'lucide-react';
+import { Paintbrush, Eraser, ArrowLeftRight, Pipette, Sparkles } from '../icons';
 import { ToolType } from '../types/editor';
 import { LiquifyIcon } from './LiquifyIcon';
 import { isImeComposing, useI18n } from '../i18n';

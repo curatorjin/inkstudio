@@ -103,6 +103,7 @@ class MiniEl extends EventTarget {
   disabled = false;
   type = '';
   checked = false;
+  options: MiniEl[] = [];
   clientWidth = 220;
   clientHeight = 26;
   attrs = new Map<string, string>();
@@ -508,6 +509,82 @@ describe('Layer Action Bar Move to Top/Bottom & Expanded Quick Access', () => {
 
     expect(useWorkspaceStore.getState().layerActionBarPosition).toBe('bottom');
     expect(getOrder()).toEqual(['layers-sticky-header', 'layers-action-bar']);
+  });
+
+  it('offers new layers in the dropdown of the layer bar and opens search from the same bar', () => {
+    const onAddLayer = vi.fn();
+    const onCreateToneLayer = vi.fn();
+    const onOpenAdjustmentModal = vi.fn();
+    root = createRoot(dom.container as unknown as Element);
+    act(() => {
+      root!.render(
+        <RightSidebar
+          layers={[
+            {
+              id: 'layer-1',
+              name: 'Layer 1',
+              type: 'raster',
+              visible: true,
+              opacity: 1,
+              blendMode: 'normal',
+              locked: false,
+              parentId: null,
+            } as LayerItem,
+          ]}
+          activeLayerId="layer-1"
+          historyList={[]}
+          historyIndex={-1}
+          onJumpToHistory={vi.fn()}
+          canUndo={false}
+          canRedo={false}
+          onUndo={vi.fn()}
+          onRedo={vi.fn()}
+          onSelectLayer={vi.fn()}
+          onAddLayer={onAddLayer}
+          onCreateToneLayer={onCreateToneLayer}
+          onOpenAdjustmentModal={onOpenAdjustmentModal}
+          onDuplicateLayer={vi.fn()}
+          onDeleteLayer={vi.fn()}
+          onToggleVisibility={vi.fn()}
+          onSetOpacity={vi.fn()}
+          onSetBlendMode={vi.fn()}
+          onToggleLock={vi.fn()}
+          onToggleCollapse={vi.fn()}
+          onRenameLayer={vi.fn()}
+          onMoveLayerToFolder={vi.fn()}
+          hideColorPanel
+          dockedMode="layers"
+          hasOpenDocument
+        />
+      );
+    });
+
+    const pick = (label: string) => {
+      act(() => dom.container.findByTestId('layers-new-menu-trigger')!.click());
+      const menu = dom.doc.body.findByTestId('layers-new-menu')!;
+      const item = menu.findAll((el) => el.tagName === 'BUTTON' && el.textContent === label)[0];
+      act(() => item.click());
+      expect(dom.doc.body.findByTestId('layers-new-menu')).toBeNull();
+    };
+    pick('New Raster Layer');
+    expect(onAddLayer).toHaveBeenLastCalledWith('raster');
+    pick('New Folder');
+    expect(onAddLayer).toHaveBeenLastCalledWith('folder');
+    pick('New Screentone Layer...');
+    expect(onCreateToneLayer).toHaveBeenCalledTimes(1);
+    pick('New curves...');
+    expect(onOpenAdjustmentModal).toHaveBeenCalledWith(undefined, 'curves');
+
+    // The layer flags share the bar with the layer actions
+    const bar = dom.container.findByTestId('layers-action-bar')!;
+    expect(bar.findAll((el) => el.getAttribute('title') === 'Lock Layer')).toHaveLength(1);
+
+    // Search is hidden until the magnifier is pressed, and pressed again it goes away
+    expect(dom.container.findByTestId('layer-search-input')).toBeNull();
+    act(() => dom.container.findByTestId('layer-filter-toggle')!.click());
+    expect(dom.container.findByTestId('layer-search-input')).not.toBeNull();
+    act(() => dom.container.findByTestId('layer-filter-toggle')!.click());
+    expect(dom.container.findByTestId('layer-search-input')).toBeNull();
   });
 
   it('persists panel and menu items in Quick Access storage', () => {

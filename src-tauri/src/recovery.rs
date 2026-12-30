@@ -200,8 +200,8 @@ pub fn get_recovery_root(app: &tauri::AppHandle) -> PathBuf {
 fn compute_recovery_root(app: &tauri::AppHandle) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(local_app_data).join("inkstudio_recovery");
+        if let Some(dir) = crate::portable::windows_dir("inkstudio_recovery", "inkstudio_recovery") {
+            return dir;
         }
     }
     if let Ok(dir) = app.path().app_local_data_dir() {

@@ -251,6 +251,32 @@ pub fn spectral_state_to_srgb(state: &[f32; SPECTRAL_STATE_SIZE]) -> [f32; 3] {
     ]
 }
 
+/// How far a pigment mix is lifted from its raw Kubelka-Munk brightness towards the brightness
+/// between its two colors. The raw 8-band model absorbs too much: blue with yellow or red came out
+/// almost black, while real wet paint gives a clear green and violet. Must match `MIX_LIFT` in
+/// `src/utils/pigmentMath.ts` and `KM_MIX_LIFT` in the shader.
+pub const MIX_LIFT: f32 = 0.45;
+
+#[inline]
+fn linear_luminance(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// Brightens the linear RGB mix `rgb` of the linear colors `c1` and `c2`, see [`MIX_LIFT`]. Half of the
+/// added light has the color of the two paints: scaling alone turns blue with red into neon violet.
+fn lift_pigment_mix(rgb: [f32; 3], c1: [f32; 3], c2: [f32; 3], t: f32) -> [f32; 3] {
+    let (lum1, lum2) = (linear_luminance(c1), linear_luminance(c2));
+    let lum = linear_luminance(rgb);
+    let root = lum1.max(0.0).sqrt() * (1.0 - t) + lum2.max(0.0).sqrt() * t;
+    let add = (root * root - lum).max(0.0) * MIX_LIFT * 0.5;
+    let gain = (lum + add + 1e-3) / (lum + 1e-3);
+    let tint = add / (lum1 * (1.0 - t) + lum2 * t + 1e-3);
+    let lifted: [f32; 3] = std::array::from_fn(|i| rgb[i] * gain + (c1[i] * (1.0 - t) + c2[i] * t) * tint);
+    // Out of gamut: give up brightness, not color.
+    let peak = lifted[0].max(lifted[1]).max(lifted[2]).max(1.0);
+    lifted.map(|v| v / peak)
+}
+
 /// Mixes two sRGB `[0..=1]` colors with controllable Kubelka-Munk subtractive pigment strength
 /// (`strength = 0` -> pure linear sRGB blend, `strength = 1` -> full 8-band Kubelka-Munk).
 pub fn mix_pigments_srgb(c1: [f32; 3], c2: [f32; 3], t: f32, strength: f32) -> [f32; 3] {
@@ -284,7 +310,8 @@ pub fn mix_pigments_srgb(c1: [f32; 3], c2: [f32; 3], t: f32, strength: f32) -> [
     for i in 0..SPECTRAL_STATE_SIZE {
         mixed[i] = st1[i] * w1 + st2[i] * f;
     }
-    let km_srgb = spectral_state_to_srgb(&mixed);
+    let km_lin = spectral_state_to_srgb(&mixed).map(srgb_to_linear);
+    let km_srgb = lift_pigment_mix(km_lin, c1.map(srgb_to_linear), c2.map(srgb_to_linear), f).map(linear_to_srgb);
 
     // One continuous model for every pair (no separate gray/sRGB path, see `SCATTER_FLOOR`)
     if s >= 0.995 {
@@ -338,6 +365,63 @@ pub fn composite_pigment_over_pixel(
     );
     [mixed[0], mixed[1], mixed[2], out_a]
 }
+
+/// Merges an ordinary (stamp or ribbon) stroke pixel into the layer like paint: same coverage as
+/// the plain merge, but the colours mix as pigments. `combine` is a `CspBrushCombineMode` code
+/// accepted by `NativeBrushConfig::stroke_pigment_strength`. CPU twin of `PIGMENT_STROKE_WGSL`.
+pub fn merge_pigment_stroke_pixel(
+    dst_rgb: [f32; 3],
+    dst_a: f32,
+    src_rgb: [f32; 3],
+    stroke_a: f32,
+    combine: u32,
+    alpha_locked: bool,
+    strength: f32,
+) -> [f32; 4] {
+    let over_a = stroke_a + dst_a * (1.0 - stroke_a);
+    let (t, out_a) = match (combine, alpha_locked) {
+        (29, true) => (0.0, dst_a),
+        (29, false) => (stroke_a * (1.0 - dst_a) / over_a.max(1e-5), over_a),
+        (_, true) => (stroke_a, dst_a),
+        (31, false) => (stroke_a / over_a.max(1e-5), dst_a.max(stroke_a)),
+        _ => (stroke_a / over_a.max(1e-5), over_a),
+    };
+    let rgb = mix_pigments_srgb(dst_rgb, src_rgb, t, strength);
+    [rgb[0], rgb[1], rgb[2], out_a.clamp(0.0, 1.0)]
+}
+
+/// WGSL twin of [`merge_pigment_stroke_pixel`]; needs [`PIGMENT_WGSL`].
+pub const PIGMENT_STROKE_WGSL: &str = r#"
+// Combine modes that lay paint on paint: Normal, Behind, Compare Density.
+fn merges_as_pigment(mode: u32, dst_a: f32, strength: f32) -> bool {
+    return strength > 0.005 && dst_a > 0.0005
+        && (mode == 0u || mode == 29u || mode == 31u);
+}
+
+fn merge_pigment_stroke(
+    dst_rgb: vec3<f32>,
+    dst_a: f32,
+    src_rgb: vec3<f32>,
+    stroke_a: f32,
+    mode: u32,
+    alpha_locked: bool,
+    strength: f32,
+) -> vec4<f32> {
+    let over_a = stroke_a + dst_a * (1.0 - stroke_a);
+    var t = stroke_a / max(1e-5, over_a);
+    var out_a = over_a;
+    if (mode == 29u) {
+        t = t * (1.0 - dst_a);
+    } else if (mode == 31u) {
+        out_a = max(dst_a, stroke_a);
+    }
+    if (alpha_locked) {
+        t = select(stroke_a, 0.0, mode == 29u);
+        out_a = dst_a;
+    }
+    return vec4<f32>(mix_pigments_srgb(dst_rgb, src_rgb, t, strength), clamp(out_a, 0.0, 1.0));
+}
+"#;
 
 // ============================================================================
 // Reusable WGSL Spectral Kubelka-Munk + OKLab Library (Included in Compute Shaders)
@@ -476,6 +560,21 @@ fn km_project_rgb(lo: vec4<f32>, hi: vec4<f32>) -> vec3<f32> {
     );
 }
 
+const KM_MIX_LIFT: f32 = 0.45;
+
+// Twin of `lift_pigment_mix`: raw Kubelka-Munk mixes of saturated paints come out too dark.
+fn km_lift_mix(rgb: vec3<f32>, c1: vec3<f32>, c2: vec3<f32>, t: f32) -> vec3<f32> {
+    let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let lum1 = dot(c1, weights);
+    let lum2 = dot(c2, weights);
+    let lum = dot(rgb, weights);
+    let root = mix(sqrt(max(lum1, 0.0)), sqrt(max(lum2, 0.0)), t);
+    let add = max(root * root - lum, 0.0) * KM_MIX_LIFT * 0.5;
+    let gain = (lum + add + 0.001) / (lum + 0.001);
+    let lifted = rgb * gain + mix(c1, c2, t) * (add / (mix(lum1, lum2, t) + 0.001));
+    return lifted / max(max(max(lifted.r, lifted.g), lifted.b), 1.0);
+}
+
 fn mix_pigments_srgb(c1: vec3<f32>, c2: vec3<f32>, t: f32, strength: f32) -> vec3<f32> {
     let ct = clamp(t, 0.0, 1.0);
     let lin = mix(c1, c2, ct);
@@ -516,7 +615,8 @@ fn mix_pigments_srgb(c1: vec3<f32>, c2: vec3<f32>, t: f32, strength: f32) -> vec
 
     let res1 = l1 - b1;
     let res2 = l2 - b2;
-    let pig = lin_to_srgb(clamp(m_base + res1 * inv_t + res2 * ct, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let km = clamp(m_base + res1 * inv_t + res2 * ct, vec3<f32>(0.0), vec3<f32>(1.0));
+    let pig = lin_to_srgb(km_lift_mix(km, l1, l2, ct));
     return mix(lin, pig, s);
 }
 

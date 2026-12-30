@@ -21,11 +21,13 @@ import {
   CspTipFlipMode,
   GrainMappingMode,
   ImpastoSettings,
+  WatercolorSettings,
   NaturalMixingMode,
   NaturalPaintSettings,
   SurfaceTextureId,
 } from '../types/editor';
 import { getEffectiveBrushSettings } from './brushPresetManager';
+import { isBuiltinEraserPresetId } from './presetBrushes';
 import {
   deleteCustomBrush,
   getCachedCustomBrushes,
@@ -36,7 +38,8 @@ import {
 } from './brushStorage';
 import { saveFileWithDialog } from './fileSaveDialog';
 import { normalizeDualBrushCompositeMode } from './dualBrushConfig';
-import { toolStoreActions } from '../stores';
+import { subToolGroupStoreActions, toolStoreActions, useSubToolGroupStore } from '../stores';
+import { isDecorationCustomGroup } from './subToolGroups';
 import { t } from '../i18n';
 
 export const INKB_FORMAT = 'inkb';
@@ -84,8 +87,16 @@ const VALID_TEXTURE_MODES = new Set<CspPaperTextureMode>([
   'linear-burn',
   'height',
   'outline',
+  'color-dodge',
+  'hard-mix',
+  'height-linear',
 ]);
-const VALID_RENDER_MODES = new Set<BrushRenderMode>(['stamp', 'bristle-ribbon', 'bristle-hybrid']);
+const VALID_RENDER_MODES = new Set<BrushRenderMode>([
+  'stamp',
+  'bristle-ribbon',
+  'bristle-hybrid',
+  'oil-stamp',
+]);
 const VALID_GRAIN_MAPPING_MODES = new Set<GrainMappingMode>([
   'canvas-locked',
   'brush-aligned',
@@ -119,7 +130,10 @@ const VALID_CATEGORIES = new Set<BrushCategory | 'custom'>([
   'sketch',
   'brush',
   'blend',
+  'watercolor',
   'natural-paint',
+  'texture',
+  'eraser',
   'deco-background',
   'deco-clothing',
   'deco-effect',
@@ -209,6 +223,7 @@ function sanitizeSensor(val: unknown): CspSensorConfig | undefined {
   if (dMin !== undefined) out.distanceMin = dMin;
   const dMax = optNum(s.distanceMaxPx, 10, 10000);
   if (dMax !== undefined) out.distanceMaxPx = dMax;
+  if (typeof s.invertDistance === 'boolean') out.invertDistance = s.invertDistance;
   if (typeof s.useRandom === 'boolean') out.useRandom = s.useRandom;
   const rMin = optNum(s.randomMin, 0, 1);
   if (rMin !== undefined) out.randomMin = rMin;
@@ -231,6 +246,8 @@ function sanitizeBristle(val: unknown): BristleSettings | undefined {
     splay: clampNum(b.splay, 0, 1, 0.3),
     irregularity: clampNum(b.irregularity, 0, 1, 0.35),
     edgeRidge: optNum(b.edgeRidge, 0, 1),
+    hairDetail: optNum(b.hairDetail, 0, 1),
+    body: optNum(b.body, 0, 1),
   };
 }
 
@@ -249,7 +266,23 @@ function sanitizeNaturalPaint(val: unknown): NaturalPaintSettings | undefined {
     chargePerPressure: clampNum(n.chargePerPressure, 0, 1, 0.45),
     dryBrush: clampNum(n.dryBrush, 0, 1, 0.3),
     granulation: optNum(n.granulation, 0, 1),
+    streaks: optNum(n.streaks, 0, 1),
     penetrationCurve: sanitizeCurve(n.penetrationCurve),
+  };
+}
+
+function sanitizeWatercolor(val: unknown): WatercolorSettings | undefined {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return undefined;
+  const w = val as Record<string, unknown>;
+  return {
+    enabled: Boolean(w.enabled),
+    water: clampNum(w.water, 0, 1, 0.5),
+    pigment: clampNum(w.pigment, 0, 1, 1),
+    spread: clampNum(w.spread, 0, 1, 0.5),
+    edge: clampNum(w.edge, 0, 1, 0.5),
+    pull: clampNum(w.pull, 0, 1, 0.35),
+    granulation: clampNum(w.granulation, 0, 1, 0.3),
+    paperScale: clampNum(w.paperScale, 0, 1, 0.5),
   };
 }
 
@@ -351,6 +384,21 @@ function sanitizeDynamics(val: unknown): BrushDynamics | undefined {
     hueJitterSensor: sanitizeSensor(d.hueJitterSensor),
     saturationJitterSensor: sanitizeSensor(d.saturationJitterSensor),
     luminanceJitterSensor: sanitizeSensor(d.luminanceJitterSensor),
+    hueShift: optNum(d.hueShift, -1, 1),
+    saturationShift: optNum(d.saturationShift, -1, 1),
+    brightnessShift: optNum(d.brightnessShift, -1, 1),
+    colorChangeTarget:
+      d.colorChangeTarget === 'both' || d.colorChangeTarget === 'sub'
+        ? d.colorChangeTarget
+        : undefined,
+    strokeHueJitter: optNum(d.strokeHueJitter, 0, 1),
+    strokeSaturationJitter: optNum(d.strokeSaturationJitter, 0, 1),
+    strokeBrightnessJitter: optNum(d.strokeBrightnessJitter, 0, 1),
+    strokeSubColorJitter: optNum(d.strokeSubColorJitter, 0, 1),
+    colorStreakDetail: optNum(d.colorStreakDetail, 0, 100),
+    colorStreakAngle: optNum(d.colorStreakAngle, -360, 360),
+    tiltAngleOffset: optNum(d.tiltAngleOffset, -360, 360),
+    tiltFollowsDirection: optBool(d.tiltFollowsDirection),
   };
 }
 
@@ -419,6 +467,8 @@ function sanitizeDualBrushConfig(val: unknown): CspDualBrushConfig | undefined {
   }
   const spray = sanitizeSpray(d.spray);
   if (spray) out.spray = spray;
+  const dynamics = sanitizeDynamics(d.dynamics);
+  if (dynamics) out.dynamics = dynamics;
   const tipDataUrl = sanitizeDataUrl(d.tipDataUrl);
   if (tipDataUrl) out.tipDataUrl = tipDataUrl;
   const subTips = sanitizeSubTips(d.subTips);
@@ -431,6 +481,39 @@ function sanitizeDualBrushConfig(val: unknown): CspDualBrushConfig | undefined {
   }
   const isRibbon = optBool(d.isRibbon);
   if (isRibbon !== undefined) out.isRibbon = isRibbon;
+  const blendColor = optBool(d.blendColor);
+  if (blendColor !== undefined) out.blendColor = blendColor;
+  const antiAlias = optNum(d.antiAlias, 0, 3);
+  if (antiAlias !== undefined) out.antiAlias = Math.round(antiAlias);
+  if (d.blendTipsMode === 'darken' || d.blendTipsMode === 'compare') {
+    out.blendTipsMode = d.blendTipsMode;
+  }
+  const isColorTip = optBool(d.isColorTip);
+  if (isColorTip !== undefined) out.isColorTip = isColorTip;
+  const isDualToneTip = optBool(d.isDualToneTip);
+  if (isDualToneTip !== undefined) out.isDualToneTip = isDualToneTip;
+  const paperTexture = sanitizeDataUrl(d.paperTexture);
+  if (paperTexture) out.paperTexture = paperTexture;
+  if (d.paper && typeof d.paper === 'object' && !Array.isArray(d.paper)) {
+    const p = d.paper as Record<string, unknown>;
+    out.paper = {
+      density: clampNum(p.density, 0, 1, 0),
+      densitySensor: sanitizeSensor(p.densitySensor),
+      mode: VALID_TEXTURE_MODES.has(p.mode as CspPaperTextureMode)
+        ? (p.mode as CspPaperTextureMode)
+        : undefined,
+      mappingMode: VALID_GRAIN_MAPPING_MODES.has(p.mappingMode as GrainMappingMode)
+        ? (p.mappingMode as GrainMappingMode)
+        : undefined,
+      scale: optNum(p.scale, 0.01, 20),
+      rotate: optNum(p.rotate, -360, 360),
+      brightness: optNum(p.brightness, -100, 100),
+      contrast: optNum(p.contrast, -100, 100),
+      inverted: optBool(p.inverted),
+      applyEachPlot: optBool(p.applyEachPlot),
+      emphasizeDensity: optBool(p.emphasizeDensity),
+    };
+  }
   return out;
 }
 
@@ -534,7 +617,8 @@ export function buildExportableBrush(
   const exported: CspBrush = {
     id: existingCustom?.id || `inkb-${presetId}`,
     name,
-    category: existingCustom?.category,
+    category:
+      existingCustom?.category ?? (isBuiltinEraserPresetId(presetId) ? 'eraser' : undefined),
     badge: 'INKB',
     desc: existingCustom?.desc,
     tipDataUrl: exportTipDataUrl,
@@ -576,6 +660,7 @@ export function buildExportableBrush(
     velocityCurve: merged.velocityCurve,
     brushDensity: merged.brushDensity,
     adjustDensityByGap: merged.adjustDensityByGap,
+    cspRules: merged.cspRules,
     blendTipsMode: merged.blendTipsMode,
     brushCombineMode: merged.brushCombineMode,
     sizeSensor: merged.sizeSensor,
@@ -615,6 +700,7 @@ export function buildExportableBrush(
     paperTextureEmphasizeDensity: merged.paperTextureEmphasizeDensity,
     paperTextureInverted: merged.paperTextureInverted,
     paperTextureScale: merged.paperTextureScale,
+    paperTextureReferenceSize: merged.paperTextureReferenceSize,
     paperTextureRotate: merged.paperTextureRotate,
     paperTextureOffsetX: merged.paperTextureOffsetX,
     paperTextureOffsetY: merged.paperTextureOffsetY,
@@ -660,6 +746,7 @@ export function buildExportableBrush(
     bristle: merged.bristle,
     naturalPaint: merged.naturalPaint,
     impasto: merged.impasto,
+    watercolor: merged.watercolor,
     importWarnings: merged.importWarnings ?? existingCustom?.importWarnings,
     importedAt: Date.now(),
   };
@@ -690,6 +777,7 @@ async function resolveDeferredBrushAssets(brush: CspBrush): Promise<CspBrush> {
       ...out.dualBrushConfig,
       tipDataUrl: out.dualBrushConfig.tipDataUrl ?? source.dualBrushConfig.tipDataUrl,
       subTips: out.dualBrushConfig.subTips ?? source.dualBrushConfig.subTips,
+      paperTexture: out.dualBrushConfig.paperTexture ?? source.dualBrushConfig.paperTexture,
     };
   }
   return out;
@@ -839,6 +927,7 @@ export function parseInkbFile(buffer: ArrayBuffer, fileName: string = 'Brush.ink
     velocityCurve: sanitizeCurve(b.velocityCurve),
     brushDensity: optNum(b.brushDensity, 0, 1),
     adjustDensityByGap: optBool(b.adjustDensityByGap),
+    cspRules: optBool(b.cspRules),
     blendTipsMode:
       typeof b.blendTipsMode === 'string' &&
       VALID_BLEND_TIPS.has(b.blendTipsMode as CspBlendTipsMode)
@@ -910,6 +999,7 @@ export function parseInkbFile(buffer: ArrayBuffer, fileName: string = 'Brush.ink
     paperTextureApplyEachPlot: optBool(b.paperTextureApplyEachPlot),
     paperTextureEmphasizeDensity: optBool(b.paperTextureEmphasizeDensity),
     paperTextureScale: optNum(b.paperTextureScale, 0.05, 20),
+    paperTextureReferenceSize: optNum(b.paperTextureReferenceSize, 1, 5000),
     paperTextureRotate: optNum(b.paperTextureRotate, -360, 360),
     paperTextureOffsetX: optNum(b.paperTextureOffsetX, -10000, 10000),
     paperTextureOffsetY: optNum(b.paperTextureOffsetY, -10000, 10000),
@@ -979,6 +1069,7 @@ export function parseInkbFile(buffer: ArrayBuffer, fileName: string = 'Brush.ink
     bristle: sanitizeBristle(b.bristle),
     naturalPaint: sanitizeNaturalPaint(b.naturalPaint),
     impasto: sanitizeImpasto(b.impasto),
+    watercolor: sanitizeWatercolor(b.watercolor),
     importWarnings: sanitizeImportWarnings(b.importWarnings),
     importedAt: Date.now(),
   };
@@ -1014,8 +1105,99 @@ export function isSupportedBrushFileName(fileName: string): boolean {
   return (
     lower.endsWith(INKB_EXTENSION) ||
     lower.endsWith('.sut') ||
-    lower.endsWith('.abr')
+    lower.endsWith('.abr') ||
+    isBrushPackFileName(lower)
   );
+}
+
+/** Clip Studio tool groups (`.sutg`) and Moko files hold many brushes: use `importBrushPack`. */
+export function isBrushPackFileName(fileName: string): boolean {
+  return /\.(sutg|mokobrushes)$/i.test(fileName);
+}
+
+export interface BrushPackImportResult {
+  groupId: string;
+  groupName: string;
+  brushes: CspBrush[];
+  /** Tools in the pack that are not brushes and were left out. */
+  skippedCount: number;
+}
+
+/**
+ * Imports every brush of a `.sutg` or `.mokobrushes` pack into sub tool groups named after its own
+ * and selects the first one. Importing a pack again replaces its brushes instead of duplicating
+ * them; brushes outside those groups are never touched, even when they share a name.
+ */
+export async function importBrushPack(file: File): Promise<BrushPackImportResult> {
+  const bytes = await file.arrayBuffer();
+  const parsed = file.name.toLowerCase().endsWith('.sutg')
+    ? [await (await import('./sutParser')).parseSutgFile(bytes, file.name)]
+    : (await import('./mokoParser')).parseMokoBrushes(bytes, file.name);
+  const packs = parsed.filter((pack) => pack.brushes.length > 0);
+  if (packs.length === 0) {
+    throw new Error(t('No brushes were found in this file.'));
+  }
+
+  const groups: Array<{ id: string; name: string }> = [];
+  for (const pack of packs) groups.push(await savePackGroup(pack));
+  const brushes = packs.flatMap((pack) => pack.brushes);
+  subToolGroupStoreActions.setActiveTab(groups[0].id);
+
+  toolStoreActions.setToolRaw('brush');
+  toolStoreActions.updateBrushSettings(await prepareBrushSettingsForCsp(brushes[0]));
+  return {
+    groupId: groups[0].id,
+    groupName: groups.map((g) => g.name).join(', '),
+    brushes,
+    skippedCount: parsed.reduce((sum, pack) => sum + pack.skippedCount, 0),
+  };
+}
+
+/** Saves the brushes of one pack group and returns the sub tool group they are in. */
+async function savePackGroup(parsed: {
+  groupName: string;
+  brushes: CspBrush[];
+}): Promise<{ id: string; name: string }> {
+  const groupLabel = parsed.groupName.slice(0, 32).trim();
+  const existingGroup = useSubToolGroupStore
+    .getState()
+    .groups.find((g) => !isDecorationCustomGroup(g) && g.name === groupLabel);
+  const importedNames = new Set(parsed.brushes.map((b) => b.name.toLowerCase()));
+  const replacedIds = existingGroup
+    ? (await loadCustomBrushes())
+        .filter(
+          (b) => existingGroup.brushIds.includes(b.id) && importedNames.has(b.name.toLowerCase())
+        )
+        .map((b) => b.id)
+    : [];
+
+  for (const brush of parsed.brushes) {
+    await saveCustomBrush(brush);
+  }
+  const brushIds = parsed.brushes.map((b) => b.id);
+  let group = existingGroup;
+  if (group) {
+    for (const id of brushIds) subToolGroupStoreActions.moveBrushToGroup(id, group.id);
+  } else {
+    group = subToolGroupStoreActions.createGroup({ name: groupLabel, initialBrushIds: brushIds });
+  }
+  // The old copies go last, so a failed import never loses brushes.
+  for (const id of replacedIds) {
+    subToolGroupStoreActions.removeBrushFromAllGroups(id);
+    await deleteCustomBrush(id).catch(() => {});
+  }
+  return { id: group.id, name: group.name };
+}
+
+/** Toast text for a finished pack import. */
+export function describeBrushPackImport(result: BrushPackImportResult): string {
+  const params = { count: result.brushes.length, group: result.groupName };
+  return result.skippedCount > 0
+    ? t('Imported {count} brushes into "{group}" ({skipped} other tools skipped)', {
+        ...params,
+        skipped: result.skippedCount,
+      })
+    : t('Imported {count} brushes into "{group}"', params);
 }
 
 /**
@@ -1078,6 +1260,15 @@ export async function importBrushFiles(file: File): Promise<CspBrush[]> {
   }
 
   const primary = parsedBrushes[0];
+  for (const brush of parsedBrushes) {
+    if (brush.category === 'eraser') {
+      subToolGroupStoreActions.moveBrushToGroup(brush.id, 'eraser');
+    }
+  }
+  if (primary.category === 'eraser') {
+    toolStoreActions.selectEraserPreset(primary.id);
+    return parsedBrushes;
+  }
   toolStoreActions.setToolRaw('brush');
   const fullSettings = await prepareBrushSettingsForCsp(primary);
   toolStoreActions.updateBrushSettings(fullSettings);

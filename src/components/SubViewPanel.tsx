@@ -30,7 +30,7 @@ import {
   X,
   Rows3,
   Columns3,
-} from 'lucide-react';
+} from '../icons';
 import { CanvasColorMode } from '../types/editor';
 import { ThemePreset } from '../types/settings';
 import {

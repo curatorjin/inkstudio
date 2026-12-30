@@ -15,8 +15,8 @@
 //!   zero-copy upload to DX12 instanced vertex/storage buffers.
 
 use super::config::{
-    BrushDynamics, CspAngleDynamicsMode, CspSensorConfig, CspSubTipOrder, CspTipFlipMode,
-    NativeBrushConfig,
+    BrushDynamics, ColorChangeTarget, CspAngleDynamicsMode, CspSensorConfig, CspSubTipOrder,
+    CspTipFlipMode, NativeBrushConfig, WASH_DAB_SCALE,
 };
 use super::prng::Xoshiro256StarStar;
 use crate::stroke::{
@@ -41,10 +41,11 @@ pub struct GpuBrushDab {
     pub color_rgba: [f32; 4],
     /// `[bg_r, bg_g, bg_b, grain_strength]` (BG color for dual-tone tips + effective per-dab grain)
     pub bg_grain: [f32; 4],
-    /// `[flip_x_sign * opacity_ceiling, flip_y_sign, pressure, stroke_angle_rad]`
+    /// `[flip_x_sign * opacity_ceiling, flip_y_sign * streak_travel, pressure, stroke_angle_rad]`
     ///
     /// Sign of `extra[0]` encodes horizontal tip flip (`+1` or `-1`); `abs(extra[0])` encodes the
-    /// per-dab stroke Opacity ceiling (`0.004..=1.0`, default `1.0` = uncapped).
+    /// per-dab stroke Opacity ceiling (`0.004..=1.0`, default `1.0` = uncapped). `abs(extra[1])` is
+    /// `1.0` plus, for color streaks, the stroke length so far in brush radii.
     pub extra: [f32; 4],
 }
 
@@ -123,10 +124,38 @@ pub fn compute_csp_tilt_magnitude(tilt_x_deg: f32, tilt_y_deg: f32) -> f32 {
 /// Computes stylus tilt azimuth angle in radians (`atan2(tilt_y, tilt_x)`).
 #[inline]
 pub fn compute_tilt_azimuth_rad(tilt_x_deg: f32, tilt_y_deg: f32) -> f32 {
-    if tilt_x_deg.abs() < 0.5 && tilt_y_deg.abs() < 0.5 {
+    if is_pen_upright(tilt_x_deg, tilt_y_deg) {
         return 0.0;
     }
     tilt_y_deg.atan2(tilt_x_deg)
+}
+
+/// Too little tilt to tell where the pen points (also every mouse).
+#[inline]
+pub(crate) fn is_pen_upright(tilt_x_deg: f32, tilt_y_deg: f32) -> bool {
+    tilt_x_deg.abs() < 0.5 && tilt_y_deg.abs() < 0.5
+}
+
+/// What `Tilt` mode adds to the tilt azimuth of one pen sample, in radians: the brush's
+/// `tilt_angle_offset`, or the stroke direction while the pen is upright and the brush asks for it.
+#[inline]
+fn tilt_offset_rad(
+    config: &NativeBrushConfig,
+    tilt_x_deg: f32,
+    tilt_y_deg: f32,
+    stroke_angle_rad: f64,
+) -> f64 {
+    if config.custom_tip_angle_dynamics != CspAngleDynamicsMode::Tilt {
+        return 0.0;
+    }
+    if is_pen_upright(tilt_x_deg, tilt_y_deg) {
+        return if config.dynamics.tilt_follows_direction {
+            stroke_angle_rad
+        } else {
+            0.0
+        };
+    }
+    (config.dynamics.tilt_angle_offset as f64).to_radians()
 }
 
 /// Pre-compiled curve LUTs for a [`CspSensorConfig`] so per-dab evaluation is O(1).
@@ -340,7 +369,7 @@ pub fn compute_elliptical_step_distance(
     // Support radius of rotated ellipse along stroke tangent
     let proj_radius = ((rx * c).powi(2) + (ry * s).powi(2)).sqrt();
     let eff_diam = proj_radius * 2.0;
-    (eff_diam * (spacing_ratio as f64).clamp(0.015, 4.0)).max(0.35)
+    (eff_diam * (spacing_ratio as f64).clamp(0.01, 4.0)).max(0.35)
 }
 
 /// Computes CSP `adjustDensityByGap` per-dab alpha compensation.
@@ -692,18 +721,30 @@ pub fn apply_color_dynamics_scaled(
         ];
     }
 
-    // 2. HSV jitter
-    if dyn_cfg.hue_jitter > 0.001 || saturation_jitter > 0.001 || luminance_jitter > 0.001 {
+    // 2. HSV jitter (color streaks draw it in the dab shader instead)
+    let streaks = dyn_cfg.has_color_streaks();
+    let hue_jitter = if streaks { 0.0 } else { dyn_cfg.hue_jitter };
+    let saturation_jitter = if streaks { 0.0 } else { saturation_jitter };
+    let luminance_jitter = if streaks { 0.0 } else { luminance_jitter };
+    let hue_shift = dyn_cfg.hue_shift * m_hue;
+    let saturation_shift = dyn_cfg.saturation_shift * m_sat;
+    let luminance_shift = dyn_cfg.luminance_shift * m_lum;
+    let shifts = hue_shift.abs().max(saturation_shift.abs()).max(luminance_shift.abs()) > 0.001;
+    if shifts
+        || hue_jitter > 0.001
+        || saturation_jitter > 0.001
+        || luminance_jitter > 0.001
+    {
         let mut hsv = rgb_to_hsv(rgb);
         // hue_jitter can be specified either normalized (0..1) or degrees (0..180)
-        let hue_span = if dyn_cfg.hue_jitter > 1.0 {
-            (dyn_cfg.hue_jitter / 360.0).clamp(0.0, 0.5)
+        let hue_span = if hue_jitter > 1.0 {
+            (hue_jitter / 360.0).clamp(0.0, 0.5)
         } else {
-            dyn_cfg.hue_jitter.clamp(0.0, 1.0) * 0.5
+            hue_jitter.clamp(0.0, 1.0) * 0.5
         } * m_hue;
-        hsv[0] = (hsv[0] + r_hue * hue_span).rem_euclid(1.0);
-        hsv[1] = (hsv[1] + r_sat * saturation_jitter).clamp(0.0, 1.0);
-        hsv[2] = (hsv[2] + r_lum * luminance_jitter).clamp(0.0, 1.0);
+        hsv[0] = (hsv[0] + r_hue * hue_span + hue_shift).rem_euclid(1.0);
+        hsv[1] = (hsv[1] + r_sat * saturation_jitter + saturation_shift).clamp(0.0, 1.0);
+        hsv[2] = (hsv[2] + r_lum * luminance_jitter + luminance_shift).clamp(0.0, 1.0);
         rgb = hsv_to_rgb(hsv);
     }
 
@@ -716,6 +757,32 @@ pub fn apply_color_dynamics_scaled(
     }
 
     rgb
+}
+
+/// Color dynamics for the main and the second color with one set of random draws
+/// (`[fg_bg, hue, saturation, luminance, temperature]`).
+fn draw_color_dynamics(
+    fg: [f32; 3],
+    bg: [f32; 3],
+    dyn_cfg: &BrushDynamics,
+    mults: [f32; 4],
+    rng: &mut Xoshiro256StarStar,
+) -> ([f32; 3], [f32; 3]) {
+    let r = [
+        rng.next_f32(),
+        rng.next_signed_f32(),
+        rng.next_signed_f32(),
+        rng.next_signed_f32(),
+        rng.next_signed_f32(),
+    ];
+    let change = |color: [f32; 3]| {
+        apply_color_dynamics_scaled(color, bg, dyn_cfg, mults, r[0], r[1], r[2], r[3], r[4])
+    };
+    match dyn_cfg.color_change_target {
+        ColorChangeTarget::Main => (change(fg), bg),
+        ColorChangeTarget::Sub => (fg, change(bg)),
+        ColorChangeTarget::Both => (change(fg), change(bg)),
+    }
 }
 
 /// Stateful per-stroke dab emitter generating GPU-ready [`GpuBrushDab`] instances
@@ -739,7 +806,8 @@ pub struct StrokeDabEmitter {
     spray_density_luts: CompiledSensorLuts,
     spray_direction_luts: CompiledSensorLuts,
     color_jitter_luts: ColorJitterSensorLuts,
-    stroke_color: [f32; 3],
+    /// Main and second color of the stroke before any per-dab change.
+    stroke_colors: ([f32; 3], [f32; 3]),
     pub stroke_grain_offset: [f32; 2],
     last_tip_idx: usize,
     dab_counter: u32,
@@ -757,26 +825,43 @@ impl StrokeDabEmitter {
     ) -> Self {
         let mut rng = Xoshiro256StarStar::seed_from_u64(stroke_seed);
         let color_jitter_luts = ColorJitterSensorLuts::compile(&config.dynamics);
-        let stroke_color = if config.dynamics.color_jitter_enabled && !config.dynamics.color_jitter_per_dab {
+        let mut stroke_colors = (config.fg_color, config.bg_color);
+        if config.dynamics.color_jitter_enabled
+            && config.dynamics.stroke_jitter.iter().any(|&j| j > 0.001)
+        {
+            let [fg_bg_jitter, hue_jitter, saturation_jitter, luminance_jitter] =
+                config.dynamics.stroke_jitter;
+            let per_stroke = BrushDynamics {
+                color_jitter_enabled: true,
+                fg_bg_jitter,
+                hue_jitter,
+                saturation_jitter,
+                luminance_jitter,
+                color_change_target: config.dynamics.color_change_target,
+                ..BrushDynamics::default()
+            };
+            stroke_colors = draw_color_dynamics(
+                stroke_colors.0,
+                stroke_colors.1,
+                &per_stroke,
+                [1.0; 4],
+                &mut rng,
+            );
+        }
+        if config.dynamics.color_jitter_enabled && !config.dynamics.color_jitter_per_dab {
             let mults = color_jitter_sensor_mults(
                 &config.dynamics,
                 &color_jitter_luts,
                 ColorSensorInput::NEUTRAL,
             );
-            apply_color_dynamics_scaled(
-                config.fg_color,
-                config.bg_color,
+            stroke_colors = draw_color_dynamics(
+                stroke_colors.0,
+                stroke_colors.1,
                 &config.dynamics,
                 mults,
-                rng.next_f32(),
-                rng.next_signed_f32(),
-                rng.next_signed_f32(),
-                rng.next_signed_f32(),
-                rng.next_signed_f32(),
-            )
-        } else {
-            config.fg_color
-        };
+                &mut rng,
+            );
+        }
         let stroke_grain_offset = [rng.next_f32(), rng.next_f32()];
 
         let brush_pressure_lut = config
@@ -830,7 +915,7 @@ impl StrokeDabEmitter {
             spray_density_luts,
             spray_direction_luts,
             color_jitter_luts,
-            stroke_color,
+            stroke_colors,
             stroke_grain_offset,
             last_tip_idx: 0,
             dab_counter: 0,
@@ -879,7 +964,7 @@ impl StrokeDabEmitter {
             spray_density_luts: self.spray_density_luts.clone(),
             spray_direction_luts: self.spray_direction_luts.clone(),
             color_jitter_luts: self.color_jitter_luts.clone(),
-            stroke_color: self.stroke_color,
+            stroke_colors: self.stroke_colors,
             stroke_grain_offset: self.stroke_grain_offset,
             last_tip_idx: self.last_tip_idx,
             dab_counter: self.dab_counter,
@@ -905,8 +990,11 @@ impl StrokeDabEmitter {
     }
 
     #[inline]
-    fn needs_deferred_initial_dab(&self) -> bool {
-        matches!(
+    fn needs_deferred_initial_dab(&self, pt: &StrokePoint) -> bool {
+        (self.config.custom_tip_angle_dynamics == CspAngleDynamicsMode::Tilt
+            && self.config.dynamics.tilt_follows_direction
+            && is_pen_upright(pt.tilt_x, pt.tilt_y))
+            || matches!(
             self.config.custom_tip_angle_dynamics,
             CspAngleDynamicsMode::Direction
                 | CspAngleDynamicsMode::InitialDirection
@@ -940,7 +1028,7 @@ impl StrokeDabEmitter {
         out: &mut Vec<GpuBrushDab>,
     ) {
         if !self.resampler.has_emitted_first {
-            if self.needs_deferred_initial_dab() {
+            if self.needs_deferred_initial_dab(pt) {
                 self.pending_initial_point = Some(*pt);
                 return;
             }
@@ -1006,7 +1094,7 @@ impl StrokeDabEmitter {
 
         if let Some(ref ss) = config.size_sensor {
             let skip_pressure = match config.secondary_size_mode {
-                Some((_, _, true)) => !config.use_pressure,
+                Some((_, _, true)) => config.sensors_skip_pressure(),
                 _ => true,
             };
             if ss.is_any_enabled_channels(skip_pressure) {
@@ -1029,7 +1117,7 @@ impl StrokeDabEmitter {
         }
         diameter = (diameter * taper_size).max(0.25);
 
-        let skip_pressure = !config.use_pressure;
+        let skip_pressure = config.sensors_skip_pressure();
         let mut thickness = config.thickness.clamp(0.05, 20.0);
         if let Some(ref ts) = config.thickness_sensor {
             if ts.is_any_enabled_channels(skip_pressure) {
@@ -1060,7 +1148,7 @@ impl StrokeDabEmitter {
         out: &mut Vec<GpuBrushDab>,
     ) {
         let config = &self.config;
-        let base_spacing = config.spacing.clamp(0.02, 4.0);
+        let base_spacing = config.effective_spacing();
         let thickness_vert = config.thickness_vertical;
         let tip_aspect = self.tip_aspect;
         let base_angle_deg = config.custom_tip_angle;
@@ -1116,6 +1204,7 @@ impl StrokeDabEmitter {
                 CspAngleDynamicsMode::Tilt => {
                     (compute_tilt_azimuth_rad(pt.tilt_x, pt.tilt_y) as f64)
                         + (base_angle_deg as f64).to_radians()
+                        + tilt_offset_rad(config, pt.tilt_x, pt.tilt_y, angle_rad)
                 }
                 CspAngleDynamicsMode::Twist => {
                     (pt.twist as f64).to_radians() + (base_angle_deg as f64).to_radians()
@@ -1220,7 +1309,7 @@ impl StrokeDabEmitter {
             r_thick,
         );
 
-        let skip_pressure = !self.config.use_pressure;
+        let skip_pressure = self.config.sensors_skip_pressure();
 
         // 4. Separate per-dab Flow buildup from stroke-level Opacity ceiling!
         // - Flow (`flow * brush_density * density_sensor * taper.density`, gap-adjusted by actual
@@ -1263,6 +1352,23 @@ impl StrokeDabEmitter {
             }
         }
         op_ceiling = op_ceiling.clamp(0.004, 1.0);
+        // InkStudio brushes also thin every dab by the opacity; in CSP it only limits the stroke.
+        // Color mixing has no ceiling step, so there the dab has to carry it.
+        let dab_opacity = if self.config.csp_rules && !self.config.color_mixing {
+            1.0
+        } else {
+            op_ceiling
+        };
+
+        // A wash has no ceiling: the opacity thins the paint instead. The wash evens
+        // out thin paint a lot, the power gives the pressure some of its range back.
+        let wash = self.config.wash().is_some();
+        let (dab_opacity, op_ceiling) = if wash {
+            (op_ceiling.powf(1.5) * WASH_DAB_SCALE, 1.0)
+        } else {
+            (dab_opacity, op_ceiling)
+        };
+        let min_dab_alpha = if wash { 0.0 } else { 0.004 };
 
         let count_f = self.config.dynamics.count.clamp(1, 10) as f32;
         let is_spray = self.config.spray.as_ref().is_some_and(|s| s.enabled);
@@ -1274,9 +1380,9 @@ impl StrokeDabEmitter {
                 base_r / count_f
             }
         } else if is_spray {
-            self.config.spacing.clamp(0.02, 4.0)
+            self.config.effective_spacing()
         } else {
-            self.config.spacing.clamp(0.02, 4.0) / count_f
+            self.config.effective_spacing() / count_f
         };
         let flow_alpha = compute_gap_adjusted_alpha(
             flow_base,
@@ -1284,6 +1390,11 @@ impl StrokeDabEmitter {
             self.config.adjust_density_by_gap,
         );
 
+        let streak_travel = if self.config.dynamics.has_color_streaks() {
+            1.0 + arc_f.max(0.0) / (self.config.size * 0.5).max(0.25)
+        } else {
+            1.0
+        };
         let extra_angle_rad = if let Some(ref asen) = self.config.angle_sensor {
             if asen.is_any_enabled_channels(skip_pressure) {
                 let r = self.rng.next_f32();
@@ -1476,16 +1587,16 @@ impl StrokeDabEmitter {
                         self.rng.next_f32(),
                         self.rng.next_f32(),
                     );
-                    let dab_rgb = Self::eval_dab_color_split(
+                    let (dab_rgb, dab_bg) = Self::eval_dab_colors_split(
                         &self.config,
-                        self.stroke_color,
+                        self.stroke_colors,
                         &self.color_jitter_luts,
                         color_input,
                         &mut self.rng,
                     );
                     let flow_j =
                         1.0 - self.rng.next_f32() * self.config.dynamics.flow_jitter.clamp(0.0, 0.95);
-                    let dab_a = (flow_alpha * op_ceiling * flow_j).clamp(0.004, 1.0);
+                    let dab_a = (flow_alpha * dab_opacity * flow_j).clamp(min_dab_alpha, 1.0);
                     self.dab_counter = self.dab_counter.wrapping_add(1);
 
                     out.push(GpuBrushDab {
@@ -1498,12 +1609,12 @@ impl StrokeDabEmitter {
                         ],
                         color_rgba: [dab_rgb[0], dab_rgb[1], dab_rgb[2], dab_a],
                         bg_grain: [
-                            self.config.bg_color[0],
-                            self.config.bg_color[1],
-                            self.config.bg_color[2],
+                            dab_bg[0],
+                            dab_bg[1],
+                            dab_bg[2],
                             grain_strength,
                         ],
-                        extra: [fx * op_ceiling, fy, pt.pressure, stroke_angle_rad as f32],
+                        extra: [fx * op_ceiling, fy * streak_travel, pt.pressure, stroke_angle_rad as f32],
                     });
                     if self.record_telemetry {
                         self.last_batch_telemetry.push(telemetry);
@@ -1565,7 +1676,8 @@ impl StrokeDabEmitter {
                 pt.twist,
                 r_ang_mode,
                 r_ang_jitter,
-            ) + extra_angle_rad;
+            ) + tilt_offset_rad(&self.config, pt.tilt_x, pt.tilt_y, stroke_angle_rad)
+                + extra_angle_rad;
 
             let sub_idx = select_sub_tip_index(
                 self.tip_count,
@@ -1585,14 +1697,14 @@ impl StrokeDabEmitter {
                 self.rng.next_f32(),
             );
 
-            let dab_rgb = self.eval_dab_color(ColorSensorInput {
+            let (dab_rgb, dab_bg) = self.eval_dab_colors(ColorSensorInput {
                 pressure: pt.pressure,
                 tilt_mag,
                 velocity_screen: vel_screen,
                 arc_distance: arc_f,
                 skip_pressure,
             });
-            let dab_a = (flow_alpha * op_ceiling * flow_j).clamp(0.004, 1.0);
+            let dab_a = (flow_alpha * dab_opacity * flow_j).clamp(min_dab_alpha, 1.0);
             self.dab_counter = self.dab_counter.wrapping_add(1);
 
             out.push(GpuBrushDab {
@@ -1605,12 +1717,12 @@ impl StrokeDabEmitter {
                 ],
                 color_rgba: [dab_rgb[0], dab_rgb[1], dab_rgb[2], dab_a],
                 bg_grain: [
-                    self.config.bg_color[0],
-                    self.config.bg_color[1],
-                    self.config.bg_color[2],
+                    dab_bg[0],
+                    dab_bg[1],
+                    dab_bg[2],
                     grain_strength,
                 ],
-                extra: [fx * op_ceiling, fy, pt.pressure, stroke_angle_rad as f32],
+                extra: [fx * op_ceiling, fy * streak_travel, pt.pressure, stroke_angle_rad as f32],
             });
             if self.record_telemetry {
                 self.last_batch_telemetry.push(telemetry);
@@ -1619,10 +1731,10 @@ impl StrokeDabEmitter {
     }
 
     #[inline]
-    fn eval_dab_color(&mut self, input: ColorSensorInput) -> [f32; 3] {
-        Self::eval_dab_color_split(
+    fn eval_dab_colors(&mut self, input: ColorSensorInput) -> ([f32; 3], [f32; 3]) {
+        Self::eval_dab_colors_split(
             &self.config,
-            self.stroke_color,
+            self.stroke_colors,
             &self.color_jitter_luts,
             input,
             &mut self.rng,
@@ -1630,28 +1742,19 @@ impl StrokeDabEmitter {
     }
 
     #[inline]
-    fn eval_dab_color_split(
+    /// Main and second color of one dab.
+    fn eval_dab_colors_split(
         config: &NativeBrushConfig,
-        stroke_color: [f32; 3],
+        stroke_colors: ([f32; 3], [f32; 3]),
         luts: &ColorJitterSensorLuts,
         input: ColorSensorInput,
         rng: &mut Xoshiro256StarStar,
-    ) -> [f32; 3] {
+    ) -> ([f32; 3], [f32; 3]) {
         if config.dynamics.color_jitter_enabled && config.dynamics.color_jitter_per_dab {
             let mults = color_jitter_sensor_mults(&config.dynamics, luts, input);
-            apply_color_dynamics_scaled(
-                config.fg_color,
-                config.bg_color,
-                &config.dynamics,
-                mults,
-                rng.next_f32(),
-                rng.next_signed_f32(),
-                rng.next_signed_f32(),
-                rng.next_signed_f32(),
-                rng.next_signed_f32(),
-            )
+            draw_color_dynamics(stroke_colors.0, stroke_colors.1, &config.dynamics, mults, rng)
         } else {
-            stroke_color
+            stroke_colors
         }
     }
 }

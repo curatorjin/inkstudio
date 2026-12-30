@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { X, Loader2, Layers, Eye } from 'lucide-react';
+import { X, Loader2, Layers, Eye } from '../icons';
 import { LTConversionSettings } from '../types/editor';
 import { isImeComposing, useI18n } from '../i18n';
 
@@ -197,7 +197,7 @@ export const LTExtractionModal: React.FC<LTExtractionModalProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center justify-between shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Layers className="w-4 h-4 text-ui-accent shrink-0" />
             <span className="text-xs font-semibold tracking-wide truncate text-ui-primary">

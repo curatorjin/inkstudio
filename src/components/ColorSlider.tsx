@@ -6,7 +6,7 @@ import {
   Copy,
   Check,
   ArrowLeftRight,
-} from 'lucide-react';
+} from '../icons';
 import { ToolType, CanvasColorMode } from '../types/editor';
 import {
   hexToRgb,

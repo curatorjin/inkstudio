@@ -1,5 +1,5 @@
 import React from 'react';
-import { Users, ArrowRight, X } from 'lucide-react';
+import { Users, ArrowRight, X } from '../icons';
 import {
   ParsedCollabTarget,
   ParsedInviteLink,

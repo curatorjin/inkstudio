@@ -1,0 +1,42 @@
+# Maintainer: Sora <https://github.com/praisesora>
+
+pkgname=ink-studio-bin
+pkgver=2.4.1
+pkgrel=1
+pkgdesc='Painting, comics and animation software'
+arch=('x86_64')
+url='https://github.com/praisesora/inkstudio'
+license=('GPL-3.0-only')
+depends=(
+  'cairo'
+  'dbus'
+  'gcc-libs'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gst-plugins-bad'
+  'gst-plugins-good'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libnice'
+  'libsoup3'
+  'vulkan-icd-loader'
+  'webkit2gtk-4.1'
+  'xdg-desktop-portal'
+)
+optdepends=(
+  'ffmpeg: time-lapse recording'
+  'vulkan-driver: GPU canvas (CPU mode is used without it)'
+  'xdg-desktop-portal-impl: file dialogs'
+)
+provides=("ink-studio=$pkgver")
+conflicts=('ink-studio')
+# The binary is already built for release; stripping it here gains nothing.
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/Ink.Studio_${pkgver}_amd64.deb")
+sha256sums=('8bbac935acd90a9e29c196326152feec60302c237184d190d8c35491b2816f9a')
+
+package() {
+  # makepkg has already unpacked the .deb itself; the files are in its data archive.
+  bsdtar -xf "$srcdir"/data.tar.* --no-same-owner -C "$pkgdir"
+}

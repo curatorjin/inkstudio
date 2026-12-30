@@ -899,6 +899,7 @@ fn test_all_10_brush_pipelines_tile_boundary_visual_parity_and_cow_undo_redo() {
                 splay: 0.35,
                 irregularity: 0.25,
                 edge_ridge: 0.5,
+                ..Default::default()
             }),
             natural_paint: Some(NaturalPaintSettings {
                 enabled: true,
@@ -1600,6 +1601,7 @@ fn test_navigation_interrupts_active_stroke_cleanly_without_spurious_resume() {
             gesture,
             phys_x: 200.0,
             phys_y: y,
+            zoom_out_on_click: false,
             timestamp_ms: ts + 20.0,
         }));
         assert!(producers.nav.push(NativeNavEvent::GestureMove {
@@ -1612,7 +1614,7 @@ fn test_navigation_interrupts_active_stroke_cleanly_without_spurious_resume() {
             timestamp_ms: ts + 36.0,
         }));
 
-        let (committed, _, _) = wait_for_stroke_committed_count(&handle, 1, Duration::from_secs(3));
+        let (committed, _, _) = wait_for_stroke_committed_count(&handle, 1, crate::COLD_SHADER_TIMEOUT);
         assert_eq!(
             committed, 1,
             "Active stroke must commit cleanly when {gesture:?} navigation begins"
@@ -1706,7 +1708,7 @@ fn test_navigation_interrupts_active_stroke_cleanly_without_spurious_resume() {
         timestamp_ms: ts + 20.0,
     }));
     let (wheel_committed, _, _) =
-        wait_for_stroke_committed_count(&handle, 1, Duration::from_secs(3));
+        wait_for_stroke_committed_count(&handle, 1, crate::COLD_SHADER_TIMEOUT);
     assert_eq!(
         wheel_committed, 1,
         "Mouse Wheel zoom mid-stroke must commit the active stroke cleanly"

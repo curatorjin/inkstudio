@@ -5,10 +5,11 @@ import {
   X,
   RotateCcw,
   Grid3X3,
+  RotateCw,
   ArrowLeftRight,
   SlidersHorizontal,
   Lock,
-} from 'lucide-react';
+} from '../icons';
 import { CanvasDimensions } from '../types/editor';
 import { ResizeCanvasOptions } from '../types/settings';
 import { CanvasNavigationHandle, CameraTransformState } from '../hooks/useCanvasNavigation';
@@ -23,16 +24,18 @@ import {
   CropResizeHandleId,
   SnapGuides,
   applyCropRectToDraft,
+  applyCycleGridModeToDraft,
+  applyRotateSpiralToDraft,
   applyResetCropToDraft,
   applySwapDimensionsToDraft,
   createCropRectFromDrag,
-  cycleCropGridMode,
   draftToResizeCanvasOptions,
   getRotatedResizeCursor,
   isCropModified,
   moveCropRect,
   resizeCropRectByHandle,
 } from '../utils/canvasResizeCrop';
+import { computeGoldenSpiral, goldenSpiralPath } from '../utils/compositionGuides';
 
 export interface CanvasResizeOverlayProps {
   dimensions: CanvasDimensions;
@@ -53,7 +56,7 @@ const EDGE_HANDLES: CropResizeHandleId[] = ['n', 'e', 's', 'w'];
 const SNAP_THRESHOLD_SCREEN_PX = 6;
 const MARQUEE_DRAG_THRESHOLD_PX = 4;
 
-function isNavigationPointerDown(e: React.PointerEvent, isSpaceDown: boolean): boolean {
+export function isNavigationPointerDown(e: React.PointerEvent, isSpaceDown: boolean): boolean {
   if (e.button !== 0 || isSpaceDown) return true;
   const modSettings = useUiStore.getState().appSettings.modifierKeys;
   const resolved = resolvePointerModifierAction(
@@ -78,10 +81,11 @@ function isNavigationPointerDown(e: React.PointerEvent, isSpaceDown: boolean): b
 function getGridLabel(mode: CropGridMode): string {
   if (mode === 'thirds') return 'Rule of Thirds';
   if (mode === 'golden') return 'Golden Ratio';
+  if (mode === 'spiral') return 'Golden Spiral';
   return 'No Grid';
 }
 
-function getGridFractions(mode: CropGridMode): [number, number] | null {
+export function getGridFractions(mode: CropGridMode): [number, number] | null {
   if (mode === 'thirds') return [1 / 3, 2 / 3];
   if (mode === 'golden') return [0.381966, 0.618034];
   return null;
@@ -450,6 +454,13 @@ export const CanvasResizeOverlay: React.FC<CanvasResizeOverlayProps> = ({
     : '';
 
   const gridFractions = getGridFractions(draft.gridMode);
+  let spiralPath = '';
+  if (draft.gridMode === 'spiral') {
+    const spiral = computeGoldenSpiral(cropW, cropH, draft.spiralCorner);
+    spiralPath =
+      spiral.squares.map(([x1, y1, x2, y2]) => `M${x1} ${y1}L${x2} ${y2}`).join('') +
+      goldenSpiralPath(spiral);
+  }
   const patSize = Math.max(4, 14 * invZoom);
   const halfPat = patSize / 2;
 
@@ -736,6 +747,17 @@ export const CanvasResizeOverlay: React.FC<CanvasResizeOverlayProps> = ({
               </g>
             )}
 
+            {spiralPath && (
+              <g
+                opacity={isDragging ? 0.72 : 0.34}
+                transform={`translate(${cropX} ${cropY})`}
+                fill="none"
+              >
+                <path d={spiralPath} stroke="rgba(0, 0, 0, 0.45)" strokeWidth={1.8 * invZoom} />
+                <path d={spiralPath} stroke="#ffffff" strokeWidth={0.9 * invZoom} />
+              </g>
+            )}
+
             {/* Magnetic Snap Guide Lines */}
             {snapGuides.x !== undefined && (
               <line
@@ -913,12 +935,7 @@ export const CanvasResizeOverlay: React.FC<CanvasResizeOverlayProps> = ({
               <>
                 <button
                   type="button"
-                  onClick={() =>
-                    uiStoreActions.updateCanvasResizeDraft((prev) => ({
-                      ...prev,
-                      gridMode: cycleCropGridMode(prev.gridMode),
-                    }))
-                  }
+                  onClick={() => uiStoreActions.updateCanvasResizeDraft(applyCycleGridModeToDraft)}
                   title={t('Crop guide: {mode} (click to cycle)', {
                     mode: td(getGridLabel(draft.gridMode)),
                   })}
@@ -927,6 +944,19 @@ export const CanvasResizeOverlay: React.FC<CanvasResizeOverlayProps> = ({
                   <Grid3X3 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{td(getGridLabel(draft.gridMode))}</span>
                 </button>
+
+                {draft.gridMode === 'spiral' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      uiStoreActions.updateCanvasResizeDraft(applyRotateSpiralToDraft)
+                    }
+                    title={t('Rotate golden spiral')}
+                    className="px-2 py-1 rounded-ui-xs text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover flex items-center transition-colors cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </button>
+                )}
 
                 <button
                   type="button"

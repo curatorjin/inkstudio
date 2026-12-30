@@ -1337,6 +1337,8 @@ fn test_p4_gpu_all_9_paper_modes_and_12_dual_brush_modes() {
         DualBrushCompositeMode::Lighten,
         DualBrushCompositeMode::HardMix,
         DualBrushCompositeMode::Normal,
+        DualBrushCompositeMode::HeightPhotoshop,
+        DualBrushCompositeMode::ColorBurnPhotoshop,
     ];
     for (i, dmode) in all_dual_modes.iter().enumerate() {
         let mut doc = make_blank_doc(format!("doc-dual-{i}"), "Dual", 256, 256);
@@ -1380,6 +1382,58 @@ fn test_p4_gpu_all_9_paper_modes_and_12_dual_brush_modes() {
                 "Dual mode {:?} should carve primary stroke alpha: dual={alpha_sum} vs base={base_alpha_sum}",
                 dmode
             );
+        }
+    }
+}
+
+#[test]
+fn test_p4_watercolor_wash_pools_at_the_rim_without_tile_seams() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = make_headless_renderer(768, 512, 768, 512) else {
+        return;
+    };
+    // One brush below and one far above the size at which the blur switches to coarser cells.
+    for (size, y) in [(90.0f32, 128.0f64), (260.0, 300.0)] {
+        let mut doc = make_blank_doc("doc-wash", "Wash", 768, 512);
+        let lid = doc.active_layer_id.clone().unwrap();
+        let brush = NativeBrushConfig {
+            fg_color: [1.0, 0.0, 0.0],
+            size,
+            spacing: 0.08,
+            csp_rules: true,
+            watercolor: Some(crate::brush::WatercolorSettings {
+                enabled: true,
+                water: 0.75,
+                pigment: 0.6,
+                granulation: 0.0,
+                pull: 0.5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let pts = make_stroke_points_line(170.0, y, 600.0, y, 40, size);
+        emit_line_stroke_gpu(&mut renderer, &mut doc, &lid, brush, &pts, 77, false);
+
+        // Averaged along the stroke, since a wash has darker and lighter spots.
+        let row = |dy: f32| -> f32 {
+            let y = (y as f32 + dy) as u32;
+            (300..480u32).map(|x| f32::from(read_layer_pixel(&doc, &lid, x, y)[3])).sum::<f32>() / 180.0
+        };
+        let (center, rim) = (row(0.0), row(size * 0.42));
+        assert!(center > 15.0 && center < 200.0, "many dabs must not end in solid color: {center}");
+        assert!(rim > center * 1.1, "paint must gather at the rim: center={center} rim={rim}");
+        assert_eq!(read_layer_pixel(&doc, &lid, 400, (y as f32 - size * 0.6) as u32)[3], 0);
+
+        for dy in [-0.4f32, 0.0, 0.4] {
+            let y = (y as f32 + dy * size) as u32;
+            for x in [255u32, 511] {
+                let (l, r) = (read_layer_pixel(&doc, &lid, x, y), read_layer_pixel(&doc, &lid, x + 1, y));
+                assert!((i32::from(l[3]) - i32::from(r[3])).abs() <= 6, "seam at {x},{y}: {l:?} {r:?}");
+            }
+        }
+        for x in [320u32, 420] {
+            let (u, d) = (read_layer_pixel(&doc, &lid, x, 255), read_layer_pixel(&doc, &lid, x, 256));
+            assert!(size < 200.0 || (i32::from(u[3]) - i32::from(d[3])).abs() <= 6, "seam: {u:?} {d:?}");
         }
     }
 }

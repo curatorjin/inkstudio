@@ -11,11 +11,13 @@ import {
   Eraser,
   Pipette,
   PaintBucket,
+  PaintRoller,
   BoxSelect,
   Lasso,
   Wand2,
   Type,
   Frame,
+  Move,
   Scaling,
   SlidersHorizontal,
   Palette,
@@ -43,8 +45,11 @@ import {
   MousePointer2,
   Droplets,
   Menu,
-} from 'lucide-react';
-import { CspBrush, MenuItem, MenuSection, ToolType, isPaintTool } from '../types/editor';
+  BookOpen,
+  PersonStanding,
+  Boxes,
+} from '../icons';
+import { CspBrush, MenuItem, MenuSection, ToolType, isBrushLikeTool } from '../types/editor';
 import { ThemePreset } from '../types/settings';
 import {
   ALL_DOCK_PANEL_IDS,
@@ -70,6 +75,7 @@ import { useSymmetryRulerState } from '../utils/symmetryRuler';
 import {
   toolStoreActions,
   uiStoreActions,
+  selectActiveSubToolPresetId,
   useToolStore,
   useUiStore,
   useWorkspaceStore,
@@ -84,7 +90,7 @@ import {
   renderCommandIcon,
 } from './CommandBar';
 import { LiquifyIcon } from './LiquifyIcon';
-import { useI18n } from '../i18n';
+import { t as translate, useI18n } from '../i18n';
 import { SHOW_DECORATION_TOOL } from '../utils/decorationBrushes';
 
 const QUICK_TOOL_CATALOG: Array<{ id: ToolType; label: string }> = [
@@ -94,6 +100,7 @@ const QUICK_TOOL_CATALOG: Array<{ id: ToolType; label: string }> = [
   { id: 'pipette', label: 'Eyedropper' },
   { id: 'liquify', label: 'Liquify' },
   { id: 'fill', label: 'Fill Bucket' },
+  { id: 'easy-fill', label: 'Easy Fill Brush' },
   { id: 'gradient', label: 'Gradient' },
   { id: 'retouch', label: 'Retouch / Blend' },
   { id: 'shape', label: 'Shapes' },
@@ -103,6 +110,7 @@ const QUICK_TOOL_CATALOG: Array<{ id: ToolType; label: string }> = [
   { id: 'select-wand', label: 'Magic Wand' },
   { id: 'select-pen', label: 'Selection Pen' },
   { id: 'select-eraser', label: 'Selection Eraser' },
+  { id: 'move', label: 'Move' },
   { id: 'transform', label: 'Transform' },
   { id: 'text', label: 'Text' },
   { id: 'frame', label: 'Frame Border' },
@@ -168,9 +176,9 @@ function flattenMenuSections(sections: MenuSection[] | undefined): FlattenedMenu
       const cleanLabel = stripTrailingEllipsis(item.label);
       const pinnedLabel =
         item.id === 'ruler-symmetry-toggle'
-          ? 'Symmetry Ruler'
+          ? translate('Symmetry Ruler')
           : item.id.startsWith('ruler-symmetry-mode-')
-          ? `Symmetry: ${cleanLabel}`
+          ? translate('Symmetry: {mode}', { mode: cleanLabel })
           : cleanLabel;
 
       out.push({
@@ -207,6 +215,8 @@ function renderToolIcon(tool: ToolType): React.ReactNode {
       return <LiquifyIcon className={cls} />;
     case 'fill':
       return <PaintBucket className={cls} />;
+    case 'easy-fill':
+      return <PaintRoller className={cls} />;
     case 'gradient':
       return <Blend className={cls} />;
     case 'retouch':
@@ -225,6 +235,8 @@ function renderToolIcon(tool: ToolType): React.ReactNode {
       return <PenTool className={cls} />;
     case 'select-eraser':
       return <Eraser className={cls} />;
+    case 'move':
+      return <Move className={cls} />;
     case 'transform':
       return <Scaling className={cls} />;
     case 'text':
@@ -265,6 +277,10 @@ function renderPanelIcon(panelId: QuickAccessPanelTargetId): React.ReactNode {
       return <Images className={cls} />;
     case 'studio-3d':
       return <Box className={cls} />;
+    case 'objects-3d':
+      return <Boxes className={cls} />;
+    case 'materials-3d':
+      return <PersonStanding className={cls} />;
     case 'info':
       return <Info className={cls} />;
     case 'layers':
@@ -275,6 +291,8 @@ function renderPanelIcon(panelId: QuickAccessPanelTargetId): React.ReactNode {
       return <LayoutGrid className={cls} />;
     case 'auto-actions':
       return <Zap className={cls} />;
+    case 'pages':
+      return <BookOpen className={cls} />;
     case 'quick-brush':
       return <Star className={cls} />;
     case 'appearance-studio':
@@ -336,7 +354,7 @@ export const QuickAccessPanel: React.FC<QuickAccessPanelProps> = React.memo(({
 
   const activeTool = useToolStore((s) => s.tool);
   const primaryColor = useToolStore((s) => s.primaryColor);
-  const activePresetId = useToolStore((s) => s.activePresetId);
+  const activePresetId = useToolStore(selectActiveSubToolPresetId);
   const activeBrushName = useToolStore((s) => s.brushSettings.brushName);
 
   const [isEditing, setIsEditing] = useState(false);
@@ -524,7 +542,7 @@ export const QuickAccessPanel: React.FC<QuickAccessPanelProps> = React.memo(({
     if (item.kind === 'brush' && item.brushPresetId) {
       return (
         migrateLegacyPresetId(item.brushPresetId) === activePresetId &&
-        isPaintTool(activeTool)
+        isBrushLikeTool(activeTool)
       );
     }
     if (item.kind === 'color' && item.color) {

@@ -7,7 +7,7 @@ import {
   Info,
   RefreshCw,
   X,
-} from 'lucide-react';
+} from '../icons';
 import { version as APP_VERSION } from '../../package.json';
 import { isTauriEnvironment } from '../hooks/useMultiplayer';
 import { updaterService } from '../services/updaterService';
@@ -124,7 +124,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         className="bg-ui-panel rounded-ui-lg shadow-ui-popover w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden text-xs text-ui-primary border border-ui-default"
       >
         {/* Header */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
           <div className="flex items-center gap-2">
             <Info className="w-3.5 h-3.5 text-ui-accent" />
             <span id="about-modal-title" className="text-xs font-medium text-ui-primary">
@@ -214,6 +214,28 @@ export const AboutModal: React.FC<AboutModalProps> = ({
               >
                 <span>GNU GPL v3.0</span>
                 <ExternalLink className="w-3 h-3 opacity-70" />
+              </button>
+            </div>
+
+            <div className="px-3 py-2 flex items-start justify-between gap-2">
+              <span className="text-ui-muted shrink-0">{t('3D Skeleton')}</span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl('https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html')}
+                className="text-right text-ui-primary hover:text-ui-accent transition-colors cursor-pointer"
+              >
+                BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International ({t('modified')})
+              </button>
+            </div>
+
+            <div className="px-3 py-2 flex items-start justify-between gap-2">
+              <span className="text-ui-muted shrink-0">{t('Hand Scanner')}</span>
+              <button
+                type="button"
+                onClick={() => void openExternalUrl('https://github.com/google-ai-edge/mediapipe')}
+                className="text-right text-ui-primary hover:text-ui-accent transition-colors cursor-pointer"
+              >
+                MediaPipe by Google, Apache License 2.0 ({t('modified')})
               </button>
             </div>
 

@@ -10,7 +10,7 @@ import {
   Download,
   Upload,
   FolderPlus,
-} from 'lucide-react';
+} from '../icons';
 import {
   AutoAction,
   exportAutoActionSetsJson,

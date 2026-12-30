@@ -42,6 +42,7 @@ const ToggleSwitchInner: React.FC<ToggleSwitchProps> = ({
   const switchTrack = (
     <span
       aria-hidden="true"
+      data-toggle-track={checked ? 'on' : 'off'}
       className={`relative inline-flex items-center shrink-0 rounded-full border transition-colors ${trackDimensions} ${
         checked
           ? 'bg-ui-accent border-transparent'

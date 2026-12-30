@@ -33,9 +33,19 @@ vi.mock('@tauri-apps/api/window', () => ({
 let mockHostScaleHandler: ((event: { payload: number }) => void) | null = null;
 let mockHostScaleEventName: string | null = null;
 const mockUnlistenHostScale = vi.fn();
+let mockPageScale = 1;
+let mockPageScaleHandler: ((event: { payload: number }) => void) | null = null;
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(async (cmd: string) => (cmd === 'native_engine_get_page_scale' ? mockPageScale : null)),
+}));
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (name: string, cb: (event: { payload: number }) => void) => {
+    if (name === 'native-engine://page-scale-changed') {
+      mockPageScaleHandler = cb;
+      return vi.fn();
+    }
     mockHostScaleEventName = name;
     mockHostScaleHandler = cb;
     return mockUnlistenHostScale;
@@ -46,6 +56,7 @@ import {
   applyInterfaceScale,
   ensureLinuxDisplayScaleSync,
   EVENT_WINDOW_SCALE_CHANGED,
+  getActiveNativeWebviewZoom,
   getEffectivePhysicalDpr,
   INTERFACE_SCALE_APPLIED_EVENT,
   isWebKitGtkRuntime,
@@ -81,6 +92,8 @@ describe('getEffectivePhysicalDpr (setZoom vs devicePixelRatio)', () => {
     mockHostScaleHandler = null;
     mockHostScaleEventName = null;
     mockUnlistenHostScale.mockClear();
+    mockPageScale = 1;
+    mockPageScaleHandler = null;
   });
 
   afterEach(() => {
@@ -217,6 +230,27 @@ describe('getEffectivePhysicalDpr (setZoom vs devicePixelRatio)', () => {
     openGate();
     await sync;
     expect(getEffectivePhysicalDpr()).toBe(2);
+  });
+
+  it('Linux / WebKitGTK: the page scale from the system font DPI is part of the ratio', async () => {
+    // Linux Mint at 128 DPI: GTK scale 1, but WebKitGTK enlarges the whole page by 128 / 96.
+    // Without it the canvas was 1.33x too small and lay under the panels, which flickered.
+    mockWindowScaleFactor = 1;
+    mockPageScale = 128 / 96;
+    const { dispatchEvent } = stubRuntime({ ua: UA.webkitGtk, platform: 'Linux x86_64', dpr: 128 / 96 });
+    await ensureLinuxDisplayScaleSync();
+    expect(getEffectivePhysicalDpr()).toBeCloseTo(4 / 3, 10);
+    expect(getActiveNativeWebviewZoom()).toBeCloseTo(4 / 3, 10);
+
+    await applyInterfaceScale(150);
+    expect(setZoom).toHaveBeenLastCalledWith(1.5);
+    expect(getEffectivePhysicalDpr()).toBeCloseTo(2, 10);
+
+    dispatchEvent.mockClear();
+    mockPageScaleHandler!({ payload: 1 });
+    mockPageScaleHandler!({ payload: 0 });
+    expect(getEffectivePhysicalDpr()).toBeCloseTo(1.5, 10);
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
   });
 
   it('resetInterfaceScaleState drops the host scale subscription', async () => {

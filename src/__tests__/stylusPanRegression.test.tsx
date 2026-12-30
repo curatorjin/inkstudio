@@ -17,6 +17,8 @@ vi.mock('../utils/nativeEngineBridge', async (importOriginal) => {
 
 import { useCanvasPointerHandlers } from '../components/canvasArea/useCanvasPointerHandlers';
 import { useCanvasNavigation } from '../hooks/useCanvasNavigation';
+import { holdCanvasAction, releaseCanvasAction } from '../utils/heldCanvasAction';
+import { notePenActivity, resetPenActivity } from '../utils/penActivity';
 
 class MiniElement {
   nodeType = 1;
@@ -670,6 +672,125 @@ describe('Stylus drawing vs accidental Hand/Pan regressions', () => {
       });
     } finally {
       nowSpy.mockRestore();
+    }
+  });
+
+  it('steps the zoom at the pointer on a click and zooms freely on a drag', () => {
+    const viewportEl = dom.miniDoc.createElement('div');
+    let nav: ReturnType<typeof useCanvasNavigation> | null = null;
+    function NavHarness() {
+      nav = useCanvasNavigation({
+        dimensions: { width: 800, height: 600, dpi: 300 },
+        activeDocumentId: 'doc-zoom-click',
+      });
+      nav.viewportRef.current = viewportEl as any;
+      return null;
+    }
+    root = createRoot(hostEl as any);
+    act(() => {
+      root!.render(<NavHarness />);
+    });
+
+    const pointer = (type: string, clientX: number, extra = {}) =>
+      Object.assign(new Event(type, { cancelable: true }), {
+        pointerType: 'pen',
+        pointerId: 5,
+        button: 0,
+        buttons: type === 'pointerup' ? 0 : 1,
+        clientX,
+        clientY: 300,
+        altKey: false,
+        ...extra,
+      }) as any;
+    const gesture = (xs: number[], extra = {}) =>
+      act(() => {
+        nav!.startZoomDrag(pointer('pointerdown', xs[0], extra));
+        for (const x of xs) dom.miniWin.dispatchEvent(pointer('pointermove', x));
+        dom.miniWin.dispatchEvent(pointer('pointerup', xs[xs.length - 1]));
+      });
+    const paperX = (x: number) => (x - nav!.panRef.current.x) / nav!.zoomRef.current;
+
+    act(() => nav!.setZoomLive(0.9, true));
+    const under = paperX(450);
+    gesture([450, 452]);
+    expect(nav!.zoomRef.current).toBe(1);
+    expect(paperX(450)).toBeCloseTo(under, 3);
+
+    holdCanvasAction('KeyZ', 'zoom-drag');
+    gesture([450], { altKey: true });
+    releaseCanvasAction();
+    expect(nav!.zoomRef.current).toBe(0.75);
+
+    gesture([450, 456, 556, 450]);
+    expect(nav!.zoomRef.current).toBeCloseTo(0.75 * Math.exp(-6 * 0.007), 4);
+  });
+
+  it('ignores a palm with several contacts while the native pen draws, and keeps two-finger tap undo otherwise', () => {
+    const viewportEl = dom.miniDoc.createElement('div');
+    const onUndo = vi.fn();
+    function NavHarness() {
+      const nav = useCanvasNavigation({
+        dimensions: { width: 800, height: 600, dpi: 300 },
+        activeDocumentId: 'doc-palm',
+        onUndo,
+      });
+      nav.viewportRef.current = viewportEl as any;
+      return null;
+    }
+
+    let fakeNow = performance.now() + 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => fakeNow);
+    const touch = (type: string, pointerId: number) => {
+      const ev = Object.assign(new Event(type, { cancelable: true }), {
+        pointerType: 'touch',
+        pointerId,
+        clientX: 100 + pointerId * 40,
+        clientY: 200,
+        width: 12,
+        height: 12,
+        isPrimary: pointerId === 1,
+      });
+      act(() => {
+        (type === 'pointerdown' ? viewportEl : dom.miniWin).dispatchEvent(ev);
+      });
+    };
+    const down = () => [1, 2].forEach((id) => touch('pointerdown', id));
+    const up = () => [1, 2].forEach((id) => touch('pointerup', id));
+
+    resetPenActivity();
+    try {
+      root = createRoot(hostEl as any);
+      act(() => {
+        root!.render(<NavHarness />);
+      });
+
+      down();
+      up();
+      expect(onUndo).toHaveBeenCalledTimes(1);
+
+      // The palm lands while the pen draws.
+      notePenActivity('down', 'native');
+      down();
+      up();
+      notePenActivity('up', 'native');
+      expect(onUndo).toHaveBeenCalledTimes(1);
+
+      // The palm lands just before the pen.
+      fakeNow += 1000;
+      down();
+      notePenActivity('down', 'native');
+      up();
+      notePenActivity('up', 'native');
+      expect(onUndo).toHaveBeenCalledTimes(1);
+
+      // The pen is gone: the tap works again.
+      fakeNow += 1000;
+      down();
+      up();
+      expect(onUndo).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+      resetPenActivity();
     }
   });
 

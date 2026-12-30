@@ -1,5 +1,5 @@
 import React from 'react';
-import { Info, RotateCcw, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { Info, RotateCcw, ShieldAlert, SlidersHorizontal } from '../icons';
 import type { ToolType } from '../types/editor';
 import {
   DEFAULT_TOUCH_GESTURE_SETTINGS,
@@ -69,6 +69,7 @@ const FINGER_TOOL_LABELS: Partial<Record<ToolType, string>> = {
   gradient: 'Gradient',
   pen: 'Bézier Pen',
   object: 'Object',
+  move: 'Move',
 };
 
 const TWO_FINGER_SWIPE_OPTIONS: Array<{ value: TouchTwoFingerSwipeAction; label: string }> = [

@@ -460,6 +460,17 @@ impl ModifierKeyBindings {
         ModifierAction::None
     }
 
+    /// The action of a middle click. Tablet drivers often send the second side button of the pen
+    /// as a middle click, so with the pen nearby a changed `stylus_button2` wins.
+    #[inline]
+    pub fn middle_click_action(&self, pen_nearby: bool) -> ModifierAction {
+        if pen_nearby && self.stylus_button2 != Self::default().stylus_button2 {
+            self.stylus_button2
+        } else {
+            self.middle_click
+        }
+    }
+
     /// Returns whether 15-degree rotation snapping should be active for `(space, ctrl, alt)`.
     /// Alt/Ctrl snap rotation to 15° unless that modifier is itself bound to activate Rotate
     /// (e.g. `alt_space = Rotate` or `ctrl_space = Rotate`).
@@ -536,7 +547,7 @@ impl Default for InteractionPolicy {
 
 /// High-frequency tablet/pen sample pushed directly into the lock-free `rtrb` ring buffer
 /// from `src-tauri/src/tablet_input.rs` (zero JSON, zero IPC).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct NativeInputSample {
     /// Sub-pixel physical X coordinate relative to the top-level window client origin.
     pub phys_x: f32,
@@ -582,6 +593,8 @@ pub enum NativeNavEvent {
         gesture: NativeNavGesture,
         phys_x: f32,
         phys_y: f32,
+        /// A click with the zoom gesture zooms out instead of in.
+        zoom_out_on_click: bool,
         timestamp_ms: f64,
     },
     GestureMove {
@@ -700,6 +713,10 @@ pub enum EngineCommand {
         straight: Option<crate::stroke::StraightRulerConfig>,
         perspective: Option<crate::stroke::PerspectiveRulerConfig>,
     },
+    /// Turns the QuickShape hold detection on or off.
+    SetQuickShapeEnabled(bool),
+    /// Paints the held stroke `id` again along a shape (`[x, y, corner]` in canvas pixels).
+    QuickShapeApply { id: u32, points: Vec<[f64; 3]> },
     /// Updates active symmetry / mirror / radial / kaleidoscope ruler configuration.
     SetSymmetryRuler(Option<crate::stroke::SymmetryRulerConfig>),
     /// Updates stabilizer physics mode (`WeightedEma` vs `PullString` "Lazy Mouse") & radius.
@@ -742,6 +759,14 @@ pub enum EngineCommand {
     /// render thread using the already-warm `GpuTilePool`, returning `(w, h, rgba8)` via `reply`.
     RenderDocumentFlattened {
         doc_id: Option<String>,
+        options: crate::compositor::FlattenOptions,
+        reply: Rgba8ImageReply,
+    },
+    /// Flattens a document that is not open in the document manager (e.g. a comic page during a
+    /// batch export) and frees its GPU resources again. Needs the GPU renderer: the CPU one
+    /// leaves out comic frames and adjustment layers.
+    RenderSnapshotFlattened {
+        doc: std::sync::Arc<crate::document::Document>,
         options: crate::compositor::FlattenOptions,
         reply: Rgba8ImageReply,
     },
@@ -950,6 +975,31 @@ pub struct ThumbnailUpdate {
     pub mask_thumbnail_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuickShapePhase {
+    /// The pen rests at the end of a stroke; `points` is the raw path so far.
+    Hold,
+    /// The pen moved after the stroke became a shape.
+    Drag,
+    /// The stroke is over.
+    End,
+}
+
+/// QuickShape progress of the stroke `id`, in canvas pixels.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickShapeEvent {
+    pub id: u32,
+    pub phase: QuickShapePhase,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+    pub x: f64,
+    pub y: f64,
+    pub shift: bool,
+    pub alt: bool,
+}
+
 /// Lightweight events emitted from `ink-engine` back to the host (throttled outside hot strokes).
 #[derive(Debug, Clone)]
 pub enum EngineEvent {
@@ -968,6 +1018,8 @@ pub enum EngineEvent {
         doc_y: Option<i32>,
         pressure: f32,
     },
+    /// The pen rests on a stroke, adjusts its shape, or lifted from it.
+    QuickShape(QuickShapeEvent),
     /// Emitted whenever Rust-side undo/redo history mutates (e.g. native stroke commit).
     HistoryChanged {
         doc_id: String,
@@ -1032,7 +1084,7 @@ pub enum EngineEvent {
         doc_id: String,
         frame_index: u32,
         layer: crate::document::LayerNodeMeta,
-        insert_index: usize,
+        folder: Option<crate::document::CelFolder>,
     },
     /// Emitted after OS DPI/display changes or window restore from minimize so the host UI
     /// re-measures physical viewport cutout bounds and occlusion rects even if CSS size is unchanged.
@@ -1289,5 +1341,21 @@ mod modifier_key_tests {
 
         // Default Shift+Space Rotate still snaps when Alt is held.
         assert!(defaults.should_snap_rotation_15_deg(true, false, true));
+    }
+}
+
+#[cfg(test)]
+mod pen_side_button_tests {
+    use super::*;
+
+    #[test]
+    fn middle_click_of_the_pen_follows_a_changed_pen_setting() {
+        let default = ModifierKeyBindings::default();
+        assert_eq!(default.middle_click_action(true), ModifierAction::Pan);
+        let mouse_changed = ModifierKeyBindings { middle_click: ModifierAction::Rotate, ..default };
+        assert_eq!(mouse_changed.middle_click_action(true), ModifierAction::Rotate);
+        let pen_changed = ModifierKeyBindings { stylus_button2: ModifierAction::BrushSize, ..default };
+        assert_eq!(pen_changed.middle_click_action(true), ModifierAction::BrushSize);
+        assert_eq!(pen_changed.middle_click_action(false), ModifierAction::Pan);
     }
 }

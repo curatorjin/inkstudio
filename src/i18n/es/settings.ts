@@ -62,11 +62,18 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Increase Interface Size': 'Aumentar el tamaño de la interfaz',
   'Reset Interface Size to 100%': 'Restablecer el tamaño de la interfaz al 100%',
   'UI Scale': 'Escala de la interfaz',
+  'Icon Size': 'Tamaño de los iconos',
+  'Makes only the icons bigger, text and panels keep their size':
+    'Agranda solo los iconos; el texto y los paneles conservan su tamaño',
   'Viewport Overlays': 'Superposiciones de la vista',
   'Transparency Checkerboard': 'Damero de transparencia',
+  'Canvas Drop Shadow': 'Sombra del lienzo',
   'Cursor Coordinates': 'Coordenadas del cursor',
   'Stylus Pressure Readout': 'Indicador de presión del lápiz',
   'Application': 'Aplicación',
+  'Confirm before deleting brushes': 'Confirmar antes de eliminar pinceles',
+  'Deleting a whole group of brushes always asks':
+    'Al eliminar un grupo entero de pinceles siempre se pregunta',
   'Confirm before closing Ink Studio': 'Confirmar antes de cerrar Ink Studio',
   'Ask for confirmation when closing the application with no unsaved canvases':
     'Pedir confirmación al cerrar la aplicación si no hay lienzos sin guardar',
@@ -132,6 +139,7 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Search commands or keys...': 'Buscar comandos o teclas...',
   'Click any key badge to rebind. Supports Ctrl, {osKey} (OS), Shift, and Alt — including direct shortcuts for custom sub tools & groups.':
     'Haz clic en cualquier tecla para reasignarla. Admiten Ctrl, {osKey} (SO), Shift y Alt, también en atajos directos para subherramientas y grupos personalizados.',
+  'Show sub tools without a shortcut ({count})': 'Mostrar subherramientas sin atajo ({count})',
   'Reset all keybindings to defaults': 'Restablecer todos los atajos a los valores predeterminados',
   'Shortcuts reset to defaults': 'Atajos restablecidos a los valores predeterminados',
   'Recording shortcut — press any key combo with Ctrl, {osKey}, Shift, or Alt (Esc to cancel)':
@@ -164,7 +172,18 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Exported keyboard shortcuts': 'Atajos de teclado exportados',
   'Failed to export keyboard shortcuts': 'No se pudieron exportar los atajos de teclado',
   'Invalid shortcuts file': 'Archivo de atajos no válido',
-  'Imported keyboard shortcuts': 'Atajos de teclado importados',
+  'Ink Studio (default)': 'Ink Studio (predeterminado)',
+  'Save as preset': 'Guardar como preajuste',
+  'Preset name': 'Nombre del preajuste',
+  'Delete this preset': 'Eliminar este preajuste',
+  'Delete the shortcut preset "{name}"?': '¿Eliminar el preajuste de atajos «{name}»?',
+  'Shortcut preset applied: {name}': 'Preajuste de atajos aplicado: {name}',
+  'Shortcut preset saved: {name}': 'Preajuste de atajos guardado: {name}',
+  'Shortcut preset imported: {name}': 'Preajuste de atajos importado: {name}',
+  'Shortcut preset deleted: {name}': 'Preajuste de atajos eliminado: {name}',
+  'Failed to save shortcut preset': 'No se pudo guardar el preajuste de atajos',
+  'Shortcut presets': 'Preajustes de atajos',
+  'Presets and exported files also include modifier keys and the mouse wheel.': 'Los preajustes y los archivos exportados también incluyen las teclas modificadoras y la rueda del ratón.',
   'Failed to import keyboard shortcuts': 'No se pudieron importar los atajos de teclado',
   'Keyboard layout': 'Distribución del teclado',
   'Numpad': 'Teclado numérico',
@@ -266,6 +285,18 @@ export const ES_SETTINGS: TranslationDictionary = {
     'Manipula modelos 3D, iluminación, cámara y poses en el lienzo',
   'Selection Pen': 'Pluma de selección',
   'Paint freehand selection mask strokes': 'Pinta trazos de máscara de selección a mano alzada',
+  'Pan Canvas': 'Desplazar el lienzo',
+  'Hold the key and drag to move the canvas': 'Mantén la tecla y arrastra para mover el lienzo',
+  'Hold the key and drag to rotate the canvas': 'Mantén la tecla y arrastra para rotar el lienzo',
+  'Zoom Canvas': 'Zoom del lienzo',
+  'Hold the key and drag to zoom in or out. A click zooms in one step, with Alt it zooms out':
+    'Mantén la tecla y arrastra para acercar o alejar. Un clic acerca un paso, con Alt aleja',
+  'Resize Brush': 'Cambiar el tamaño del pincel',
+  'Hold the key and drag to change the size and hardness of the brush':
+    'Mantén la tecla y arrastra para cambiar el tamaño y la dureza del pincel',
+  'Move Tool': 'Herramienta Mover',
+  'Drag the layer or the selected pixels to another place':
+    'Arrastra la capa o los píxeles seleccionados a otro lugar',
   'Object Tool': 'Herramienta Objeto',
   'Select and manipulate vector and frame objects':
     'Selecciona y manipula objetos vectoriales y de cuadro',
@@ -366,6 +397,7 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Toggle interactive straight ruler overlay': 'Muestra u oculta la regla recta interactiva',
   'Toggle Perspective Ruler': 'Mostrar u ocultar la regla de perspectiva',
   'Add or toggle 2-point perspective ruler': 'Añade o muestra la regla de perspectiva de dos puntos',
+  'Toggle Composition Guides': 'Mostrar u ocultar las guías de composición',
   'Toggle Perspective Snapping': 'Activar o desactivar el ajuste a la perspectiva',
   'Enable or disable brush snapping to perspective guides':
     'Activa o desactiva el ajuste del pincel a las guías de perspectiva',
@@ -375,6 +407,7 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Clone active layer': 'Duplica la capa activa',
   'Group Selected Layers': 'Agrupar las capas seleccionadas',
   'Place selected layers in a folder': 'Coloca las capas seleccionadas en una carpeta',
+  'Delete the active or selected unlocked layers': 'Elimina las capas activas o seleccionadas que no estén bloqueadas',
   'Undo': 'Deshacer',
   'Undo last canvas action': 'Deshace la última acción en el lienzo',
   'Redo': 'Rehacer',
@@ -409,6 +442,8 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Hue / Saturation': 'Tono y saturación',
   'Open Hue & Saturation tonal correction': 'Abre la corrección tonal de tono y saturación',
   'Group: {name}': 'Grupo: {name}',
+  'Open the "{name}" sub tool group with its last used brush':
+    'Abre el grupo de subherramientas “{name}” con el último pincel usado',
   'Open custom sub tool group "{name}" ({count} sub tool)':
     'Abre el grupo de subherramientas personalizado “{name}” ({count} subherramienta)',
   'Open custom sub tool group "{name}" ({count} sub tools)':
@@ -487,7 +522,7 @@ export const ES_SETTINGS: TranslationDictionary = {
   'View Update': 'Ver la actualización',
   'A new version of Ink Studio is available': 'Hay una nueva versión de Ink Studio disponible',
   'Open GitHub Releases': 'Abrir GitHub Releases',
-  'This copy of Ink Studio is managed by your package manager. Download the new version from GitHub Releases.': 'Esta copia de Ink Studio la gestiona tu gestor de paquetes. Descarga la nueva versión desde GitHub Releases.',
+  'This copy of Ink Studio does not update itself. Download the new version from GitHub Releases.': 'Esta copia de Ink Studio no se actualiza sola. Descarga la nueva versión desde GitHub Releases.',
   'View Progress': 'Ver el progreso',
   'Automatically check for updates on startup': 'Buscar actualizaciones automáticamente al iniciar',
   'What\'s New in v{version}': 'Novedades de la versión v{version}',
@@ -517,6 +552,9 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Workspace & Bars': 'Espacio de trabajo y barras',
 
   // Look Presets & Descriptions
+  'Studio Grey': 'Gris de estudio',
+  'Medium grey panels with clear edges, visible fields and solid blue-grey selections':
+    'Paneles de gris medio con bordes claros, campos visibles y selecciones sólidas gris azulado',
   'Graphite Atelier': 'Atelier de grafito',
   'Neutral charcoal dark studio calibrated for color-accurate painting':
     'Estudio oscuro de carbón neutro calibrado para pintar con colores precisos',
@@ -644,6 +682,8 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Section titles': 'Títulos de sección',
   'Hints and captions': 'Sugerencias y leyendas',
   'Toolbar and panel icons': 'Iconos de la barra de herramientas y de los paneles',
+  'Dialog Icons': 'Iconos de diálogos',
+  'Icons in dialogs and prompts': 'Iconos en diálogos y avisos',
   'Selection and highlights': 'Selección y resaltados',
   'Panel and control outlines': 'Contornos de paneles y controles',
   'Keyboard focus outline': 'Contorno de enfoque del teclado',
@@ -767,6 +807,36 @@ export const ES_SETTINGS: TranslationDictionary = {
     'El preajuste de tema debe incluir una cadena "name" no vacía.',
   'Theme preset must include an "appearance" configuration object.':
     'El preajuste de tema debe incluir un objeto de configuración "appearance".',
+  'Design': 'Diseño',
+  'design::Modern': 'Moderno',
+  'design::Old': 'Antiguo',
+  'iconPack::Line': 'Líneas',
+  'iconPack::Solid': 'Sólidos',
+  'iconPack::Old Color': 'Antiguos en color',
+  'iconPack::Old Gray': 'Antiguos en gris',
+  'Flat panels and thin line icons': 'Paneles planos e iconos de línea fina',
+  'Raised buttons, title bars and color icons, like programs of the 2000s': 'Botones en relieve, barras de título e iconos en color, como los programas de los 2000',
+  'Old': 'Antiguo',
+  'Old Beige': 'Beige antiguo',
+  'Old Silver': 'Plata antigua',
+  'design::Simplified': 'Simplificado',
+  'Simple Dark': 'Oscuro simple',
+  'Simple Gray': 'Gris simple',
+  'Simple Light': 'Claro simple',
+  'Larger text and rows, almost no borders, brush groups in a menu': 'Texto y filas más grandes, casi sin bordes y grupos de pinceles en un menú',
+  'Neutral dark panels with fields and rows set apart by tone instead of lines': 'Paneles oscuros neutros, con campos y filas separados por tono en lugar de líneas',
+  'Neutral mid-gray panels with darker fields, easy on the eyes in a lit room': 'Paneles gris medio neutros con campos más oscuros, cómodos en una habitación iluminada',
+  'Neutral near-white panels around a gray desk': 'Paneles neutros casi blancos alrededor de una mesa gris',
+  'Show around the canvas': 'Mostrar alrededor del lienzo',
+  'Size and opacity strip': 'Barra de tamaño y opacidad',
+  'Brush size grid': 'Cuadrícula de tamaños de pincel',
+  'Brush groups and actions': 'Grupos de pinceles y acciones',
+  'Scroll groups left': 'Desplazar grupos a la izquierda',
+  'Scroll groups right': 'Desplazar grupos a la derecha',
+  'Sandy beige panels and a grey desk, like desktop programs of the early 2000s': 'Paneles beige arena y mesa gris, como los programas de escritorio de principios de los 2000',
+  'Cool silver panels, like drawing programs of the late 2000s': 'Paneles plateados fríos, como los programas de dibujo de finales de los 2000',
+  'Invalid design "{value}".': 'design no válido: “{value}”.',
+  'Invalid iconPack "{value}".': 'iconPack no válido: “{value}”.',
   'Invalid lookPreset "{value}".': 'lookPreset no válido: “{value}”.',
   'Invalid baseLookPreset "{value}".': 'baseLookPreset no válido: “{value}”.',
   'Invalid canvasMatteMode "{value}".': 'canvasMatteMode no válido: “{value}”.',
@@ -820,8 +890,8 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Slim left tool rail, right Color/Brushes/Layers stack & top Options Bar':
     'Barra de herramientas estrecha a la izquierda, pila de Color/Pinceles/Capas a la derecha y barra de opciones arriba',
   'Clip Studio': 'Clip Studio',
-  'Classic CSP SubTool / Property / Size left + Navigator / Color / Layers right':
-    'Configuración clásica de CSP: Subherramienta / Propiedades / Tamaño a la izquierda y Navegador / Color / Capas a la derecha',
+  'Classic CSP SubTool / Property / Color left + Navigator / Layers right':
+    'Configuración clásica de CSP: Subherramienta / Propiedades / Color a la izquierda y Navegador / Capas a la derecha',
   'Manga Studio': 'Estudio de manga',
   'Inking-first panels with dedicated Quick Access & Brush Size stack':
     'Paneles centrados en el entintado, con Acceso rápido y Tamaño del pincel siempre visibles',
@@ -1185,6 +1255,7 @@ export const ES_SETTINGS: TranslationDictionary = {
   'INK-7429-K8P2M9 or invite link (ws://, wss://, trycloudflare.com)':
     'INK-7429-K8P2M9 o enlace de invitación (ws://, wss://, trycloudflare.com)',
   'Room Passcode (if separate)': 'Contraseña de la sala (si va aparte)',
+  'Enter the Room Passcode to join this room': 'Introduce la contraseña de la sala para unirte',
   'Optional': 'Opcional',
   'e.g. K8P2M9': 'p. ej., K8P2M9',
   'WebRTC P2P Room detected ({code})': 'Sala WebRTC P2P detectada ({code})',
@@ -1252,9 +1323,8 @@ export const ES_SETTINGS: TranslationDictionary = {
     'Compatible con tabletas gráficas, la presión del lápiz y la sincronización en tiempo real.',
 
   // Multiplayer & Collab Sync Hook Toasts & Messages
-  'Host disconnected — the P2P room has ended. Your canvas remains open locally.':
-    'El anfitrión se desconectó y la sala P2P ha finalizado. Tu lienzo sigue abierto en local.',
-  'Unable to reconnect to collaborative session': 'No se pudo reconectar a la sesión de colaboración',
+  'Still no connection to the room. You can keep drawing: reconnection continues until you leave.':
+    'Sigue sin haber conexión con la sala. Puedes seguir dibujando: se intentará reconectar hasta que salgas.',
   'Reconnected to collaborative session': 'Reconectado a la sesión de colaboración',
   'Access denied': 'Acceso denegado',
   'Your role was changed to Viewer (read-only)': 'Tu rol ha cambiado a espectador (solo lectura)',
@@ -1463,8 +1533,8 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Soft Peach': 'Melocotón suave',
   'Soft Lavender': 'Lavanda suave',
   'Edit Quick Palette': 'Editar paleta rápida',
-  'Customize the colors, sliders, and quick action buttons shown in the floating Quick Palette popover':
-    'Personaliza los colores, deslizadores y botones de acción rápida de la paleta rápida flotante',
+  'Customize the brushes, colors, sliders, and quick action buttons shown in the floating Quick Palette popover':
+    'Personaliza los pinceles, colores, deslizadores y botones de acción rápida de la paleta rápida flotante',
   'Recent': 'Recientes',
   'Add colors below': 'Añade colores abajo',
   'Pick Color': 'Elegir color',
@@ -1473,6 +1543,42 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Add Action': 'Añadir acción',
   'Reset Defaults': 'Restablecer valores',
   'No colors — click Edit to add': 'Sin colores — haz clic en Editar para añadir',
+
+  // Shapes and modes of tools, solo mode, Auto Action steps
+  'Line Shape': 'Forma: línea',
+  'Rectangle / Square Shape': 'Forma: rectángulo / cuadrado',
+  'Rounded Rectangle Shape': 'Forma: rectángulo redondeado',
+  'Ellipse / Circle Shape': 'Forma: elipse / círculo',
+  'Triangle Shape': 'Forma: triángulo',
+  'Polygon Shape': 'Forma: polígono',
+  'Star Shape': 'Forma: estrella',
+  'Arrow Shape': 'Forma: flecha',
+  'Bucket: All Visible Layers': 'Bote de relleno: todas las capas visibles',
+  'Bucket: Active Layer': 'Bote de relleno: capa activa',
+  'Bucket: Reference Layer': 'Bote de relleno: capa de referencia',
+  'Conical Gradient': 'Degradado cónico',
+  'Diamond Gradient': 'Degradado de rombo',
+  'Liquify: Push': 'Licuar: empujar',
+  'Liquify: Expand': 'Licuar: expandir',
+  'Liquify: Pinch': 'Licuar: contraer',
+  'Liquify: Push Left': 'Licuar: empujar a la izquierda',
+  'Liquify: Push Right': 'Licuar: empujar a la derecha',
+  'Liquify: Twirl Clockwise': 'Licuar: girar a la derecha',
+  'Liquify: Twirl Counterclockwise': 'Licuar: girar a la izquierda',
+  'Liquify: Reconstruct': 'Licuar: reconstruir',
+  'Switch to the shape tool with this shape': 'Cambia a la herramienta de formas con esta forma',
+  'Switch to the fill tool in this mode': 'Cambia a la herramienta de relleno en este modo',
+  'Switch to the gradient tool with this type': 'Cambia a la herramienta Degradado con este tipo',
+  'Switch to the retouch tool in this mode': 'Cambia a la herramienta de retoque en este modo',
+  'Switch to the liquify tool in this mode': 'Cambia a la herramienta Licuar en este modo',
+  'Show only the active layer, press again to bring the other layers back': 'Muestra solo la capa activa; púlsalo otra vez para recuperar las demás',
+  'Auto Actions': 'Acciones automáticas',
+  'Rename Layer: {name}': 'Cambiar el nombre de la capa: {name}',
+  'Layer Tint: ON': 'Color de capa: activado',
+  'Layer Tint: OFF': 'Color de capa: desactivado',
+  'Screentone: ON': 'Tramado: activado',
+  'Screentone: OFF': 'Tramado: desactivado',
+  'Fill: {color}': 'Rellenar: {color}',
 
   // Contextual homonym disambiguations
   'appearanceTab::Chrome': 'Interfaz',

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Globe } from 'lucide-react';
+import { Globe } from '../icons';
 import {
   DISCORD_INVITE_URL,
   GITHUB_REPO_URL,

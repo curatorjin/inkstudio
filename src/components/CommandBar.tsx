@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Save,
   Undo2,
@@ -33,14 +34,15 @@ import {
   Lock,
   Unlock,
   Hand,
-} from 'lucide-react';
+} from '../icons';
+import { packIcon } from '../icons/PackIcon';
 import {
   BUILT_IN_WORKSPACE_PRESET_IDS,
   COMMAND_CATALOG,
   CommandActionId,
   WORKSPACE_PRESET_LABELS,
 } from '../types/workspace';
-import { HEADER_BUTTONS } from '../utils/workspacePresets';
+import { HEADER_BUTTONS, getPresetDefaultToolOptionsBar } from '../utils/workspacePresets';
 import { ToolType } from '../types/editor';
 import { ThemePreset } from '../types/settings';
 import { isTauriEnvironment } from '../hooks/useMultiplayer';
@@ -59,10 +61,8 @@ import {
 } from '../utils/symmetryRuler';
 import { isImeComposing, t as translate, useI18n } from '../i18n';
 
-export const SymmetryIcon: React.FC<{ className?: string }> = ({
-  className = 'w-3.5 h-3.5 shrink-0',
-}) => (
-  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+const SymmetryLine: React.FC<{ className?: string }> = ({ className }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={`ui-icon ${className}`} aria-hidden="true">
     <path
       d="M8 2v2M8 6.5v3M8 12v2"
       stroke="currentColor"
@@ -85,6 +85,12 @@ export const SymmetryIcon: React.FC<{ className?: string }> = ({
     />
   </svg>
 );
+
+const SymmetryPacked = packIcon('Symmetry', SymmetryLine);
+
+export const SymmetryIcon: React.FC<{ className?: string }> = ({
+  className = 'w-3.5 h-3.5 shrink-0',
+}) => <SymmetryPacked className={className} />;
 
 export async function toggleAppFullscreen(): Promise<void> {
   try {
@@ -364,6 +370,57 @@ export function isCommandActive(
   return false;
 }
 
+interface CommandBarPopoverProps {
+  anchorRef: React.RefObject<HTMLElement | null>;
+  popoverRef: React.RefObject<HTMLDivElement | null>;
+  width: number;
+  className: string;
+  testId: string;
+  children: React.ReactNode;
+}
+
+/**
+ * A menu hanging below its button in the top bar. It renders into `document.body`, because the
+ * top bar clips everything that sticks out of it.
+ */
+const CommandBarPopover: React.FC<CommandBarPopoverProps> = ({
+  anchorRef,
+  popoverRef,
+  width,
+  className,
+  testId,
+  children,
+}) => {
+  const [pos, setPos] = useState({ top: 36, left: 8 });
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setPos({
+        top: Math.round(rect.bottom + 4),
+        left: Math.round(Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))),
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [anchorRef, width]);
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      data-testid={testId}
+      data-native-occluder="true"
+      style={{ top: pos.top, left: pos.left, width }}
+      className={`fixed max-h-[calc(100vh-44px)] overflow-y-auto rounded-ui-md shadow-ui-popover z-[9998] text-[11px] bg-ui-elevated border border-ui-default text-ui-primary select-none ${className}`}
+    >
+      {children}
+    </div>,
+    document.body
+  );
+};
+
 interface CommandBarProps {
   handlers: WorkspaceCommandHandlers;
   themePreset?: ThemePreset;
@@ -395,15 +452,19 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
   const [saveNameDraft, setSaveNameDraft] = useState('');
   const customizeRef = useRef<HTMLDivElement>(null);
   const presetRef = useRef<HTMLDivElement>(null);
+  const customizePopoverRef = useRef<HTMLDivElement>(null);
+  const presetPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isCustomizeOpen && !isPresetMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (isCustomizeOpen && customizeRef.current && !customizeRef.current.contains(target)) {
+      const isOutside = (...refs: React.RefObject<HTMLDivElement | null>[]) =>
+        refs.every((ref) => !ref.current?.contains(target));
+      if (isCustomizeOpen && isOutside(customizeRef, customizePopoverRef)) {
         setIsCustomizeOpen(false);
       }
-      if (isPresetMenuOpen && presetRef.current && !presetRef.current.contains(target)) {
+      if (isPresetMenuOpen && isOutside(presetRef, presetPopoverRef)) {
         setIsPresetMenuOpen(false);
         setIsSaveFormOpen(false);
       }
@@ -513,9 +574,12 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
             </button>
 
             {isCustomizeOpen && (
-              <div
-                data-native-occluder="true"
-                className="fixed top-9 left-1/2 -translate-x-1/2 w-64 rounded-ui-md shadow-ui-popover p-2 z-50 text-[11px] bg-ui-elevated border border-ui-default text-ui-primary"
+              <CommandBarPopover
+                anchorRef={customizeRef}
+                popoverRef={customizePopoverRef}
+                width={256}
+                className="p-2"
+                testId="command-bar-customize-menu"
               >
                 <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-ui-subtle">
                   <span className="font-medium text-xs">{t('Command Bar')}</span>
@@ -634,7 +698,7 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
                     );
                   })}
                 </div>
-              </div>
+              </CommandBarPopover>
             )}
           </div>
         </div>
@@ -693,10 +757,12 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
         </button>
 
         {isPresetMenuOpen && (
-          <div
-            data-testid="workspace-preset-menu"
-            data-native-occluder="true"
-            className="absolute top-7 right-0 w-60 rounded-ui-md shadow-ui-popover p-1.5 z-50 text-[11px] bg-ui-elevated border border-ui-default text-ui-primary"
+          <CommandBarPopover
+            anchorRef={presetRef}
+            popoverRef={presetPopoverRef}
+            width={240}
+            className="p-1.5"
+            testId="workspace-preset-menu"
           >
             <div className="px-2 py-0.5 text-[9.5px] uppercase tracking-wider text-ui-muted">
               {t('Workspace Archetypes')}
@@ -720,7 +786,7 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
                 >
                   <span className="truncate">{td(WORKSPACE_PRESET_LABELS[preset])}</span>
                   <span className="flex items-center gap-1 shrink-0">
-                    {preset === 'photoshop-studio' && (
+                    {getPresetDefaultToolOptionsBar(preset) && (
                       <span className="text-[9px] font-ui-mono text-ui-muted">{t('Options')}</span>
                     )}
                     {selected && <Check className="w-3 h-3 text-ui-accent" />}
@@ -810,6 +876,7 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
                     data-testid="workspace-save-confirm-btn"
                     disabled={!saveNameDraft.trim()}
                     onClick={handleCommitSaveWorkspace}
+                    data-raised="true"
                     className="h-6 px-2 rounded-ui-xs bg-ui-control-active hover:bg-ui-control-hover border border-ui-accent-border text-[10px] font-medium text-ui-primary disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     {t('Save')}
@@ -983,7 +1050,7 @@ export const CommandBar: React.FC<CommandBarProps> = React.memo(({
               <RotateCcw className="w-3 h-3" />
               <span>{t('Reset Workspace')}</span>
             </button>
-          </div>
+          </CommandBarPopover>
         )}
       </div>
     </div>

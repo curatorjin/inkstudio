@@ -40,6 +40,9 @@ const SCATTER_LUM = 0.12;
 const SCATTER_MAX = 0.66;
 const SCATTER_WHITE = 0.18;
 
+// How far a mix is lifted from its raw Kubelka-Munk brightness (see `MIX_LIFT` in `pigment.rs`)
+const MIX_LIFT = 0.45;
+
 const W_R = new Float32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.34, 0.48, 0.18]);
 const W_G = new Float32Array([0.0, 0.0, 0.06, 0.56, 0.38, 0.0, 0.0, 0.0]);
 const W_B = new Float32Array([0.26, 0.66, 0.08, 0.0, 0.0, 0.0, 0.0, 0.0]);
@@ -309,6 +312,42 @@ export function spectralStateToSrgbOut(
   return out;
 }
 
+/** Twin of `lift_pigment_mix` in `pigment.rs`. */
+function liftPigmentMix(
+  out: PigmentRgb,
+  r1: number,
+  g1: number,
+  b1: number,
+  r2: number,
+  g2: number,
+  b2: number,
+  t: number
+): void {
+  const lr1 = srgbToLinear(r1);
+  const lg1 = srgbToLinear(g1);
+  const lb1 = srgbToLinear(b1);
+  const lr2 = srgbToLinear(r2);
+  const lg2 = srgbToLinear(g2);
+  const lb2 = srgbToLinear(b2);
+  const lum1 = 0.2126 * lr1 + 0.7152 * lg1 + 0.0722 * lb1;
+  const lum2 = 0.2126 * lr2 + 0.7152 * lg2 + 0.0722 * lb2;
+  let r = srgbToLinear(out.r);
+  let g = srgbToLinear(out.g);
+  let b = srgbToLinear(out.b);
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const root = Math.sqrt(lum1) * (1 - t) + Math.sqrt(lum2) * t;
+  const add = Math.max(0, root * root - lum) * MIX_LIFT * 0.5;
+  const gain = (lum + add + 1e-3) / (lum + 1e-3);
+  const tint = add / (lum1 * (1 - t) + lum2 * t + 1e-3);
+  r = r * gain + (lr1 * (1 - t) + lr2 * t) * tint;
+  g = g * gain + (lg1 * (1 - t) + lg2 * t) * tint;
+  b = b * gain + (lb1 * (1 - t) + lb2 * t) * tint;
+  const peak = Math.max(r, g, b, 1);
+  out.r = linearToSrgb255(r / peak);
+  out.g = linearToSrgb255(g / peak);
+  out.b = linearToSrgb255(b / peak);
+}
+
 export function pigmentMixRgbOut(
   r1: number,
   g1: number,
@@ -357,6 +396,7 @@ export function pigmentMixRgbOut(
     _zMix[i] = invT * _z1[i] + t * _z2[i];
   }
   spectralStateToSrgbOut(_zMix, 0, out);
+  liftPigmentMix(out, r1, g1, b1, r2, g2, b2, t);
 
   const effStrength = strength;
   if (effStrength >= 0.995) {

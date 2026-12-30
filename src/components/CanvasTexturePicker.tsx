@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, Check, RotateCcw } from 'lucide-react';
+import { Ban, Check, RotateCcw } from '../icons';
 import {
   CanvasTextureSettings,
   DEFAULT_CANVAS_TEXTURE_SCALE,

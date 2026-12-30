@@ -23,8 +23,8 @@
 //!    zero CPU `readPixels` stalls and smooth interactive GPU frame times.
 
 use crate::brush::{
-    BristleProfilePreset, BristleSettings, BrushRenderMode, BrushTextureKind, CspDualBrushConfig,
-    CspPaperTextureMode, CspSensorConfig, CspSubTipOrder, CspTipFlipMode, DualBrushCompositeMode,
+    BristleProfilePreset, BristleSettings, BrushRenderMode, BrushTextureKind, CspBrushCombineMode,
+    CspDualBrushConfig, CspPaperTextureMode, CspSensorConfig, CspSubTipOrder, CspTipFlipMode, DualBrushCompositeMode,
     ImpastoSettings, NativeBrushConfig, NaturalMixingMode, NaturalPaintSettings, RibbonRepeatMode,
     StrokeDabEmitter,
 };
@@ -254,6 +254,7 @@ fn make_oil_impasto_brush(fg: [f32; 3], size: f32) -> NativeBrushConfig {
             splay: 0.35,
             irregularity: 0.25,
             edge_ridge: 0.65,
+            ..Default::default()
         }),
         natural_paint: Some(NaturalPaintSettings {
             enabled: true,
@@ -313,6 +314,7 @@ fn make_wet_filbert_brush(fg: [f32; 3], size: f32) -> NativeBrushConfig {
             splay: 0.45,
             irregularity: 0.3,
             edge_ridge: 0.35,
+            ..Default::default()
         }),
         natural_paint: Some(NaturalPaintSettings {
             enabled: true,
@@ -412,7 +414,8 @@ fn test_p5_kubelka_munk_and_oklab_pigment_mixing() {
     let expected = mix_pigments_srgb(white, phthalo_blue, 0.5, 1.0);
     for ch in 0..3 {
         assert!(
-            (over_white_rgb[ch] - expected[ch]).abs() < 0.015,
+            // the state is the raw mix, `mix_pigments_srgb` also lifts it a little (`MIX_LIFT`)
+            (over_white_rgb[ch] - expected[ch]).abs() < 0.03,
             "encode_pigment_over_white mismatch ch={ch}: got={over_white_rgb:?} expected={expected:?}"
         );
     }
@@ -1190,6 +1193,66 @@ fn test_p5_gpu_impasto_r16f_cow_undo_ink_roundtrip_and_live_relief_lighting() {
     );
 }
 
+/// Files from older versions keep the height of erased paint: it must not cast shadows.
+#[test]
+fn test_p5_relief_left_under_erased_paint_is_invisible() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = make_headless_renderer(256, 256, 256, 256) else {
+        return;
+    };
+    let full = RectI32::new(0, 0, 256, 256);
+    // A ridge down the middle, and paint under its lower half or nowhere
+    let heights: Vec<f32> =
+        (0..256 * 256).map(|i| if (100..140).contains(&(i % 256)) { 1.0 } else { 0.0 }).collect();
+    let mut render = |painted: bool, relief: bool| {
+        let mut doc = Document::new_blank(
+            format!("p5-ghost-{painted}-{relief}"),
+            "Ghost",
+            CanvasDimensions { width: 256, height: 256, dpi: 300 },
+            CanvasColorMode::Color,
+            "#ffffff",
+            60.0,
+            10,
+        );
+        let layer = doc.layers.iter_mut().rfind(|l| l.meta.layer_type.has_tiles()).unwrap();
+        layer.meta.impasto_light = Some(ImpastoLayerLight {
+            enabled: true,
+            light_azimuth: 180.0,
+            light_elevation: 32.0,
+            gloss: 0.75,
+            relief_contrast: 1.8,
+            depth: 1.2,
+        });
+        let mut rgba = vec![0u8; 256 * 256 * 4];
+        // A speck in the corner, so the layer is drawn at all
+        rgba[..4].copy_from_slice(&[255, 0, 0, 255]);
+        if painted {
+            for i in (128 * 256..256 * 256).filter(|i| (100..140).contains(&(i % 256))) {
+                rgba[i * 4..i * 4 + 4].copy_from_slice(&[200, 80, 40, 255]);
+            }
+        }
+        layer.grid.write_rgba8_rect(&rgba, full, 128, None).unwrap();
+        if relief {
+            layer.grid.write_impasto_f32_rect(&heights, full, None).unwrap();
+        }
+        let _ = renderer.sync_document(&mut doc, None);
+        renderer
+            .render_document_flattened(&doc, None, &FlattenOptions::default())
+            .expect("flatten")
+            .2
+    };
+    let changed = |a: &[u8], b: &[u8], rows: std::ops::Range<usize>| {
+        (rows.start * 256 * 4..rows.end * 256 * 4).filter(|&i| a[i].abs_diff(b[i]) > 1).count()
+    };
+    let bare = render(false, false);
+    let ghost = render(false, true);
+    assert_eq!(changed(&bare, &ghost, 4..256), 0, "leftover relief must not be visible");
+    let flat = render(true, false);
+    let lit = render(true, true);
+    assert_eq!(changed(&flat, &lit, 4..108), 0, "relief shows only next to paint");
+    assert!(changed(&flat, &lit, 150..240) > 500, "relief of real paint must stay visible");
+}
+
 // ============================================================================
 // 7. Native Mask-Mode Stroke Painting & Native DX12 GPU Brush Previews
 // ============================================================================
@@ -1294,7 +1357,7 @@ fn test_p5_native_mask_mode_stroke_and_gpu_brush_preview() {
     producers.wintab.push_batch(&samples);
 
     let mut committed = false;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + crate::COLD_SHADER_TIMEOUT;
     while Instant::now() < deadline && !committed {
         for ev in handle.events().try_iter() {
             if matches!(ev, EngineEvent::StrokeCommitted { .. }) {
@@ -1353,7 +1416,7 @@ fn test_p5_native_mask_mode_stroke_and_gpu_brush_preview() {
             reply: tx,
         });
         let (pw, ph, rgba) = rx
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(crate::COLD_SHADER_TIMEOUT)
             .expect("receive preview")
             .expect("preview ok");
         assert_eq!((pw, ph), (180, 48));
@@ -2678,6 +2741,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.34,
             irregularity: 0.44,
             edge_ridge: 0.32,
+            ..Default::default()
         });
         oil.impasto = Some(ImpastoSettings {
             enabled: true,
@@ -2730,6 +2794,7 @@ fn test_p5_visual_natural_paint_verification() {
                 splay: 0.30,
                 irregularity: 0.36,
                 edge_ridge: 0.42,
+                ..Default::default()
             });
             b.impasto = Some(ImpastoSettings {
                 enabled: true,
@@ -2890,6 +2955,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.15,
             irregularity: 0.18,
             edge_ridge: 0.92,
+            ..Default::default()
         });
         b3.impasto = Some(ImpastoSettings {
             enabled: true,
@@ -2917,6 +2983,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.56,
             irregularity: 0.58,
             edge_ridge: 0.16,
+            ..Default::default()
         });
         b4.surface_texture_id = Some("coarse-burlap".to_string());
         b4.grain = 0.46;
@@ -2992,6 +3059,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.52,
             irregularity: 0.22,
             edge_ridge: 0.05,
+            ..Default::default()
         });
         wc1.flow = 0.58;
         wc1.opacity = 0.72;
@@ -3019,6 +3087,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.48,
             irregularity: 0.36,
             edge_ridge: 0.08,
+            ..Default::default()
         });
         sumi.flow = 0.82;
         sumi.opacity = 0.90;
@@ -3060,6 +3129,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.32,
             irregularity: 0.20,
             edge_ridge: 0.08,
+            ..Default::default()
         });
         gouache.amount_of_paint = 0.88;
         gouache.density_of_paint = 0.96;
@@ -3097,6 +3167,7 @@ fn test_p5_visual_natural_paint_verification() {
             splay: 0.25,
             irregularity: 0.30,
             edge_ridge: 0.28,
+            ..Default::default()
         });
         acrylic.impasto = None;
         acrylic.surface_texture_id = Some("fine-cotton".to_string());
@@ -3290,6 +3361,80 @@ fn test_live_direct_replace_projection_binarizes_monochrome_when_zoomed_out() {
     eprintln!("mono direct-replace projection: worst channel diff = {worst}");
 }
 
+/// Ordinary brushes (no Color Mixing, no bristles) lay translucent paint that mixes as pigment when
+/// Color Blending is "Pigment", and the stroke must not change colour on pen-up.
+#[test]
+fn test_ordinary_brush_merges_as_pigment_live_and_committed() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = make_headless_renderer(512, 512, 512, 512) else {
+        return;
+    };
+    let cam = CameraState { pan_x: 256.0, pan_y: 256.0, zoom: 1.0, ..CameraState::default() };
+    let whole = crate::compositor::stack_cache::DocBounds { min_x: 0, min_y: 0, max_x: 512, max_y: 512 };
+    let base = [252u8, 211, 0, 153];
+    let blue = [0.0, 0.13, 0.52];
+    for (n, (mode, locked, pigment)) in [
+        (CspBrushCombineMode::Normal, false, true),
+        (CspBrushCombineMode::Normal, true, true),
+        (CspBrushCombineMode::Behind, false, true),
+        (CspBrushCombineMode::CompareDensity, false, true),
+        (CspBrushCombineMode::Normal, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = format!("{mode:?} locked={locked} pigment={pigment}");
+        let mut doc = make_paper_doc(&format!("pigment-merge-{n}"), 512, 512, CanvasColorMode::Color);
+        let layer_id = doc.layers[0].meta.id.clone();
+        doc.active_layer_id = Some(layer_id.clone());
+        fill_layer_rect(&mut doc, &layer_id, 64, 64, 384, 128, base);
+        doc.layer_mut(&layer_id).unwrap().meta.alpha_locked = Some(locked);
+        let _ = renderer.sync_document(&mut doc, None);
+
+        let brush = NativeBrushConfig {
+            color_mixing: false,
+            opacity: 0.5,
+            perceptual_mixing: pigment,
+            brush_combine_mode: mode,
+            ..cmix_stamp_brush(blue, 48.0, 0.1)
+        };
+        let mut dabs = Vec::new();
+        row_dabs(&mut renderer, &brush, 100.0, 128.0, 400.0, 128.0, 77, &mut dabs);
+        renderer.begin_gpu_stroke(512, 512, false, brush.clone(), [0.0, 0.0]);
+        let _ = renderer.stamp_gpu_stroke_dabs(&dabs, &[]);
+        let live = render_viewport_rgba(&mut renderer, &doc, &cam, true, Some(whole));
+
+        let committed = renderer
+            .commit_gpu_stroke_to_layer_with_selection(
+                &doc.id, &layer_id, &doc.layer(&layer_id).unwrap().grid, None, None, locked, false,
+            )
+            .expect("commit");
+        let _ = doc.layer_mut(&layer_id).unwrap().grid.apply_gpu_committed_tiles(
+            &layer_id, committed.tiles, &HashMap::new(), 128,
+        );
+        renderer.clear_live_stroke();
+        let _ = renderer.sync_document(&mut doc, None);
+        let done = render_viewport_rgba(&mut renderer, &doc, &cam, false, Some(whole));
+
+        let mut worst = 0;
+        for y in 100..156usize {
+            for x in 80..420usize {
+                let o = (y * 512 + x) * 4;
+                for c in 0..3 {
+                    worst = worst.max((i32::from(live[o + c]) - i32::from(done[o + c])).abs());
+                }
+            }
+        }
+        assert!(worst <= 3, "{label}: the stroke changes by {worst} on pen-up");
+
+        let px = doc.layer(&layer_id).unwrap().grid.get_pixel_rgba8(250, 128, None);
+        eprintln!("{label}: {px:?}, live vs committed {worst}");
+        if mode == CspBrushCombineMode::Normal {
+            assert_eq!(px[1] > px[0].saturating_add(15), pigment, "{label}: {px:?}");
+        }
+    }
+}
+
 /// A long Color Mixing stroke on a big canvas touches more than 256 tiles. The Natural Paint pool
 /// is one unpaged array, so slot 256+ must be read as array layer 256+, not as page 1 (a dummy
 /// texture), or those tiles vanish from the canvas until pen-up.
@@ -3370,4 +3515,78 @@ fn test_live_direct_replace_projection_reads_single_page_slots_past_255() {
     eprintln!(
         "single-page projection: {tile_count} tiles, max slot {max_slot}, {checked} high-slot tiles checked"
     );
+}
+
+fn make_oil_stamp_brush(fg: [f32; 3], size: f32) -> NativeBrushConfig {
+    NativeBrushConfig {
+        render_mode: BrushRenderMode::OilStamp,
+        flow: 1.0,
+        brush_density: 1.0,
+        opacity: 1.0,
+        spacing: 0.04,
+        grain: 0.0,
+        surface_texture_id: None,
+        mixing_mode: NaturalMixingMode::Blend,
+        ..make_oil_impasto_brush(fg, size)
+    }
+}
+
+/// `OilStamp` dabs do not depend on how the live stroke was cut into batches, and an upright pen
+/// turns a tilt-controlled tip along the stroke when the brush asks for it.
+#[test]
+fn oil_stamps_are_batch_independent_and_follow_the_stroke() {
+    let mut brush = make_oil_stamp_brush([0.2, 0.3, 0.9], 40.0);
+    brush.custom_tip_angle_dynamics = crate::brush::CspAngleDynamicsMode::Tilt;
+    let pts = make_line_points(20.0, 20.0, 20.0, 220.0, 40, 40.0, 1.0);
+    let run = |brush: &NativeBrushConfig, chunk: usize| {
+        let mut sim = BristleRibbonSimulator::new(brush, 9);
+        sim.set_tip_metrics(brush, 9, (1, 0.25));
+        let mut caps = Vec::new();
+        for part in pts.chunks(chunk) {
+            sim.step_points(part, brush, &mut caps);
+        }
+        sim.flush_pending_tap(brush, &mut caps);
+        caps
+    };
+    let plain = run(&brush, 40);
+    assert!(plain.iter().all(|c| c.motion[3].abs() < 1e-3), "the plain tip angle stays");
+
+    brush.dynamics.tilt_follows_direction = true;
+    let whole = run(&brush, 40);
+    let live = run(&brush, 3);
+    assert!(whole.len() > 50, "got {} dabs", whole.len());
+    assert_eq!(whole.len(), live.len());
+    for (a, b) in whole.iter().zip(&live) {
+        assert_eq!(a.p0_p1, b.p0_p1);
+        assert!((a.motion[3] - std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn oil_stamps_paint_relief_and_blenders_only_move_paint() {
+    let Some(mut renderer) = make_headless_renderer(256, 256, 256, 256) else {
+        return;
+    };
+    let mut doc = make_doc("oil-stamp", 256, 256);
+    let layer_id = doc.layers[0].meta.id.clone();
+    let line = |y: f64| make_line_points(30.0, y, 226.0, y, 40, 40.0, 1.0);
+
+    let mut blender = make_oil_stamp_brush([0.0, 0.0, 1.0], 40.0);
+    blender.mixing_mode = NaturalMixingMode::Smear;
+    blender.amount_of_paint = 0.0;
+    blender.preset_key = Some("oil-stamp-blender".into());
+    run_natural_paint_stroke(&mut renderer, &mut doc, &layer_id, blender.clone(), &line(200.0), 1);
+    let (_, empty_a, _) = sample_region_mean_rgba(&doc, &layer_id, 40, 190, 216, 210);
+    assert!(empty_a < 0.01, "a blender has no paint of its own, got {empty_a}");
+
+    let red = make_oil_stamp_brush([0.9, 0.1, 0.1], 40.0);
+    let (_, relief) = run_natural_paint_stroke(&mut renderer, &mut doc, &layer_id, red, &line(60.0), 2);
+    assert!(relief > 0, "oil stamps must leave relief");
+    let (rgb, a, _) = sample_region_mean_rgba(&doc, &layer_id, 50, 50, 206, 70);
+    assert!(a > 0.95, "solid body, got {a}");
+    assert!(rgb[0] > 0.8 && rgb[2] < 0.2, "keeps its color, got {rgb:?}");
+
+    run_natural_paint_stroke(&mut renderer, &mut doc, &layer_id, blender, &line(60.0), 3);
+    let (rgb, a, _) = sample_region_mean_rgba(&doc, &layer_id, 50, 50, 206, 70);
+    assert!(a > 0.9 && rgb[2] < 0.3, "the blender must not add blue, got {rgb:?} {a}");
 }

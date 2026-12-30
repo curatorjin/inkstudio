@@ -25,8 +25,10 @@ import { AdjustmentType, CanvasDimensions, FilterType } from '../types/editor';
 import { CrashedSessionInfo } from '../services/recoveryService';
 import { TonalCorrectionType, ProcessingBounds, TileHistogramMap } from '../utils/toolConfigs';
 import type { TileSnapshotEntry } from '../utils/tauriEnv';
+import type { ToneAreaDisplay } from '../utils/nativeEngineBridge';
 import { performanceManager } from '../utils/performanceManager';
 import { applyInterfaceScale, clampInterfaceScale } from '../utils/interfaceScale';
+import { applyIconScale, clampIconScale } from '../utils/iconScale';
 import { applyAppearanceToDocument } from '../utils/themeEngine';
 import { safeLocalStorageSetItem, setStorageQuotaNotifier } from '../utils/safeStorage';
 import {
@@ -35,6 +37,7 @@ import {
 } from '../utils/canvasResizeCrop';
 import { createStore } from './createStore';
 import { useDocumentStore } from './useDocumentStore';
+import { useProjectStore } from './useProjectStore';
 import { useUpdaterStore } from './useUpdaterStore';
 
 const PIGMENT_TO_LEGACY_ACCENT: Record<AccentPigmentId, ModernAccentColor> = {
@@ -65,6 +68,9 @@ export interface AppDialogNumberInput {
   unit?: string;
 }
 
+/** How long a confirmation stays off after "don't ask again". */
+export type AppDialogSkipChoice = 'session' | 'always';
+
 export interface AppDialogOptions {
   variant?: AppDialogVariant;
   title: string;
@@ -75,6 +81,8 @@ export interface AppDialogOptions {
   preview?: AppDialogPreview | null;
   /** Optional numeric field shown under the message (see `promptNumber`). */
   numberInput?: AppDialogNumberInput | null;
+  /** Offers not to ask again, until restart or for good. */
+  offerSkip?: boolean;
 }
 
 export interface AppDialogState {
@@ -87,6 +95,8 @@ export interface AppDialogState {
   cancelLabel: string;
   preview?: AppDialogPreview | null;
   numberInput?: AppDialogNumberInput | null;
+  offerSkip?: boolean;
+  skipChoice?: AppDialogSkipChoice | null;
 }
 
 export const INITIAL_APP_DIALOG_STATE: AppDialogState = {
@@ -99,6 +109,8 @@ export const INITIAL_APP_DIALOG_STATE: AppDialogState = {
   cancelLabel: 'Cancel',
   preview: null,
   numberInput: null,
+  offerSkip: false,
+  skipChoice: null,
 };
 
 export interface FilterModalState {
@@ -164,7 +176,14 @@ export interface UiStoreState {
 
   // Modals & Live Drawers
   isNewCanvasModalOpen: boolean;
+  isNewProjectModalOpen: boolean;
+  isExportPagesModalOpen: boolean;
+  /** The comic project is shown on the whole screen. */
+  isReaderOpen: boolean;
+  isPageNumbersModalOpen: boolean;
+  isProjectSettingsModalOpen: boolean;
   isCanvasTextureModalOpen: boolean;
+  isClipStudioImportOpen: boolean;
   isResizeCanvasModalOpen: boolean;
   canvasResizeDraft: CanvasResizeDraft | null;
   isResizeInspectorCollapsed: boolean;
@@ -174,7 +193,10 @@ export interface UiStoreState {
   isSearchCommandsOpen: boolean;
   isAppearanceStudioOpen: boolean;
   isAboutModalOpen: boolean;
+  isFontsModalOpen: boolean;
   isToneModalOpen: boolean;
+  /** View > Show Tone Area */
+  toneArea: ToneAreaDisplay;
   isTimelapseExportModalOpen: boolean;
   isBrushStudioModalOpen: boolean;
   brushStudioInitialTab: string | null;
@@ -224,6 +246,7 @@ const createInitialUiState = (): UiStoreState => {
   setLanguagePreference(initialSettings.language);
   performanceManager.applySettings(initialSettings);
   void applyInterfaceScale(initialSettings.interfaceScale);
+  applyIconScale(initialSettings.iconScale);
   applyAppearanceToDocument(initialSettings.appearance, {
     themePreset: initialSettings.themePreset,
     legacyAccent: initialSettings.modernAccent,
@@ -239,7 +262,13 @@ const createInitialUiState = (): UiStoreState => {
     appSettings: initialSettings,
 
     isNewCanvasModalOpen: false,
+    isNewProjectModalOpen: false,
+    isExportPagesModalOpen: false,
+    isReaderOpen: false,
+    isPageNumbersModalOpen: false,
+    isProjectSettingsModalOpen: false,
     isCanvasTextureModalOpen: false,
+    isClipStudioImportOpen: false,
     isResizeCanvasModalOpen: false,
     canvasResizeDraft: null,
     isResizeInspectorCollapsed: false,
@@ -249,7 +278,9 @@ const createInitialUiState = (): UiStoreState => {
     isSearchCommandsOpen: false,
     isAppearanceStudioOpen: false,
     isAboutModalOpen: false,
+    isFontsModalOpen: false,
     isToneModalOpen: false,
+    toneArea: 'off',
     isTimelapseExportModalOpen: false,
     isBrushStudioModalOpen: false,
     brushStudioInitialTab: null,
@@ -273,6 +304,8 @@ export const useUiStore = createStore<UiStoreState>(createInitialUiState);
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let lastResolvedDialogNumber: number | null = null;
+let lastResolvedSkipChoice: AppDialogSkipChoice | null = null;
+let skipsBrushDeletionConfirm = false;
 let pendingDialogResolve: ((confirmed: boolean) => void) | null = null;
 
 export const uiStoreActions = {
@@ -338,10 +371,12 @@ export const uiStoreActions = {
       startupMode: validStartupMode,
       touchGestures: validTouch,
       quickPalette: validQuickPalette,
+      iconScale: clampIconScale(reconciled.iconScale),
     };
     setLanguagePreference(validLanguage);
     performanceManager.applySettings(nextSettings);
     void applyInterfaceScale(nextSettings.interfaceScale);
+    applyIconScale(nextSettings.iconScale);
     applyAppearanceToDocument(nextSettings.appearance, {
       themePreset: nextSettings.themePreset,
       legacyAccent: nextSettings.modernAccent,
@@ -387,6 +422,17 @@ export const uiStoreActions = {
       options
     );
     return next.useToolsWithFinger;
+  },
+
+  toggleSelectionOutline(): boolean {
+    const prevSettings = useUiStore.getState().appSettings;
+    const nextSettings: AppSettings = {
+      ...prevSettings,
+      showSelectionOutline: !prevSettings.showSelectionOutline,
+    };
+    useUiStore.setState({ appSettings: nextSettings });
+    saveAppSettings(nextSettings);
+    return nextSettings.showSelectionOutline;
   },
 
   updateQuickPalette(
@@ -518,12 +564,41 @@ export const uiStoreActions = {
     }
   },
 
+  setNewProjectModalOpen(open: boolean): void {
+    useUiStore.setState({ isNewProjectModalOpen: open });
+  },
+
+  setExportPagesModalOpen(open: boolean): void {
+    useUiStore.setState({ isExportPagesModalOpen: open });
+  },
+
+  /** Without a comic project there is nothing to read. */
+  openReader(): void {
+    if (useProjectStore.getState().project) useUiStore.setState({ isReaderOpen: true });
+  },
+
+  closeReader(): void {
+    useUiStore.setState({ isReaderOpen: false });
+  },
+
+  setPageNumbersModalOpen(open: boolean): void {
+    useUiStore.setState({ isPageNumbersModalOpen: open });
+  },
+
+  setProjectSettingsModalOpen(open: boolean): void {
+    useUiStore.setState({ isProjectSettingsModalOpen: open });
+  },
+
   setNewCanvasModalOpen(open: boolean): void {
     useUiStore.setState({ isNewCanvasModalOpen: open });
   },
 
   setCanvasTextureModalOpen(open: boolean): void {
     useUiStore.setState({ isCanvasTextureModalOpen: open });
+  },
+
+  setClipStudioImportOpen(open: boolean): void {
+    useUiStore.setState({ isClipStudioImportOpen: open });
   },
 
   setResizeCanvasModalOpen(open: boolean, initialDimensions?: CanvasDimensions): void {
@@ -598,6 +673,14 @@ export const uiStoreActions = {
 
   setAboutModalOpen(open: boolean): void {
     useUiStore.setState({ isAboutModalOpen: open });
+  },
+
+  setFontsModalOpen(open: boolean): void {
+    useUiStore.setState({ isFontsModalOpen: open });
+  },
+
+  setToneArea(toneArea: ToneAreaDisplay): void {
+    useUiStore.setState({ toneArea });
   },
 
   setToneModalOpen(open: boolean): void {
@@ -688,9 +771,39 @@ export const uiStoreActions = {
           cancelLabel: options.cancelLabel ?? t('Cancel'),
           preview: options.preview ?? null,
           numberInput: options.numberInput ?? null,
+          offerSkip: options.offerSkip ?? false,
+          skipChoice: null,
         },
       });
     });
+  },
+
+  /** Asks before brushes are deleted, unless the user has turned the question off. */
+  async confirmBrushDeletion(
+    options: Omit<AppDialogOptions, 'variant' | 'offerSkip'>
+  ): Promise<boolean> {
+    if (skipsBrushDeletionConfirm || !useUiStore.getState().appSettings.confirmBrushDeletion) {
+      return true;
+    }
+    lastResolvedSkipChoice = null;
+    const confirmed = await uiStoreActions.confirmDialog({
+      ...options,
+      variant: 'danger',
+      offerSkip: true,
+    });
+    const choice = lastResolvedSkipChoice;
+    lastResolvedSkipChoice = null;
+    if (!confirmed) return false;
+    if (choice === 'session') skipsBrushDeletionConfirm = true;
+    if (choice === 'always') {
+      const nextSettings: AppSettings = {
+        ...useUiStore.getState().appSettings,
+        confirmBrushDeletion: false,
+      };
+      useUiStore.setState({ appSettings: nextSettings });
+      saveAppSettings(nextSettings);
+    }
+    return true;
   },
 
   /**
@@ -714,6 +827,10 @@ export const uiStoreActions = {
       });
   },
 
+  setAppDialogSkipChoice(skipChoice: AppDialogSkipChoice | null): void {
+    useUiStore.setState((prev) => ({ appDialog: { ...prev.appDialog, skipChoice } }));
+  },
+
   setAppDialogNumberValue(value: number): void {
     useUiStore.setState((prev) =>
       prev.appDialog.numberInput
@@ -732,10 +849,28 @@ export const uiStoreActions = {
       .then(() => undefined);
   },
 
+  /** Like `alertDialog`, but waits for an open dialog to close instead of replacing it. */
+  async alertDialogInTurn(
+    options: Omit<AppDialogOptions, 'variant' | 'cancelLabel'>
+  ): Promise<void> {
+    while (useUiStore.getState().appDialog.isOpen) {
+      await new Promise<void>((resolve) => {
+        const unsubscribe = useUiStore.subscribe(() => {
+          if (useUiStore.getState().appDialog.isOpen) return;
+          unsubscribe();
+          // The closed dialog may be followed by another one of the same action
+          setTimeout(resolve);
+        });
+      });
+    }
+    return uiStoreActions.alertDialog(options);
+  },
+
   resolveAppDialog(confirmed: boolean): void {
     const resolver = pendingDialogResolve;
     pendingDialogResolve = null;
     lastResolvedDialogNumber = useUiStore.getState().appDialog.numberInput?.value ?? null;
+    lastResolvedSkipChoice = useUiStore.getState().appDialog.skipChoice ?? null;
     useUiStore.setState({ appDialog: { ...INITIAL_APP_DIALOG_STATE } });
     resolver?.(confirmed);
   },
@@ -776,11 +911,18 @@ export function selectIsAnyModalOpen(
 ): boolean {
   return (
     state.isNewCanvasModalOpen ||
+    state.isNewProjectModalOpen ||
+    state.isExportPagesModalOpen ||
+    state.isReaderOpen ||
+    state.isPageNumbersModalOpen ||
+    state.isProjectSettingsModalOpen ||
     state.isCanvasTextureModalOpen ||
+    state.isClipStudioImportOpen ||
     state.isResizeCanvasModalOpen ||
     state.isSettingsModalOpen ||
     state.isSearchCommandsOpen ||
     state.isAboutModalOpen ||
+    state.isFontsModalOpen ||
     state.isToneModalOpen ||
     state.isTimelapseExportModalOpen ||
     state.isRecoveryModalOpen ||

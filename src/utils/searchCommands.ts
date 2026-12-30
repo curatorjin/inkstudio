@@ -4,7 +4,7 @@ import { ALL_DOCK_PANEL_IDS, DOCK_PANEL_META, DockPanelId } from '../types/works
 import { ALL_BUILTIN_BRUSHES, ALL_BUILTIN_BRUSH_SECTIONS } from './presetBrushes';
 import { isBuiltinBrushDeleted } from './brushStorage';
 import { CustomSubToolGroup, buildBrushToCustomGroupMap } from './subToolGroups';
-import { activateSubToolGroup, activateSubToolPreset } from './subToolNavigation';
+import { activateSubToolGroup, activateSubToolPreset, activateToolMode } from './subToolNavigation';
 import { safeLocalStorageGetItem, safeLocalStorageSetItem } from './safeStorage';
 import {
   DEFAULT_COMMANDS,
@@ -12,6 +12,7 @@ import {
   detectShortcutPlatform,
   getOsModifierDisplayName,
   getSubToolCommandId,
+  getBuiltinSubToolGroups,
   getSubToolGroupCommandId,
   parseShortcut,
   resolveCommandShortcut,
@@ -22,7 +23,13 @@ import {
   workspaceStoreActions,
 } from '../stores';
 import { t, td } from '../i18n';
-import type { RetouchMode } from './toolConfigs';
+import { TOOL_MODE_COMMANDS } from './toolModes';
+import type { AutoActionSet } from './autoActionEngine';
+import {
+  buildAutoActionShortcutCommands,
+  getMenuItemCommandId,
+  stripTrailingEllipsis,
+} from './extraShortcutCommands';
 
 export type SearchCommandKind = 'tool' | 'panel' | 'command' | 'subtool';
 
@@ -127,61 +134,6 @@ export function recordRecentSearchCommandId(commandId: string): string[] {
   return next;
 }
 
-// Map menu item IDs to centralized ShortcutManager command IDs so custom user
-// shortcut overrides automatically appear in Search Commands.
-const MENU_ITEM_TO_SHORTCUT_ID: Record<string, string> = {
-  'file-new': 'file.new',
-  'file-open': 'file.open',
-  'file-save': 'file.save',
-  'file-save-incremental': 'file.saveIncremental',
-  'file-save-as': 'file.saveAs',
-  'edit-undo': 'edit.undo',
-  'edit-redo': 'edit.redo',
-  'edit-cut': 'edit.cut',
-  'edit-copy': 'edit.copy',
-  'edit-paste': 'edit.paste',
-  'edit-move-selection-layer': 'edit.moveSelectionToNewLayer',
-  'edit-delete': 'edit.delete',
-  'edit-transform': 'edit.transform',
-  'edit-puppet-warp': 'edit.puppetWarp',
-  'edit-cage-transform': 'edit.cageTransform',
-  'edit-deselect': 'edit.deselect',
-  'edit-tonal-hue-saturation': 'edit.hueSaturation',
-  'edit-tonal-reverse-gradient': 'edit.invertColors',
-  'edit-settings': 'app.preferences',
-  'select-all': 'edit.selectAll',
-  'select-deselect': 'edit.deselect',
-  'select-invert': 'edit.invertSelection',
-  'select-cut': 'edit.cut',
-  'select-copy': 'edit.copy',
-  'select-move-to-layer': 'edit.moveSelectionToNewLayer',
-  'select-delete': 'edit.delete',
-  'select-transform': 'edit.transform',
-  'layer-new-raster': 'layer.newRaster',
-  'layer-duplicate': 'layer.duplicate',
-  'view-zoom-in': 'view.zoomIn',
-  'view-zoom-out': 'view.zoomOut',
-  'view-reset-zoom': 'view.resetZoom',
-  'view-zoom-100': 'view.zoomActualSize',
-  'view-reset-rotation': 'view.resetRotation',
-  'view-flip-horizontal': 'view.flipHorizontal',
-  'view-flip-vertical': 'view.flipVertical',
-  'view-value-check': 'view.valueCheck',
-  'view-nav-mode-split': 'view.navigatorValueMode',
-  'view-straight-ruler': 'view.straightRuler',
-  'view-toggle-ruler': 'view.perspectiveRuler',
-  'view-toggle-snap': 'view.perspectiveSnap',
-  'view-proof-colors': 'view.softProof',
-  'view-gamut-warning': 'view.gamutWarning',
-  'ruler-toggle-visibility': 'view.perspectiveRuler',
-  'ruler-toggle-snap': 'view.perspectiveSnap',
-  'anim-toggle-timeline': 'anim.toggleTimeline',
-  'anim-new-cel': 'anim.addCel',
-  'window-toggle-palettes': 'view.togglePalettes',
-  'window-toggle-quick-brushes': 'view.toggleQuickBrushPanel',
-  'edit-touch-settings': 'app.touchSettings',
-};
-
 // Menu item IDs skipped when flattening menuSections to prevent duplicates
 // (already represented as dedicated Panel entries, Search Commands itself, or duplicate aliases).
 const SKIPPED_MENU_ITEM_IDS = new Set<string>([
@@ -198,6 +150,7 @@ const SKIPPED_MENU_ITEM_IDS = new Set<string>([
   'layer-remove-ruler',
   'view-toggle-ruler',
   'view-toggle-snap',
+  'filter-levels', // same dialog as edit-tonal-level-correction
 ]);
 
 // Extra discoverability synonyms keyed by menu item ID or command ID
@@ -226,12 +179,28 @@ const COMMAND_KEYWORDS: Record<string, string[]> = {
   'view-value-check': ['grayscale', 'black and white', 'bw', 'tone check', 'luminance'],
   'view-proof-colors': ['cmyk', 'soft proof', 'print'],
   'view-straight-ruler': ['line guide', 'ruler'],
+  'view-composition-toggle': ['thirds', 'golden', 'fibonacci', 'spiral', 'phi', 'overlay'],
   'window-toggle-palettes': ['focus mode', 'fullscreen', 'hide ui', 'zen'],
   'filter-gaussian-blur': ['soften', 'smooth', 'blur'],
   'filter-unsharp-mask': ['sharpen', 'crisp', 'detail'],
   'filter-film-grain': ['noise', 'texture'],
+  'filter-sharpen': ['crisp', 'detail', 'focus'],
+  'filter-tone-curve': ['curves', 'contrast'],
+  'filter-gradient-map': ['recolor', 'duotone', 'tint'],
+  'filter-color-balance': ['color adjustment', 'cast', 'cyan', 'magenta', 'yellow'],
+  'filter-hsl-adjust': ['hue', 'saturation', 'lightness', 'value', 'colorize', 'color range'],
+  'filter-desaturate': ['grayscale', 'black and white', 'gray'],
+  'filter-auto-contrast': ['normalize', 'auto levels', 'color cast'],
+  'filter-color-to-alpha': ['transparent', 'remove background', 'remove white'],
+  'filter-halftone': ['dots', 'comic', 'print', 'cmyk', 'screentone'],
+  'filter-oil-paint': ['painting', 'artistic', 'brush strokes'],
+  'filter-pixelize': ['mosaic', 'pixelate', 'censor', 'pixel art'],
+  'filter-reduce-colors': ['index colors', 'palettize', 'dither', 'palette'],
+  'filter-edge-detect': ['outline', 'sobel', 'lines', 'extract'],
+  'filter-emboss': ['relief', 'bump'],
   'layer-new-raster': ['add layer', 'create layer'],
   'layer-new-folder': ['group', 'directory'],
+  'layer-solo': ['solo mode', 'isolate', 'only this layer', 'hide others'],
   'layer-styles': ['stroke', 'drop shadow', 'outer glow', 'effects', 'fx'],
 };
 
@@ -243,6 +212,8 @@ const PANEL_KEYWORDS: Record<DockPanelId, string[]> = {
   navigator: ['minimap', 'preview', 'zoom', 'bird eye'],
   'sub-view': ['reference', 'ref', 'images', 'moodboard'],
   'studio-3d': ['3d', 'model', 'mannequin', 'pose', 'figure'],
+  'objects-3d': ['3d', 'model', 'objects', 'scene', 'list', 'layers'],
+  'materials-3d': ['3d', 'model', 'mannequin', 'body', 'hand', 'head', 'face', 'primitive', 'library'],
   info: ['coordinates', 'rgb', 'hex', 'memory'],
   color: ['wheel', 'triangle', 'hue', 'hsv', 'picker'],
   'color-sliders': ['rgb', 'hsv', 'hsl', 'cmyk', 'sliders'],
@@ -252,25 +223,8 @@ const PANEL_KEYWORDS: Record<DockPanelId, string[]> = {
   history: ['undo', 'redo', 'timeline', 'steps'],
   'quick-access': ['shortcuts', 'favorites', 'macros'],
   'auto-actions': ['macros', 'batch', 'record', 'play'],
+  pages: ['page manager', 'comic', 'manga', 'project', 'story', 'spread'],
 };
-
-const RETOUCH_SUBTOOLS: ReadonlyArray<{
-  mode: RetouchMode;
-  label: string;
-  keywords: string[];
-}> = [
-  { mode: 'smudge', label: 'Smudge Tool', keywords: ['retouch', 'blend', 'finger', 'smear'] },
-  { mode: 'blur', label: 'Blur Tool', keywords: ['retouch', 'soften', 'smooth'] },
-  { mode: 'dodge', label: 'Dodge Tool', keywords: ['retouch', 'lighten', 'brighten', 'highlight'] },
-  { mode: 'burn', label: 'Burn Tool', keywords: ['retouch', 'darken', 'shadow'] },
-  { mode: 'sponge', label: 'Sponge Tool', keywords: ['retouch', 'saturate', 'desaturate'] },
-  { mode: 'clone-stamp', label: 'Clone Stamp Tool', keywords: ['retouch', 'stamp', 'duplicate', 'copy'] },
-  { mode: 'heal', label: 'Healing Brush Tool', keywords: ['retouch', 'repair', 'spot', 'blemish'] },
-];
-
-function stripTrailingEllipsis(label: string): string {
-  return label.replace(/(\.{3}|…)\s*$/, '').trim();
-}
 
 export interface BuildSearchCatalogParams {
   menuSections: MenuSection[];
@@ -281,6 +235,7 @@ export interface BuildSearchCatalogParams {
   isAppearanceStudioOpen: boolean;
   customBrushes: readonly CspBrush[];
   customSubToolGroups: readonly CustomSubToolGroup[];
+  autoActionSets?: readonly AutoActionSet[];
   onExecuteShortcutCommand: (commandId: string) => boolean;
   onOpenCollabModal?: () => void;
   onShowToast?: (msg: string) => void;
@@ -301,6 +256,7 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
     isAppearanceStudioOpen,
     customBrushes,
     customSubToolGroups,
+    autoActionSets = [],
     onExecuteShortcutCommand,
     onOpenCollabModal,
     onShowToast,
@@ -323,11 +279,13 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
     'tool.eraser': ['erase', 'rub', 'clear'],
     'tool.pipette': ['color picker', 'sample', 'eyedropper', 'pipette'],
     'tool.liquify': ['warp', 'push', 'expand', 'pinch', 'twirl'],
+    'tool.move': ['drag', 'shift', 'position', 'layer move'],
     'tool.selectRect': ['marquee', 'box', 'rectangular', 'select'],
     'tool.selectLasso': ['freehand', 'selection', 'lasso'],
     'tool.selectWand': ['auto select', 'contiguous', 'magic', 'wand'],
     'tool.selectPen': ['selection brush', 'mask pen', 'paint selection'],
     'tool.fill': ['paint bucket', 'flood fill', 'bucket'],
+    'tool.easyFill': ['smart fill', 'flatting', 'flats', 'fill brush', 'bucket', 'recolor'],
     'tool.gradient': ['linear', 'radial', 'conical', 'diamond', 'mesh', 'fade'],
     'tool.retouch': ['smudge', 'blur', 'dodge', 'burn', 'sponge', 'clone', 'heal'],
     'tool.shape': ['line', 'rectangle', 'ellipse', 'circle', 'triangle', 'polygon', 'star', 'arrow', 'figure'],
@@ -360,42 +318,21 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
     });
   }
 
-  // Dedicated Retouch sub-mode tools (Smudge, Blur, Dodge, Burn, Sponge, Clone Stamp, Healing Brush)
-  const retouchShortcut = getShortcut('tool.retouch');
-  for (const sub of RETOUCH_SUBTOOLS) {
+  // Single shapes and modes of the tools (Ellipse, Lasso Fill, Smudge...)
+  for (const mode of TOOL_MODE_COMMANDS) {
     entries.push({
-      id: `tool.retouch.${sub.mode}`,
-      label: t(sub.label),
-      englishLabel: sub.label,
+      id: mode.id,
+      label: td(mode.label),
+      englishLabel: mode.label,
       category: toolCategory,
       englishCategory: 'Tool',
       kind: 'tool',
-      shortcut: retouchShortcut,
-      shortcutCommandId: 'tool.retouch',
-      keywords: sub.keywords,
-      execute: () => {
-        toolStoreActions.updateRetouchSettings({ mode: sub.mode });
-        toolStoreActions.selectTool('retouch');
-      },
+      shortcut: getShortcut(mode.id),
+      shortcutCommandId: mode.id,
+      keywords: [...mode.keywords],
+      execute: () => activateToolMode(mode.target),
     });
   }
-
-  // Dedicated Mesh Gradient tool entry
-  entries.push({
-    id: 'tool.gradient.mesh',
-    label: t('Mesh Gradient Tool'),
-    englishLabel: 'Mesh Gradient Tool',
-    category: toolCategory,
-    englishCategory: 'Tool',
-    kind: 'tool',
-    shortcut: getShortcut('tool.gradient'),
-    shortcutCommandId: 'tool.gradient',
-    keywords: ['gradient', 'mesh', 'warp', 'nodes', 'color blend'],
-    execute: () => {
-      toolStoreActions.updateGradientSettings({ type: 'mesh' });
-      toolStoreActions.selectTool('gradient');
-    },
-  });
 
   // -------------------------------------------------------------------------
   // 2. Panels & Studio Drawers
@@ -513,6 +450,30 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
       keywords: ['smaller', 'radius', 'diameter'],
     },
     {
+      id: 'tool.lassoErase',
+      category: t('Tool'),
+      englishCategory: 'Tool',
+      keywords: ['eraser', 'freehand', 'enclose'],
+    },
+    {
+      id: 'tool.prevTool',
+      category: t('Tool'),
+      englishCategory: 'Tool',
+      keywords: ['cycle', 'previous'],
+    },
+    {
+      id: 'tool.nextTool',
+      category: t('Tool'),
+      englishCategory: 'Tool',
+      keywords: ['cycle', 'next'],
+    },
+    {
+      id: 'touch.toggleFingerTools',
+      category: t('Tool'),
+      englishCategory: 'Tool',
+      keywords: ['touch', 'draw with finger'],
+    },
+    {
       id: 'color.swap',
       category: t('Color'),
       englishCategory: 'Color',
@@ -613,10 +574,10 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
 
       if (!item.onClick) continue;
 
-      const shortcutCmdId = MENU_ITEM_TO_SHORTCUT_ID[item.id];
+      const shortcutCmdId = getMenuItemCommandId(item.id) ?? undefined;
       const liveShortcut = shortcutCmdId
         ? getShortcut(shortcutCmdId)
-        : formatCompactShortcut(item.shortcut, platform);
+        : '';
       const cleanLabel = stripTrailingEllipsis(item.label);
       const subtitle = parentTrail.length > 0 ? parentTrail.join(' › ') : undefined;
       const shortcutDef = shortcutCmdId ? DEFAULT_COMMAND_MAP.get(shortcutCmdId) : undefined;
@@ -651,6 +612,24 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
     pushMenuItems(section.items, section.label, section.id);
   }
 
+  for (const cmd of buildAutoActionShortcutCommands(autoActionSets)) {
+    entries.push({
+      id: cmd.id,
+      label: cmd.label,
+      category: t('Auto Actions'),
+      englishCategory: 'Auto Actions',
+      kind: 'command',
+      shortcut: getShortcut(cmd.id) || undefined,
+      shortcutCommandId: cmd.id,
+      subtitle: cmd.groupBadge,
+      keywords: ['macro', 'play', 'batch'],
+      disabled: !hasOpenDocument,
+      execute: () => {
+        if (hasOpenDocument) onExecuteShortcutCommand(cmd.id);
+      },
+    });
+  }
+
   // -------------------------------------------------------------------------
   // 5. Sub Tools (Custom Sub Tool Groups, Custom Brushes, Built-in Brushes)
   // -------------------------------------------------------------------------
@@ -659,19 +638,33 @@ export function buildSearchCommandCatalog(params: BuildSearchCatalogParams): Sea
     ALL_BUILTIN_BRUSH_SECTIONS.map((s) => [s.id, s.label])
   );
 
-  for (const group of customSubToolGroups) {
+  const subToolGroups = [
+    ...customSubToolGroups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      englishName: g.name,
+      subtitle: t('Custom Group') as string | undefined,
+    })),
+    ...getBuiltinSubToolGroups(customBrushes).map((g) => ({
+      id: g.id,
+      name: td(g.label),
+      englishName: g.label,
+      subtitle: undefined,
+    })),
+  ];
+  for (const group of subToolGroups) {
     const cmdId = getSubToolGroupCommandId(group.id);
     entries.push({
       id: cmdId,
       label: t('Group: {name}', { name: group.name }),
-      englishLabel: `Group: ${group.name}`,
+      englishLabel: `Group: ${group.englishName}`,
       category: subToolCategory,
       englishCategory: 'Sub Tool',
       kind: 'subtool',
       shortcut: getShortcut(cmdId) || undefined,
       shortcutCommandId: cmdId,
-      subtitle: t('Custom Group'),
-      keywords: [group.name, 'brush group', 'sub tool group'],
+      subtitle: group.subtitle,
+      keywords: [group.englishName, 'brush group', 'sub tool group'],
       execute: () => {
         const res = activateSubToolGroup(group.id, customBrushes);
         if (res) {

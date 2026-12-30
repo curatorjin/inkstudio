@@ -3,6 +3,7 @@ export type { StoreApi, UseBoundStore, StoreListener, StateUpdater, EqualityFn }
 
 export {
   useToolStore,
+  selectActiveSubToolPresetId,
   toolStoreActions,
   hydrateMissingBrushImages,
   hydrateStartupActiveBrush,
@@ -17,9 +18,12 @@ export type {
 } from './useToolStore';
 
 export {
+  countDocumentEdit,
+  getDocumentEditCount,
   useDocumentStore,
   documentStoreActions,
   INITIAL_CANVAS_DIMENSIONS,
+  selectCompositionGuides,
   selectHasOpenDocument,
 } from './useDocumentStore';
 export type { DocumentStoreState } from './useDocumentStore';
@@ -49,6 +53,9 @@ export type {
 
 export { useWorkspaceStore, workspaceStoreActions } from './useWorkspaceStore';
 export type { WorkspaceStoreState } from './useWorkspaceStore';
+
+export { useAnimationCameraStore } from './useAnimationCameraStore';
+export { selectLayerMotion, useLayerMotionStore } from './useLayerMotionStore';
 
 export { useSubToolGroupStore, subToolGroupStoreActions } from './useSubToolGroupStore';
 export type { SubToolGroupStoreState } from './useSubToolGroupStore';
@@ -99,6 +106,7 @@ export {
 } from './use3DStore';
 export type {
   Scene3DStoreState,
+  Load3DModelOptions,
   Model3DTransformState,
   Scene3DCommandBridge,
 } from './use3DStore';
@@ -108,4 +116,5 @@ export {
   studio3DStoreActions,
   STUDIO_3D_STORAGE_KEY,
 } from './useStudio3DStore';
+export { savedCameras3DActions, useSavedCameras3DStore } from './useSavedCameras3DStore';
 export type { Studio3DStoreState } from './useStudio3DStore';

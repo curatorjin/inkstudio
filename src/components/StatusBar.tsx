@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Contrast, Crosshair, Grid2x2 } from 'lucide-react';
+import { Contrast, Crosshair, Grid2x2 } from '../icons';
 import {
   ToolType,
   BrushSettings,

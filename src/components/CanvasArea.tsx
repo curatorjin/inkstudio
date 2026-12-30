@@ -1,9 +1,23 @@
 import React, { useState, useRef } from 'react';
-import { useDocumentStore, useUiStore, useWorkspaceStore } from '../stores';
+import { t } from '../i18n';
+import { useDocumentStore, useToolStore, useUiStore, useWorkspaceStore, uiStoreActions } from '../stores';
+import { resolveSelectionCombineMode } from '../utils/toolParams';
+import { getFrameForNewCel, isActiveLayerHiddenOnEmptyFrame } from '../utils/animationEngine';
+import { isInSymbol } from '../utils/layerSymbols';
+import {
+  getEffectiveLockReason,
+  getLockToastMessage,
+  isLayerEffectivelyLocked,
+} from '../hooks/layerManager/layerTreeOps';
+import { resolveLiquifyTarget, usesFillBrush } from '../types/editor';
 import { FloatingBrushPill } from './FloatingBrushPill';
 import { CanvasResizeMarqueeBackdrop } from './CanvasResizeOverlay';
+import { CameraFrameBackdrop } from './CameraFrameOverlay';
+import { LayerMotionBackdrop } from './LayerMotionOverlay';
+import { ToneMoveBackdrop } from './tone/ToneMoveBackdrop';
 import {
   CanvasAreaProps,
+  SelectionCombineCursorMode,
   extractCoalescedEvents,
   getCursorStyle,
 } from './canvasArea/types';
@@ -15,6 +29,12 @@ import { CanvasViewportHud } from './canvasArea/CanvasViewportHud';
 import { NativeEngineRecoveryBanner } from './canvasArea/NativeEngineRecoveryBanner';
 import { GpuCrashFallbackNotice } from './canvasArea/GpuCrashFallbackNotice';
 import { useNativeEngineViewport } from '../hooks/useNativeEngineViewport';
+import { ModifierAction } from '../types/settings';
+import { useHeldCanvasAction } from '../utils/heldCanvasAction';
+import {
+  isSelectionCombineTool,
+  resolveHeldKeyModifierAction,
+} from '../utils/shortcutManager';
 
 export { extractCoalescedEvents };
 
@@ -47,6 +67,7 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     onPointerUp,
     layers,
     showCheckerboard = true,
+    showCanvasShadow = false,
     hasOpenDocument = true,
     tool = 'brush',
     fillSettings,
@@ -67,12 +88,21 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
   } = props;
 
   const isResizeCanvasOpen = useUiStore((s) => s.isResizeCanvasModalOpen);
+  const modifierKeys = useUiStore((s) => s.appSettings.modifierKeys);
+  const showBrushSizeStrip = useUiStore((s) => s.appSettings.showBrushSizeStrip);
   const activeEditTarget = useDocumentStore((s) => s.activeEditTarget);
   const palettesHidden = useWorkspaceStore((s) => s.palettesHidden);
 
   const activeLayer = Array.isArray(layers)
     ? layers.find((l) => l.id === activeLayerId)
     : undefined;
+  const autoCreateCels = useUiStore((s) => s.appSettings.autoCreateAnimationCels);
+  // An empty track has its folder selected. The engine makes the cel and draws the same stroke on it
+  const drawsOnNewCel =
+    autoCreateCels &&
+    activeLayer?.type === 'folder' &&
+    !isLayerEffectivelyLocked(layers, activeLayer.id) &&
+    getFrameForNewCel(animationTimeline, layers, activeLayer.id) !== null;
   const isMaskMode = activeEditTarget === 'mask' && Boolean(activeLayer?.hasMask || activeLayer?.maskCanvas);
 
   // Dynamic cursor dimensions according to brush tip shape, aspect ratio, and thickness
@@ -99,6 +129,37 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
   const isTransformActive = Boolean(props.transformSession?.active);
   const effectiveTool = isTransformActive ? 'transform' : tool;
 
+  const hasRawModifierFlags =
+    props.isCtrlDown !== undefined || props.isAltDown !== undefined;
+  // Read inside the call below, subscribed here so that it is read again
+  useHeldCanvasAction();
+  const effectiveHeldModifierAction: ModifierAction = hasRawModifierFlags
+    ? resolveHeldKeyModifierAction(
+        {
+          ctrl: Boolean(props.isCtrlDown),
+          shift: Boolean(props.isShiftDown),
+          alt: Boolean(props.isAltDown),
+          space: Boolean(isSpaceDown),
+        },
+        modifierKeys,
+        isResizeCanvasOpen ? undefined : effectiveTool
+      )
+    : heldModifierAction;
+  const effectiveIsRotateModifier = hasRawModifierFlags
+    ? effectiveHeldModifierAction === 'rotate'
+    : isRotateModifier;
+  const selectionMode = useToolStore((s) => s.selectionMode);
+  const selectionCombineMode: SelectionCombineCursorMode =
+    !isResizeCanvasOpen &&
+    isSelectionCombineTool(effectiveTool) &&
+    !isSpaceDown &&
+    !props.isCtrlDown
+      ? resolveSelectionCombineMode(selectionMode, {
+          shiftKey: props.isShiftDown,
+          altKey: props.isAltDown,
+        })
+      : 'replace';
+
   const isNativeBrushOrEraser =
     effectiveTool === 'brush' || effectiveTool === 'decoration' || effectiveTool === 'eraser';
   const {
@@ -115,6 +176,7 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     brushSettings,
     primaryColor,
     activeLayer,
+    drawsOnNewCel,
     isMaskMode,
     isSquare: isNativeBrushOrEraser && brushSettings.preset === 'square-digital',
     thicknessRatio: isNativeBrushOrEraser ? (brushSettings.thickness ?? 1.0) : 1.0,
@@ -125,7 +187,7 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     isPanning,
     isRotating,
     isZoomDragging,
-    isRotateModifier,
+    isRotateModifier: effectiveIsRotateModifier,
     pan: livePan,
     zoom: liveZoom,
     rotation: liveRotation,
@@ -167,11 +229,11 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     isPanning,
     isRotating,
     isZoomDragging,
-    isRotateModifier,
+    isRotateModifier: effectiveIsRotateModifier,
     hasOpenDocument,
     showCursorCoordinates,
     showPressureInStatusBar,
-    heldModifierAction,
+    heldModifierAction: effectiveHeldModifierAction,
     isResizingBrush,
     setIsResizingBrush,
     quickPalettePos,
@@ -203,6 +265,7 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     liveFlipY,
     dimensions,
     showCheckerboard,
+    showCanvasShadow,
     hasOpenDocument,
     softProofSettings,
     valueCheckEnabled,
@@ -210,6 +273,7 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     brushOpacity: brushSettings.opacity,
     colorMode,
     nativeCanvasActive: nativeActive,
+    editingTextLayerId: props.textSession?.editingLayerId,
   });
 
   const {
@@ -252,21 +316,46 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     onPointerUp,
     nativeCanvasActive: nativeActive,
     nativeStrokeOwned,
+    onNativeStrokeStart: () => {
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        uiStoreActions.showToast(getLockToastMessage(lockReason));
+        return;
+      }
+      if (!animationTimeline) return;
+      if (animationTimeline.symbols?.some((s) => s.layerId === activeLayerId)) {
+        uiStoreActions.showToast(t('Choose or add a drawing of the symbol to draw here'));
+      } else if (
+        !useUiStore.getState().appSettings.autoCreateAnimationCels &&
+        !isInSymbol(animationTimeline, layers, activeLayerId) &&
+        isActiveLayerHiddenOnEmptyFrame(animationTimeline, activeLayerId, layers)
+      ) {
+        uiStoreActions.showToast(
+          t('This frame is empty. Add a cel or select another layer to draw here')
+        );
+      }
+    },
+    layers,
     activeLayer,
     isMaskMode,
   });
 
+  const activeLayerEffectivelyLocked = isLayerEffectivelyLocked(layers, activeLayer?.id);
+
   const cursorStyleBase = {
     isResizingBrush,
-    heldModifierAction,
+    heldModifierAction: effectiveHeldModifierAction,
     isZoomDragging,
     isRotating,
-    isRotateModifier,
+    isRotateModifier: effectiveIsRotateModifier,
     isPanning,
     isSpaceDown,
     isResizeCanvasOpen,
     tool: effectiveTool,
     fillMethod: fillSettings?.method,
+    selectionCombineMode,
+    activeLayerLocked: activeLayerEffectivelyLocked,
+    liquifyTarget: liquifySettings ? resolveLiquifyTarget(liquifySettings) : undefined,
   };
 
   // Viewport bounds for positioning floating preview
@@ -289,6 +378,7 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
   }
 
   const showFloatingPill =
+    showBrushSizeStrip &&
     !palettesHidden &&
     !isResizeCanvasOpen &&
     !isTransformActive &&
@@ -299,9 +389,34 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
       effectiveTool === 'retouch' ||
       effectiveTool === 'select-pen' ||
       effectiveTool === 'select-eraser' ||
-      (effectiveTool === 'fill' && fillSettings?.method === 'paint-unfilled'));
+      usesFillBrush(effectiveTool, fillSettings));
 
   const canvasCursorStyle = getCursorStyle({ ...cursorStyleBase, isOverCanvas: true });
+  const isNavigationActive =
+    isSpaceDown ||
+    isPanning ||
+    isRotating ||
+    isZoomDragging ||
+    effectiveIsRotateModifier ||
+    effectiveHeldModifierAction === 'pan' ||
+    effectiveHeldModifierAction === 'rotate' ||
+    effectiveHeldModifierAction === 'zoom-drag';
+
+  const frameBackdropProps = {
+    timeline: animationTimeline,
+    onUpdateTimeline: props.onUpdateAnimationTimeline,
+    dimensions,
+    viewportRef,
+    navigation,
+    view: {
+      pan: livePan,
+      zoom: liveZoom,
+      rotation: liveRotation,
+      flipX: liveFlipX,
+      flipY: liveFlipY,
+    },
+    isNavigationActive,
+  };
 
   return (
     <main
@@ -365,17 +480,12 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
         flipX={liveFlipX}
         flipY={liveFlipY}
         isSpaceDown={isSpaceDown}
-        isNavigationActive={
-          isSpaceDown ||
-          isPanning ||
-          isRotating ||
-          isZoomDragging ||
-          isRotateModifier ||
-          heldModifierAction === 'pan' ||
-          heldModifierAction === 'rotate' ||
-          heldModifierAction === 'zoom-drag'
-        }
+        isNavigationActive={isNavigationActive}
       />
+
+      <CameraFrameBackdrop {...frameBackdropProps} />
+      <LayerMotionBackdrop {...frameBackdropProps} layers={layers} />
+      <ToneMoveBackdrop {...frameBackdropProps} layers={layers} activeLayerId={activeLayerId ?? null} />
 
       {/* Artboard Container with 2D Affine Transformation (Pan, Zoom, Rotation, and Non-Destructive View Flip) */}
       <CanvasArtboardOverlays

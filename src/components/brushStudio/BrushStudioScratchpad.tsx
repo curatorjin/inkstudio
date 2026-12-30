@@ -1,5 +1,5 @@
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import { Eraser, Droplets, Sun, Moon, Square, Radio, Spline } from 'lucide-react';
+import { Eraser, Droplets, Sun, Moon, Square, Radio, Spline } from '../../icons';
 import type { BrushSettings } from '../../types/editor';
 import { useUiStore } from '../../stores';
 import { IconButton, SegmentedControl } from '../ui';

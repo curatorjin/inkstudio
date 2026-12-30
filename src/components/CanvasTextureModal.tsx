@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { GripHorizontal, Layers, X } from 'lucide-react';
+import { GripHorizontal, Layers, X } from '../icons';
 import { CanvasTextureSettings, sanitizeCanvasTextureSettings } from '../types/editor';
 import { CanvasTexturePicker, getCanvasTextureLabel } from './CanvasTexturePicker';
 import { isImeComposing, useI18n } from '../i18n';
@@ -145,6 +145,7 @@ export const CanvasTextureModal: React.FC<CanvasTextureModalProps> = ({
           onPointerMove={handleDragPointerMove}
           onPointerUp={handleDragPointerUp}
           onPointerCancel={handleDragPointerUp}
+          data-title-bar="true"
           className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center justify-between gap-2 shrink-0 cursor-move"
         >
           <div className="flex items-center gap-2 min-w-0">

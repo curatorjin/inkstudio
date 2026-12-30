@@ -554,14 +554,20 @@ describe('DirectComposition physical-pixel alignment, occlusion & StrokeCommitte
     const brushSettings: BrushSettings = { ...useToolStore.getState().brushSettings };
     const layer = useDocumentStore.getState().documents[0].layers[0];
 
-    function ViewportHarness({ hasOpenDocument }: { hasOpenDocument: boolean }) {
+    function ViewportHarness({
+      hasOpenDocument,
+      tool = 'brush',
+    }: {
+      hasOpenDocument: boolean;
+      tool?: 'brush' | '3d';
+    }) {
       const vpRef = useRef<HTMLDivElement | null>(viewportEl as any);
       useNativeEngineViewport({
         viewportRef: vpRef,
         dimensions: { width: 1024, height: 1024, dpi: 300 },
         showCheckerboard: true,
         hasOpenDocument,
-        tool: 'brush',
+        tool,
         brushSettings,
         primaryColor: '#111111',
         activeLayer: layer,
@@ -646,6 +652,24 @@ describe('DirectComposition physical-pixel alignment, occlusion & StrokeCommitte
     );
     act(() => {
       uiStoreActions.setBrushStudioModalOpen(false);
+    });
+
+    // A 3D model takes the pointer only with its own tool, a brush draws over it
+    act(() => {
+      uiStoreActions.set3DLayerOpen(true);
+      root!.render(<ViewportHarness hasOpenDocument={true} tool="3d" />);
+    });
+    expect(mockBridge.setNativePolicy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modalOpen: true })
+    );
+    act(() => {
+      root!.render(<ViewportHarness hasOpenDocument={true} />);
+    });
+    expect(mockBridge.setNativePolicy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modalOpen: false, nativeStrokeEnabled: true })
+    );
+    act(() => {
+      uiStoreActions.set3DLayerOpen(false);
     });
 
     // Switching to WelcomeScreen ('home') hides DirectComposition visual & removes cutout attribute

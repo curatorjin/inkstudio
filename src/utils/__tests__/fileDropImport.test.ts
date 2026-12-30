@@ -255,18 +255,19 @@ describe('fileDropImport utilities', () => {
     ).toBe(false);
   });
 
-  it('validates and filters 3D model files and paths (.glb, .gltf, .obj) for drag-and-drop', () => {
+  it('validates and filters 3D model files and paths (.glb, .gltf, .obj, .fbx) for drag-and-drop', () => {
     for (const valid of [
       'character.glb',
       'SCENE.GLTF',
       'prop.obj',
+      'Dancer.FBX',
       'C:\\Models\\mecha_v2.GLB',
       '/home/artist/assets/bust.obj',
     ]) {
       expect(isSupported3DModelExtension(valid)).toBe(true);
     }
 
-    for (const bad of ['photo.png', 'model.fbx', 'archive.zip', '.glb', 'noext', '']) {
+    for (const bad of ['photo.png', 'model.blend', 'archive.zip', '.glb', 'noext', '']) {
       expect(isSupported3DModelExtension(bad)).toBe(false);
     }
 

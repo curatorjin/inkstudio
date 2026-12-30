@@ -23,46 +23,109 @@ import {
 } from '../../types/editor';
 import type { CloneSourceIndicator } from '../../hooks/drawing/useRetouchTool';
 import type { GradientMeshMarqueeRect } from '../../hooks/drawing/useGradientTool';
+import type { FillAreaPreview } from '../../hooks/drawing/easyFillPreview';
 import type { LassoFillPreview } from '../../hooks/drawing/useShapeAndFillTools';
 import type { QuickShapePreviewState } from '../../utils/quickShapeEngine';
+import type { FrameEditOverlay } from '../../utils/frameEditGeometry';
 import { ROTATE_CURSOR_CSS, CanvasNavigationHandle } from '../../hooks/useCanvasNavigation';
 import { PerspectiveRuler, StraightRuler, ConstraintAxis } from '../../types/perspective';
 import { ModifierAction, ResizeCanvasOptions } from '../../types/settings';
 import { ExternalFileDropPayloadKind } from '../../utils/fileDropImport';
 import type { AnimationCelInsertMode } from '../../utils/animationEngine';
+import type { SymbolAction } from '../../utils/layerSymbols';
 import type { WorkspaceCommandHandlers } from '../CommandBar';
 import { isNaturalPaintBrush } from '../../utils/brushMath';
 
 export const PIPETTE_CURSOR_CSS = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg stroke='%23000000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round' fill='none'%3E%3Cpath d='m14 7 3 3'/%3E%3Cpath d='M16.6 5.6a2.12 2.12 0 0 1 3 3L7 20.6 2 22l1.4-5L16.6 5.6z'/%3E%3C/g%3E%3Cg stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' fill='none'%3E%3Cpath d='m14 7 3 3'/%3E%3Cpath d='M16.6 5.6a2.12 2.12 0 0 1 3 3L7 20.6 2 22l1.4-5L16.6 5.6z'/%3E%3C/g%3E%3C/svg%3E") 2 22, crosshair`;
+
+export type SelectionCombineCursorMode = 'replace' | 'add' | 'subtract' | 'intersect';
+
+export type SelectionCombineCursorTool = 'select-rect' | 'select-lasso' | 'select-wand';
+
+const SELECTION_COMBINE_BADGE_LAYERS: Record<
+  Exclude<SelectionCombineCursorMode, 'replace'>,
+  { black: string; white: string }
+> = {
+  add: {
+    black: `<path d='M22 6h6M25 3v6'/>`,
+    white: `<path d='M22 6h6M25 3v6'/>`,
+  },
+  subtract: {
+    black: `<path d='M22 6h6'/>`,
+    white: `<path d='M22 6h6'/>`,
+  },
+  intersect: {
+    black:
+      `<g stroke-width='3.0'>` +
+      `<rect x='20.5' y='2' width='6' height='6' rx='0.8'/>` +
+      `<rect x='24' y='5.5' width='6' height='6' rx='0.8'/>` +
+      `</g>`,
+    white:
+      `<g stroke-width='1.35'>` +
+      `<rect x='20.5' y='2' width='6' height='6' rx='0.8'/>` +
+      `<rect x='24' y='5.5' width='6' height='6' rx='0.8'/>` +
+      `</g>` +
+      `<rect x='24' y='5.5' width='2.5' height='2.5' fill='#ffffff' stroke='none'/>`,
+  },
+};
 
 /**
  * High-contrast dual-stroke (black outer halo + crisp white inner stroke) SVG cursors
  * for selection tools so they remain unmistakably visible on gray, light, and dark backgrounds
  * while clearly indicating the active selection tool next to the precision crosshair.
  */
-function buildDualStrokeCursorCss(iconPaths: string, hotspotX = 10, hotspotY = 10): string {
+function buildDualStrokeCursorCss(
+  iconPaths: string,
+  hotspotX = 10,
+  hotspotY = 10,
+  combineMode: SelectionCombineCursorMode = 'replace'
+): string {
   const crosshairPaths =
     `<path d='M10 2v5M10 13v5M2 10h5M13 10h5'/>` +
     `<circle cx='10' cy='10' r='0.8' fill='#ffffff'/>`;
+  const badge = combineMode === 'replace' ? null : SELECTION_COMBINE_BADGE_LAYERS[combineMode];
   const svg =
     `<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>` +
-    `<g stroke='#000000' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round' fill='none'>${crosshairPaths}${iconPaths}</g>` +
-    `<g stroke='#ffffff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' fill='none'>${crosshairPaths}${iconPaths}</g>` +
+    `<g stroke='#000000' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round' fill='none'>${crosshairPaths}${iconPaths}${badge ? badge.black : ''}</g>` +
+    `<g stroke='#ffffff' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' fill='none'>${crosshairPaths}${iconPaths}${badge ? badge.white : ''}</g>` +
     `</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotspotX} ${hotspotY}, crosshair`;
 }
 
-export const SELECT_RECT_CURSOR_CSS = buildDualStrokeCursorCss(
-  `<path d='M16 17h3M22 17h3M28 17v3M28 23v3M25 26h-3M19 26h-3M16 23v-3'/>`
-);
+const SELECT_RECT_ICON_PATHS =
+  `<path d='M16 17h3M22 17h3M28 17v3M28 23v3M25 26h-3M19 26h-3M16 23v-3'/>`;
 
-export const SELECT_LASSO_CURSOR_CSS = buildDualStrokeCursorCss(
-  `<ellipse cx='22.5' cy='20.5' rx='6' ry='4.5'/><circle cx='18.5' cy='24.5' r='1.3'/><path d='M18 25.8c-1.2 1.2-1.8 2.4-1.2 3.7'/>`
-);
+const SELECT_LASSO_ICON_PATHS =
+  `<ellipse cx='22.5' cy='20.5' rx='6' ry='4.5'/><circle cx='18.5' cy='24.5' r='1.3'/><path d='M18 25.8c-1.2 1.2-1.8 2.4-1.2 3.7'/>`;
 
-export const SELECT_WAND_CURSOR_CSS = buildDualStrokeCursorCss(
-  `<path d='M16.5 27.5L25 19'/><path d='M25 15v2.5M25 21.5V24M21 19h2.5M27.5 19H30M22.2 16.2l1.4 1.4M26.4 20.4l1.4 1.4M27.8 16.2l-1.4 1.4'/>`
-);
+const SELECT_WAND_ICON_PATHS =
+  `<path d='M16.5 27.5L25 19'/><path d='M25 15v2.5M25 21.5V24M21 19h2.5M27.5 19H30M22.2 16.2l1.4 1.4M26.4 20.4l1.4 1.4M27.8 16.2l-1.4 1.4'/>`;
+
+function buildCombineCursorSet(
+  iconPaths: string
+): Record<SelectionCombineCursorMode, string> {
+  return {
+    replace: buildDualStrokeCursorCss(iconPaths, 10, 10, 'replace'),
+    add: buildDualStrokeCursorCss(iconPaths, 10, 10, 'add'),
+    subtract: buildDualStrokeCursorCss(iconPaths, 10, 10, 'subtract'),
+    intersect: buildDualStrokeCursorCss(iconPaths, 10, 10, 'intersect'),
+  };
+}
+
+export const SELECTION_COMBINE_CURSORS: Record<
+  SelectionCombineCursorTool,
+  Record<SelectionCombineCursorMode, string>
+> = {
+  'select-rect': buildCombineCursorSet(SELECT_RECT_ICON_PATHS),
+  'select-lasso': buildCombineCursorSet(SELECT_LASSO_ICON_PATHS),
+  'select-wand': buildCombineCursorSet(SELECT_WAND_ICON_PATHS),
+};
+
+export const SELECT_RECT_CURSOR_CSS = SELECTION_COMBINE_CURSORS['select-rect'].replace;
+
+export const SELECT_LASSO_CURSOR_CSS = SELECTION_COMBINE_CURSORS['select-lasso'].replace;
+
+export const SELECT_WAND_CURSOR_CSS = SELECTION_COMBINE_CURSORS['select-wand'].replace;
 
 export const SELECT_PEN_CURSOR_CSS = buildDualStrokeCursorCss(
   `<path d='M17 28l1.2-4.2L25.5 16.5a1.8 1.8 0 0 1 2.5 2.5L20.7 26.3 17 28z'/><path d='M24.5 26.5h5M27 24v5'/>`
@@ -85,6 +148,8 @@ export interface CanvasAreaProps {
   navigation?: CanvasNavigationHandle;
   isSpaceDown: boolean;
   isShiftDown: boolean;
+  isCtrlDown?: boolean;
+  isAltDown?: boolean;
   heldModifierAction?: ModifierAction;
   isRotateModifier: boolean;
   isPanning: boolean;
@@ -111,6 +176,7 @@ export interface CanvasAreaProps {
   isLayerEffectivelyVisible: (layer: LayerItem) => boolean;
   interactionRef: React.RefObject<HTMLDivElement | null>;
   showCheckerboard?: boolean;
+  showCanvasShadow?: boolean;
   hasOpenDocument?: boolean;
   peers?: import('../../types/multiplayer').CollabPeer[];
   peerCursorStore?: import('../../utils/peerCursorStore').PeerCursorStore;
@@ -128,9 +194,9 @@ export interface CanvasAreaProps {
   onPasteSelection?: () => void;
   onMoveSelectionToNewLayer?: () => void;
   onInvertSelection?: () => void;
-  onExpandSelection?: (pixels: number) => void;
-  onContractSelection?: (pixels: number) => void;
-  onFeatherSelection?: (radius: number) => void;
+  onExpandSelection?: () => void;
+  onContractSelection?: () => void;
+  onFeatherSelection?: () => void;
   transformSession?: TransformSession | null;
   onUpdateTransformSession?: (updater: (prev: TransformSession) => TransformSession) => void;
   onApplyTransform?: () => void;
@@ -167,9 +233,11 @@ export interface CanvasAreaProps {
   showCursorCoordinates?: boolean;
   showPressureInStatusBar?: boolean;
   frameDragPreview?: { mode: 'create' | 'divide'; start: { x: number; y: number }; end: { x: number; y: number } } | null;
+  frameEditOverlay?: FrameEditOverlay | null;
   shapeDragPreview?: ShapeDragPreview | null;
   quickShapePreview?: QuickShapePreviewState | null;
   lassoFillPreview?: LassoFillPreview | null;
+  fillAreaPreview?: FillAreaPreview | null;
   gradientDragPreview?: GradientDragPreview | null;
   gradientMesh?: GradientMeshState | null;
   gradientMeshMarqueeRect?: GradientMeshMarqueeRect | null;
@@ -191,8 +259,12 @@ export interface CanvasAreaProps {
   onUpdateAnimationTimeline?: (timeline: AnimationTimelineType) => void;
   onAddAnimationCel?: (frameIndex: number) => void;
   onAnimationCelAction?: (mode: AnimationCelInsertMode, targetFrame: number) => void;
+  onSymbolAction?: (action: SymbolAction) => string | null;
+  onCollectCels?: () => void;
+  onAddCelTrack?: () => void;
   onDeleteAnimationCel?: (frameIndex: number) => void;
   onSelectCelLayer?: (layerId: string) => void;
+  onRenameCelLayer?: (layerId: string, name: string) => void;
   softProofSettings?: SoftProofSettings;
   valueCheckEnabled?: boolean;
   onViewportReady?: (viewport: HTMLDivElement) => void;
@@ -256,7 +328,8 @@ export function resolveBrushCursorRotationSpec(
     return { enabled: false, source: 'none', orientationOffsetDeg: 0 };
   }
 
-  const naturalMode = isNaturalPaintBrush(bs);
+  // Oil stamps turn their tip by the same rules as plain stamps.
+  const naturalMode = bs.renderMode !== 'oil-stamp' && isNaturalPaintBrush(bs);
   const angleDyn = bs.customTipAngleDynamics;
 
   let autoSource: CursorRotationSource = 'none';
@@ -289,7 +362,8 @@ export function resolveBrushCursorRotationSpec(
     naturalMode &&
     source === 'direction' &&
     (!bs.bristle?.profile || bs.bristle.profile !== 'custom');
-  const orientationOffsetDeg = isNaturalProceduralTip ? 90 : 0;
+  const tiltOffset = source === 'tilt' ? (bs.dynamics?.tiltAngleOffset ?? 0) : 0;
+  const orientationOffsetDeg = isNaturalProceduralTip ? 90 : tiltOffset;
 
   return { enabled: true, source, orientationOffsetDeg };
 }
@@ -391,6 +465,9 @@ export interface CursorStyleParams {
   isResizeCanvasOpen?: boolean;
   tool: ToolType;
   fillMethod?: FillMethod;
+  selectionCombineMode?: SelectionCombineCursorMode;
+  activeLayerLocked?: boolean;
+  liquifyTarget?: 'current' | 'selected' | 'visible';
 }
 
 export function extractCoalescedEvents(e: React.PointerEvent<HTMLElement>): PointerEvent[] {
@@ -522,6 +599,9 @@ export function getCursorStyle({
   isResizeCanvasOpen = false,
   tool,
   fillMethod,
+  selectionCombineMode = 'replace',
+  activeLayerLocked = false,
+  liquifyTarget,
 }: CursorStyleParams): React.CSSProperties {
   if (isResizingBrush || heldModifierAction === 'brush-size') {
     return { cursor: 'ew-resize' };
@@ -544,24 +624,45 @@ export function getCursorStyle({
   if (tool === 'pipette' || heldModifierAction === 'eyedropper') {
     return { cursor: PIPETTE_CURSOR_CSS };
   }
+  if (
+    isOverCanvas &&
+    activeLayerLocked &&
+    (tool === 'brush' ||
+      tool === 'decoration' ||
+      tool === 'eraser' ||
+      tool === 'fill' ||
+      tool === 'easy-fill' ||
+      tool === 'gradient' ||
+      tool === 'shape' ||
+      tool === 'pen' ||
+      tool === 'retouch' ||
+      tool === 'text' ||
+      tool === 'frame' ||
+      tool === 'move' ||
+      (tool === 'liquify' && liquifyTarget !== 'visible'))
+  ) {
+    return { cursor: 'not-allowed' };
+  }
   if (tool === 'text') {
     return { cursor: 'text' };
   }
-  if (tool === 'fill' && fillMethod === 'paint-unfilled') {
+  if (tool === 'easy-fill' || (tool === 'fill' && fillMethod === 'paint-unfilled')) {
     return { cursor: isOverCanvas ? 'none' : 'default' };
   }
   if (tool === 'select-rect') {
-    return { cursor: SELECT_RECT_CURSOR_CSS };
+    return { cursor: SELECTION_COMBINE_CURSORS['select-rect'][selectionCombineMode] };
+  }
+  if (tool === 'select-lasso') {
+    return { cursor: SELECTION_COMBINE_CURSORS['select-lasso'][selectionCombineMode] };
   }
   if (
-    tool === 'select-lasso' ||
-    (tool === 'fill' &&
-      (fillMethod === 'lasso' || fillMethod === 'lasso-erase' || fillMethod === 'enclose-and-fill'))
+    tool === 'fill' &&
+    (fillMethod === 'lasso' || fillMethod === 'lasso-erase' || fillMethod === 'enclose-and-fill')
   ) {
     return { cursor: SELECT_LASSO_CURSOR_CSS };
   }
   if (tool === 'select-wand') {
-    return { cursor: SELECT_WAND_CURSOR_CSS };
+    return { cursor: SELECTION_COMBINE_CURSORS['select-wand'][selectionCombineMode] };
   }
   if (tool === 'select-pen') {
     return { cursor: isOverCanvas ? SELECT_PEN_CURSOR_CSS : 'default' };
@@ -580,6 +681,9 @@ export function getCursorStyle({
   }
   if (tool === 'liquify' || tool === 'retouch') {
     return { cursor: isOverCanvas ? 'none' : 'default' };
+  }
+  if (tool === 'move') {
+    return { cursor: 'move' };
   }
   if (tool === 'transform' || tool === '3d') {
     return { cursor: 'default' };

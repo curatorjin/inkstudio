@@ -453,8 +453,8 @@ pub fn build_ffmpeg_filtergraph(
 pub fn get_timelapse_root(app: Option<&tauri::AppHandle>) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(local_app_data).join("inkstudio_timelapse");
+        if let Some(dir) = crate::portable::windows_dir("inkstudio_timelapse", "inkstudio_timelapse") {
+            return dir;
         }
     }
     if let Some(app_handle) = app {

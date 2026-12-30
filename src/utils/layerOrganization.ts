@@ -1,3 +1,4 @@
+import { isLayerEffectivelyLocked } from '../hooks/layerManager/layerTreeOps';
 import { LayerColorLabel, LayerItem, isFolderLikeLayer } from '../types/editor';
 
 export interface LayerColorLabelPreset {
@@ -245,7 +246,12 @@ export function filterLayerTree(
   const ancestorOnlyIds = new Set<string>();
 
   for (const layer of layers) {
-    if (matchesLayerFilter(layer, criteria)) {
+    const matched =
+      criteria.kind === 'locked'
+        ? matchesLayerFilter(layer, { ...criteria, kind: 'all' }) &&
+          Boolean(layer.locked || layer.alphaLocked || isLayerEffectivelyLocked(layers, layer.id))
+        : matchesLayerFilter(layer, criteria);
+    if (matched) {
       directMatchIds.add(layer.id);
       visibleLayerIds.add(layer.id);
     }
@@ -414,6 +420,15 @@ export function computeSoloToggle(
     },
     action: currentSolo ? 'switch-solo' : 'solo',
   };
+}
+
+/** True when both lists hold the same layers in the same order, shown and hidden alike. */
+export function hasSameVisibility(before?: LayerItem[], after?: LayerItem[]): boolean {
+  return (
+    before !== undefined &&
+    before.length === after?.length &&
+    before.every((l, i) => l.id === after[i].id && l.visible === after[i].visible)
+  );
 }
 
 export function computeRestoreSolo(

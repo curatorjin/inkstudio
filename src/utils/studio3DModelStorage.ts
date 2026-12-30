@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { model3DFormat, parseModel3D, type Model3DFormat } from './loadModel3D';
 import { handleIndexedDbError } from './safeStorage';
 import {
   getBuiltinModelUrl,
@@ -14,12 +13,12 @@ const STUDIO_3D_BLOB_STORE = 'custom_models';
 const MAX_CUSTOM_MODEL_BYTES = 120 * 1024 * 1024; // 120 MB safety guard
 const TARGET_NORMALIZED_HEIGHT = 1.9;
 
-const SUPPORTED_EXT_RE = /\.(glb|gltf|obj)$/i;
+const SUPPORTED_EXT_RE = /\.(glb|gltf|obj|fbx)$/i;
 
 interface StoredCustomModelRecord {
   id: string;
   name: string;
-  format: 'glb' | 'gltf' | 'obj';
+  format: Model3DFormat;
   sizeBytes: number;
   addedAt: string;
   data: ArrayBuffer;
@@ -138,26 +137,7 @@ function getTemplateCacheEntry(cacheKey: string): THREE.Group | undefined {
   return existing;
 }
 
-let sharedGltfLoader: GLTFLoader | null = null;
-let sharedObjLoader: OBJLoader | null = null;
-
-function getGltfLoader(): GLTFLoader {
-  if (!sharedGltfLoader) sharedGltfLoader = new GLTFLoader();
-  return sharedGltfLoader;
-}
-
-function getObjLoader(): OBJLoader {
-  if (!sharedObjLoader) sharedObjLoader = new OBJLoader();
-  return sharedObjLoader;
-}
-
-export function detect3DModelFormat(fileName: string): 'glb' | 'gltf' | 'obj' | null {
-  const m = SUPPORTED_EXT_RE.exec(fileName.trim());
-  if (!m) return null;
-  const ext = m[1].toLowerCase();
-  if (ext === 'glb' || ext === 'gltf' || ext === 'obj') return ext;
-  return null;
-}
+export const detect3DModelFormat = model3DFormat;
 
 export function strip3DModelExtension(fileName: string): string {
   return fileName.trim().replace(SUPPORTED_EXT_RE, '') || 'Custom Model';
@@ -434,41 +414,21 @@ function detectEmbeddedTextures(group: THREE.Object3D): boolean {
 
 export async function parse3DArrayBuffer(
   buffer: ArrayBuffer,
-  format: 'glb' | 'gltf' | 'obj'
+  format: Model3DFormat
 ): Promise<THREE.Group> {
   if (!buffer || buffer.byteLength === 0) {
     throw new Error('3D model file is empty.');
   }
-  if (format === 'obj') {
-    const decoder = new TextDecoder('utf-8');
-    const text = decoder.decode(buffer);
-    const obj = getObjLoader().parse(text);
-    return normalizeParsedModel(obj);
-  }
-
-  const loader = getGltfLoader();
-  const payload: ArrayBuffer | string =
-    format === 'gltf' ? new TextDecoder('utf-8').decode(buffer) : buffer;
-
-  const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
-    loader.parse(
-      payload,
-      '',
-      (result) => resolve(result as { scene: THREE.Group }),
-      (err) => reject(err instanceof Error ? err : new Error('Failed to parse GLTF/GLB model.'))
-    );
-  });
-
-  return normalizeParsedModel(gltf.scene);
+  return normalizeParsedModel(await parseModel3D(buffer, format));
 }
 
 /**
- * Validates, parses, caches, and persists a user-uploaded 3D model file (.glb, .gltf, .obj).
+ * Validates, parses, caches, and persists a user-uploaded 3D model file (.glb, .gltf, .obj, .fbx).
  */
 export async function importCustom3DModelFile(file: File): Promise<Studio3DCustomModelMeta> {
   const format = detect3DModelFormat(file.name);
   if (!format) {
-    throw new Error('Unsupported 3D format. Please upload a .glb, .gltf, or .obj file.');
+    throw new Error('Unsupported 3D format. Please upload a .glb, .gltf, .obj, or .fbx file.');
   }
   if (file.size <= 0) {
     throw new Error('Selected 3D file is empty.');

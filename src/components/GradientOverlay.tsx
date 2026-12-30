@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCw } from 'lucide-react';
+import { RotateCw } from '../icons';
 import type {
   CanvasDimensions,
   GradientDragPreview,

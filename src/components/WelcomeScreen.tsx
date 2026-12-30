@@ -8,7 +8,7 @@ import {
   Search,
   Star,
   X,
-} from 'lucide-react';
+} from '../icons';
 import { uiStoreActions, useUiStore } from '../stores';
 import { isImeComposing, useI18n } from '../i18n';
 import type { ResolvedLanguage } from '../i18n';

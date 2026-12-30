@@ -632,6 +632,7 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
         >
           <div
             ref={trackElRef}
+            data-slider-groove="true"
             className={`relative w-full rounded-full overflow-hidden ${
               variant === 'opacity'
                 ? 'h-[5px] ui-checker-alpha border border-ui-subtle'
@@ -689,6 +690,7 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
           <div
             ref={needleElRef}
             aria-hidden="true"
+            data-slider-thumb="true"
             className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[10px] h-[10px] rounded-full bg-ui-accent border border-ui-panel transition-colors ${
               isDragging
                 ? 'ring-2 ring-ui-focus/45'
@@ -752,13 +754,6 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
           />
         )}
 
-        {variant === 'hue' && (
-          <div
-            className="absolute inset-x-0 bottom-0 h-[3px] opacity-90"
-            style={{ backgroundImage: HUE_GRADIENT }}
-          />
-        )}
-
         {variant === 'size' && (
           <div className="absolute inset-0 opacity-65">
             <ScrubberSizeRampSvg fillColor="var(--ui-border-subtle)" />
@@ -786,6 +781,14 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
                 ? 'var(--ui-accent-hover)'
                 : 'var(--ui-accent-subtle)',
             }}
+          />
+        )}
+
+        {/* Above the fill, which is solid in some looks */}
+        {variant === 'hue' && (
+          <div
+            className="absolute inset-x-0 bottom-0 h-[3px] opacity-90"
+            style={{ backgroundImage: HUE_GRADIENT }}
           />
         )}
 

@@ -14,9 +14,12 @@ import {
   Minimize2,
   Feather,
   GripVertical,
-} from 'lucide-react';
+  Eye,
+  EyeOff,
+} from '../icons';
 import { notifyOccludersDirty } from './focus/focusHudUtils';
 import { useI18n } from '../i18n';
+import { uiStoreActions, useUiStore } from '../stores';
 
 interface SelectionOverlayProps {
   selection: CanvasSelection | null;
@@ -36,9 +39,9 @@ interface SelectionOverlayProps {
   onPasteSelection?: () => void;
   onMoveSelectionToNewLayer?: () => void;
   onInvertSelection: () => void;
-  onExpandSelection?: (pixels: number) => void;
-  onContractSelection?: (pixels: number) => void;
-  onFeatherSelection?: (radius: number) => void;
+  onExpandSelection?: () => void;
+  onContractSelection?: () => void;
+  onFeatherSelection?: () => void;
 }
 
 /**
@@ -72,6 +75,7 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
   onFeatherSelection,
 }) => {
   const { t, tc } = useI18n();
+  const showOutline = useUiStore((s) => s.appSettings.showSelectionOutline);
   const invZoom = 1 / Math.max(0.05, zoom || 1);
   const actionBarRef = useRef<HTMLDivElement>(null);
   const barDragCleanupRef = useRef<(() => void) | null>(null);
@@ -132,13 +136,13 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
       return `M ${bounds.x} ${bounds.y} H ${bounds.x + bounds.width} V ${bounds.y + bounds.height} H ${bounds.x} Z`;
     }
     if (type === 'lasso' && polygon && polygon.length > 1) {
+      // Left open while drawing: a closing line back to the start would drag along like an anchor.
       return (
         `M ${polygon[0].x} ${polygon[0].y} ` +
         polygon
           .slice(1)
           .map((p) => `L ${p.x} ${p.y}`)
-          .join(' ') +
-        (polygon.length > 2 ? ' Z' : '')
+          .join(' ')
       );
     }
     return '';
@@ -221,8 +225,8 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
 
             <button
               type="button"
-              onClick={() => onExpandSelection?.(5)}
-              title={t('Expand Selection (+5px)')}
+              onClick={() => onExpandSelection?.()}
+              title={t('Expand Selection...')}
               className="p-1 text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover rounded-ui-xs transition-colors cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5" />
@@ -230,8 +234,8 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
 
             <button
               type="button"
-              onClick={() => onContractSelection?.(5)}
-              title={t('Contract Selection (-5px)')}
+              onClick={() => onContractSelection?.()}
+              title={t('Contract Selection...')}
               className="p-1 text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover rounded-ui-xs transition-colors cursor-pointer"
             >
               <Minimize2 className="w-3.5 h-3.5" />
@@ -239,11 +243,22 @@ export const SelectionOverlay: React.FC<SelectionOverlayProps> = ({
 
             <button
               type="button"
-              onClick={() => onFeatherSelection?.(5)}
-              title={t('Feather Selection (5px)')}
+              onClick={() => onFeatherSelection?.()}
+              title={t('Feather Selection...')}
               className="p-1 text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover rounded-ui-xs transition-colors cursor-pointer"
             >
               <Feather className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="selection-bar-outline"
+              aria-pressed={showOutline}
+              onClick={() => uiStoreActions.toggleSelectionOutline()}
+              title={t('Show Selection Outline')}
+              className="p-1 text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover rounded-ui-xs transition-colors cursor-pointer"
+            >
+              {showOutline ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
             </button>
 
             <div className="w-px h-4 bg-ui-subtle" />

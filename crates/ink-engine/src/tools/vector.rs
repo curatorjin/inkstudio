@@ -5,6 +5,7 @@
 //! `Document`'s sparse tile grid with Rayon parallelism, 4×4 supersampled AA, active
 //! `SparseSelectionMask`, and atomic Copy-on-Write Undo!
 
+use crate::history::{StrokeListChange, StrokeListDelta};
 use crate::document::{Document, LayerId};
 use crate::memory::ScratchBackend;
 use crate::tiles::{parse_hex_rgba8, CowTileDelta, RectI32, TileKind};
@@ -273,10 +274,14 @@ pub(crate) fn tessellate_vector_stroke(path: &VectorStrokePath) -> Vec<[f32; 6]>
 
 /// Rasterizes a vector layer's complete `strokes` list cleanly onto the layer's sparse tiles
 /// (replacing existing vector layer pixels with an atomic CoW Undo entry!).
+///
+/// `stroke_change` is what changed in the editable stroke list of the layer. It is applied to the
+/// list in the document, so that saving, undo and crash recovery keep it in step with the pixels.
 pub fn rasterize_vector_layer(
     doc: &mut Document,
     layer_id: &str,
     strokes: &[VectorStrokePath],
+    stroke_change: Option<StrokeListChange>,
     record_history: bool,
     scratch: Option<&dyn ScratchBackend>,
 ) -> Result<VectorRasterResult, String> {
@@ -287,7 +292,10 @@ pub fn rasterize_vector_layer(
         if !l.meta.layer_type.has_tiles() {
             return Err("Target layer cannot store rasterized vector tiles".to_string());
         }
-        (l.meta.mono_threshold.unwrap_or(128), l.meta.locked)
+        (
+            l.meta.mono_threshold.unwrap_or(128),
+            doc.is_layer_effectively_locked(layer_id),
+        )
     };
     if locked {
         return Err("Target layer is locked".to_string());
@@ -519,9 +527,12 @@ pub fn rasterize_vector_layer(
         d
     };
 
-    let modified = !deltas.is_empty();
+    let stroke_delta = stroke_change
+        .and_then(|change| StrokeListDelta::new(layer_id, change))
+        .filter(|delta| doc.apply_stroke_list_delta(delta, false));
+    let modified = !deltas.is_empty() || stroke_delta.is_some();
     if modified && record_history {
-        doc.record_stroke_deltas(layer_id, "vector", "Vector Stroke", deltas, None, None);
+        doc.record_layer_step(layer_id, "vector", "Vector Stroke", deltas, stroke_delta, None, None);
     } else if modified {
         doc.dirty_for_render = true;
     }
@@ -560,7 +571,7 @@ pub fn rasterize_bezier_path(
         let l = doc
             .layer(&layer_id)
             .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
-        if !l.meta.layer_type.has_tiles() || l.meta.locked {
+        if !l.meta.layer_type.has_tiles() || doc.is_layer_effectively_locked(&layer_id) {
             return Err("Target layer is locked or non-raster".to_string());
         }
         (

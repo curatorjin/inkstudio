@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pipette, X } from 'lucide-react';
+import { Pipette, X } from '../icons';
 import { useToolStore } from '../stores';
 import { notifyOccludersDirty } from './focus/focusHudUtils';
 import { isImeComposing, useI18n } from '../i18n';

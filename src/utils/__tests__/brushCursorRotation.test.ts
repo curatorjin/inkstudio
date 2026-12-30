@@ -91,6 +91,9 @@ describe('Rotating Brush Cursor & "This brush rotates" Setting', () => {
       'blender-ink-rough',
       'blender-marker-chisel',
       'blender-marker-bold',
+      'maru-pen',
+      'monoline-fineliner',
+      'fude-brush-pen',
     ]);
     for (const id of [
       'g-pen',
@@ -114,21 +117,17 @@ describe('Rotating Brush Cursor & "This brush rotates" Setting', () => {
       });
     }
 
-    // 4. Every built-in Natural Paint bristle brush rotates its cursor with the stroke;
-    // standard profiles apply +90° perpendicular alignment while custom profile ('gilded-trowel-knife') uses 0°
+    // 4. Every built-in Natural Paint bristle brush rotates its cursor with the stroke, +90° across it.
+    // The watercolor is a round wash without bristles.
     const naturalPaint = BUILTIN_BRUSHES.filter((b) => b.category === 'natural-paint');
-    expect(naturalPaint).toHaveLength(14);
+    expect(naturalPaint).toHaveLength(18);
     for (const b of naturalPaint) {
+      if (b.id === 'granulating-watercolor') continue;
       const cfg = getBuiltinBrushConfig(b.id)!;
       const spec = resolveBrushCursorRotationSpec(cfg, 'brush');
       expect(spec.enabled, `${b.id} should auto-rotate`).toBe(true);
       expect(spec.source, `${b.id} should track stroke direction`).toBe('direction');
-      if (b.id === 'gilded-trowel-knife') {
-        expect(cfg.bristle?.profile).toBe('custom');
-        expect(spec.orientationOffsetDeg).toBe(0);
-      } else {
-        expect(spec.orientationOffsetDeg).toBe(90);
-      }
+      expect(spec.orientationOffsetDeg).toBe(90);
     }
 
     // 5. Directional and tilt-driven brushes across sketch, brush & blend rotate accurately

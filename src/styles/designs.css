@@ -1,0 +1,800 @@
+/* Icons of the old packs */
+:root {
+  --ui-old-icon-outline: #2b2d38;
+}
+
+:root[data-color-scheme='dark'] {
+  --ui-old-icon-outline: #808799;
+}
+
+/* Beats .ui-icon-stroke, the artwork has its own line widths */
+.ui-icon-stroke svg.ui-old-icon[stroke] {
+  stroke-width: 1.75;
+}
+
+.ui-old-icon[data-icon-pack='old-gray'] {
+  filter: grayscale(1) contrast(0.92);
+}
+
+.ui-old-icon[data-off='true'] {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+:disabled .ui-old-icon,
+[aria-disabled='true'] > .ui-old-icon {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+
+/* Small windows on the cards of the design picker */
+.ui-design-sample {
+  display: block;
+  width: 52px;
+  height: 30px;
+  padding: 11px 5px 5px 27px;
+}
+
+.ui-design-sample > span {
+  display: block;
+  height: 100%;
+}
+
+.ui-design-sample-modern {
+  background: linear-gradient(#24262b 8px, #17181c 8px);
+  border: 1px solid #3a3d45;
+  border-radius: 5px;
+}
+
+.ui-design-sample-modern > span {
+  background: #8fc2a6;
+  border-radius: 3px;
+}
+
+.ui-design-sample-old {
+  background: linear-gradient(#5f94e8, #2a5bb0 8px, #ece9d8 8px);
+  border: 1px solid #24488c;
+}
+
+.ui-design-sample-old > span {
+  background: linear-gradient(#ffffff, #d6d1bd);
+  border: 1px solid #6f6b5c;
+}
+
+.ui-design-sample-simplified {
+  background: linear-gradient(#262627 8px, #1a1a1b 8px);
+  border: 1px solid #262627;
+  border-radius: 6px;
+}
+
+.ui-design-sample-simplified > span {
+  background: #ececec;
+  border-radius: 4px;
+}
+
+/*
+ * The old design: raised buttons, sunken fields, title bars and wide scrollbars of the programs of
+ * the 2000s. All its colors come from the tokens, so it goes with every look, light or dark.
+ */
+:root[data-design='old'] {
+  --old-light: color-mix(in srgb, var(--ui-bg-panel) 22%, #ffffff);
+  --old-dark: color-mix(in srgb, var(--ui-bg-panel) 62%, #000000);
+  --old-edge: color-mix(in srgb, var(--ui-bg-panel) 48%, #000000);
+  --old-face-top: color-mix(in srgb, var(--ui-bg-panel) 45%, #ffffff);
+  --old-face-bottom: color-mix(in srgb, var(--ui-bg-panel) 90%, #000000);
+  --old-face: linear-gradient(var(--old-face-top), var(--ui-bg-panel) 55%, var(--old-face-bottom));
+  --old-face-pressed: linear-gradient(var(--old-face-bottom), var(--ui-bg-panel));
+  --old-raised: inset 1px 1px 0 var(--old-light), inset -1px -1px 0 color-mix(in srgb, var(--old-dark) 45%, transparent);
+  --old-sunken: inset 1px 1px 2px color-mix(in srgb, var(--old-edge) 55%, transparent);
+  --old-title: linear-gradient(
+    color-mix(in srgb, var(--ui-accent) 72%, #ffffff),
+    var(--ui-accent) 45%,
+    color-mix(in srgb, var(--ui-accent) 84%, #000000)
+  );
+  --old-hot: color-mix(in srgb, var(--ui-accent) 20%, var(--old-face-top));
+  --ui-shadow-floating: 2px 3px 6px rgba(0, 0, 0, 0.4);
+  --ui-shadow-popover: 3px 3px 4px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-design='old'][data-color-scheme='dark'] {
+  --old-light: color-mix(in srgb, var(--ui-bg-panel) 76%, #ffffff);
+  --old-dark: color-mix(in srgb, var(--ui-bg-panel) 45%, #000000);
+  --old-edge: color-mix(in srgb, var(--ui-bg-panel) 30%, #000000);
+  --old-face-top: color-mix(in srgb, var(--ui-bg-panel) 82%, #ffffff);
+}
+
+:root[data-design='old'] {
+  * {
+    transition-duration: 0s;
+  }
+
+  /* Buttons */
+  button.bg-ui-control,
+  button.bg-ui-control-active,
+  button.bg-ui-elevated {
+    background-image: var(--old-face);
+    border: 1px solid var(--old-edge);
+    box-shadow: var(--old-raised);
+  }
+
+  button.bg-ui-accent {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, 0.14));
+    border: 1px solid color-mix(in srgb, var(--ui-accent) 55%, #000000);
+  }
+
+  button:not(:disabled):hover {
+    &.bg-ui-control,
+    &.bg-ui-control-active,
+    &.bg-ui-elevated {
+      background-image: linear-gradient(var(--old-face-top), var(--old-hot));
+    }
+  }
+
+  button:not(:disabled):is(
+      .bg-ui-control,
+      .bg-ui-control-active,
+      .bg-ui-elevated,
+      .bg-ui-accent
+    ):is(
+      :active,
+      .bg-ui-control-active,
+      [aria-pressed='true'],
+      [aria-checked='true'],
+      [data-active='true']
+    ):not([data-raised='true']:not(:active)) {
+    background-image: var(--old-face-pressed);
+    box-shadow: var(--old-sunken);
+  }
+
+  button.bg-ui-accent:not(:disabled):active {
+    background-image: linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0));
+  }
+
+  /* Picked tools and list rows: a tinted, framed field */
+  .bg-ui-accent-subtle {
+    border-color: var(--ui-accent-border);
+    box-shadow: var(--old-sunken);
+  }
+
+  button:focus-visible,
+  [role='slider']:focus-visible {
+    outline: 1px dotted var(--ui-text-primary);
+    outline-offset: -3px;
+  }
+
+  /* Fields */
+  .bg-ui-input,
+  input:is([type='text'], [type='number'], [type='password'], [type='search'], [type='url']),
+  select,
+  textarea {
+    border: 1px solid var(--old-dark);
+    box-shadow: var(--old-sunken);
+  }
+
+  /* The box around a field draws the border already */
+  .bg-ui-input :is(input, select, .bg-ui-input) {
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  :is(input, select, textarea):focus {
+    border-color: var(--ui-accent);
+  }
+
+  /* Check boxes, also in place of the switches */
+  input[type='checkbox'],
+  [data-toggle-track] {
+    appearance: none;
+    flex-shrink: 0;
+    width: 13px;
+    height: 13px;
+    border: 1px solid var(--old-edge);
+    border-radius: 0;
+    background: var(--ui-bg-input);
+    box-shadow: var(--old-sunken);
+  }
+
+  [data-toggle-track] > span {
+    display: none;
+  }
+
+  input[type='checkbox']:checked,
+  [data-toggle-track='on'] {
+    background: var(--ui-bg-input);
+  }
+
+  input[type='checkbox']:checked::after,
+  [data-toggle-track='on']::after {
+    content: '';
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--ui-success);
+    clip-path: polygon(8% 48%, 26% 32%, 42% 52%, 78% 10%, 94% 26%, 42% 88%);
+  }
+
+  /* Sliders */
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 4px;
+    border: 1px solid var(--old-dark);
+    border-radius: 0;
+    background-color: var(--ui-bg-input);
+  }
+
+  input[type='range']::-moz-range-track {
+    height: 4px;
+    border: 1px solid var(--old-dark);
+    border-radius: 0;
+    background-color: var(--ui-bg-input);
+  }
+
+  input[type='range']::-webkit-slider-thumb {
+    width: 10px;
+    height: 16px;
+    margin-top: -7px;
+    border: 1px solid var(--old-edge);
+    border-radius: 1px 1px 4px 4px;
+    background: var(--old-face);
+    box-shadow: inset 0 3px 0 var(--ui-accent);
+    transform: none;
+  }
+
+  input[type='range']::-moz-range-thumb {
+    width: 8px;
+    height: 14px;
+    border: 1px solid var(--old-edge);
+    border-radius: 1px 1px 4px 4px;
+    background: var(--old-face);
+    box-shadow: inset 0 3px 0 var(--ui-accent);
+    transform: none;
+  }
+
+  input[type='range'].feature-slider {
+    --thumb: 10px;
+  }
+
+  [data-slider-thumb] {
+    width: 10px;
+    height: 15px;
+    border: 1px solid var(--old-edge);
+    border-radius: 1px 1px 4px 4px;
+    background: var(--old-face);
+    box-shadow: inset 0 3px 0 var(--ui-accent);
+  }
+
+  [data-slider-thumb='vertical'] {
+    width: 16px;
+    height: 10px;
+    border-radius: 1px 4px 4px 1px;
+    box-shadow: inset 3px 0 0 var(--ui-accent);
+  }
+
+  [data-slider-groove] {
+    border-radius: 0;
+    outline: 1px solid var(--old-dark);
+  }
+
+  /* Scrollbars */
+  ::-webkit-scrollbar {
+    width: max(13px, var(--ui-scrollbar-size));
+    height: max(13px, var(--ui-scrollbar-size));
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-track:hover {
+    background: color-mix(in srgb, var(--ui-bg-panel) 60%, var(--ui-bg-input));
+    box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+  }
+
+  ::-webkit-scrollbar-thumb,
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    border: 1px solid var(--old-dark);
+    border-radius: 2px;
+    background: var(--old-hot);
+    box-shadow: var(--old-raised);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--ui-accent) 34%, var(--old-face-top));
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: var(--ui-bg-panel);
+  }
+
+  /* Bars and docked panels */
+  [data-chrome-bar] {
+    background-image: linear-gradient(var(--old-face-top), var(--ui-bg-panel) 60%, var(--old-face-bottom));
+    border-color: var(--old-dark);
+  }
+
+  [data-dock-group-header='true']:not(.bg-ui-accent-subtle) {
+    background-image: linear-gradient(var(--ui-bg-panel), var(--old-face-bottom));
+    border-top: 1px solid var(--old-light);
+    border-bottom: 1px solid var(--old-dark);
+  }
+
+  [data-testid^='dock-column-'],
+  [data-testid='bottom-dock-zone'] {
+    border-color: var(--old-dark);
+  }
+
+  [data-dock-group-splitter='true'],
+  [data-bottom-dock-splitter='true'],
+  [data-dock-cell-splitter='true'] {
+    background: var(--ui-bg-panel);
+    box-shadow: var(--old-raised);
+  }
+
+  [data-testid='status-bar'] {
+    border-top: 1px solid var(--old-dark);
+  }
+
+  /* Tabs stand on the line below them, the open one has a colored top */
+  [role='tablist']:has(> [role='tab']) {
+    column-gap: 2px;
+  }
+
+  [role='tablist'] > [role='tab'] {
+    padding-inline: 7px;
+  }
+
+  [role='tablist'] > [role='tab'],
+  [data-testid^='dock-tab-']:not(:only-child),
+  [data-document-tab] {
+    border: 1px solid var(--old-dark);
+    border-bottom-color: transparent;
+    border-radius: 3px 3px 0 0;
+    background-image: linear-gradient(var(--old-face-top), var(--old-face-bottom));
+    box-shadow: inset 1px 1px 0 var(--old-light);
+  }
+
+  [role='tablist'] > [role='tab'][aria-selected='true'],
+  [data-testid^='dock-tab-'][data-open='true']:not(:only-child),
+  [data-document-tab='open'] {
+    background-color: var(--ui-bg-panel);
+    background-image: none;
+    box-shadow: inset 0 2px 0 var(--ui-accent);
+  }
+
+  :is([role='tab'], [data-testid^='dock-tab-'], [data-document-tab]) > .bg-ui-accent {
+    display: none;
+  }
+
+  /* Windows */
+  [role='dialog'],
+  [data-chrome-floating='true'] {
+    border-color: var(--old-edge);
+  }
+
+  [data-chrome-floating-header='true'],
+  [data-title-bar='true'] {
+    border-bottom: 1px solid var(--old-edge);
+    background: var(--old-title);
+    color: var(--ui-accent-contrast);
+
+    :is(span, h1, h2, h3, p, svg) {
+      color: inherit;
+    }
+
+    button:not(.bg-ui-control, .bg-ui-control-active, .bg-ui-accent-subtle),
+    button:not(.bg-ui-control, .bg-ui-control-active, .bg-ui-accent-subtle) :is(span, svg) {
+      color: inherit;
+    }
+
+    button:is(.bg-ui-control, .bg-ui-control-active) :is(span, svg) {
+      color: var(--ui-text-primary);
+    }
+  }
+
+  [data-window-controls='true'] button {
+    width: 22px;
+    height: 21px;
+    border: 1px solid #ffffff;
+    border-radius: 3px;
+    background: linear-gradient(135deg, #8db4f2, #3a6fd0 45%, #2450a4);
+    box-shadow: 0 0 0 1px rgba(20, 44, 100, 0.45);
+    color: #ffffff;
+
+    &:hover {
+      filter: brightness(1.15);
+    }
+
+    &:active {
+      filter: brightness(0.85);
+    }
+
+    &:last-child {
+      background: linear-gradient(135deg, #f2a08c, #d8492b 45%, #a92c12);
+    }
+  }
+
+  /* Menus */
+  [role='menubar'] > div > button,
+  [role='menubar'] button {
+    background-image: none;
+    box-shadow: none;
+    border-color: transparent;
+  }
+
+  [role='menu'],
+  [role='listbox'] {
+    border: 1px solid var(--old-edge);
+    border-radius: 0;
+  }
+
+  [role='menu'] :is([role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio']):not(
+      :disabled,
+      [aria-disabled='true']
+    ):hover {
+    background: var(--ui-accent);
+    color: var(--ui-accent-contrast);
+
+    span,
+    kbd {
+      color: inherit;
+    }
+  }
+
+  [role='tooltip'] {
+    border: 1px solid #000000;
+    border-radius: 0;
+    background: #ffffe1;
+    color: #000000;
+  }
+}
+
+/*
+ * The simplified design: one font in three sizes, tone instead of borders, and controls that wait
+ * for the pointer. Sizes of rows and fields come from the density tokens.
+ */
+:root[data-design='simplified'] {
+  font-variant-numeric: tabular-nums;
+
+  /* Type */
+  body,
+  #root {
+    font-size: 13px;
+  }
+
+  :is(.text-\[7\.5px\], .text-\[8px\], .text-\[8\.5px\], .text-\[9px\], .text-\[9\.5px\]) {
+    font-size: 11px;
+  }
+
+  :is(.text-\[10px\], .text-\[10\.5px\]) {
+    font-size: 12px;
+  }
+
+  :is(.text-\[11px\], .text-\[11\.5px\], .text-\[12px\], .text-\[12\.5px\], .text-\[13\.5px\], .text-xs) {
+    font-size: 13px;
+  }
+
+  .uppercase {
+    text-transform: none;
+    letter-spacing: normal;
+  }
+
+  /* Icons grow with the text */
+  svg:is(.lucide, .ui-solid-icon, .ui-old-icon, .ui-icon) {
+    &.w-2\.5 {
+      width: 12px;
+      height: 12px;
+    }
+
+    &.w-3 {
+      width: 14px;
+      height: 14px;
+    }
+
+    &.w-3\.5 {
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  /* Picked rows and tabs have a filled background, a colored line on top of it is too much */
+  span.absolute.rounded-full:is(.w-\[2px\], .h-\[2px\]):is(.bg-ui-accent, .bg-ui-accent\/45),
+  span.absolute.w-\[2\.5px\].bg-ui-accent,
+  [data-document-tab] > div.absolute {
+    display: none;
+  }
+
+  :is([data-testid^='subtool-row-'], [data-testid='layers-scroll-stack'] .group) {
+    border-color: transparent;
+    border-radius: var(--ui-radius-sm);
+  }
+
+  /* Top bar and canvas tabs */
+  [data-chrome-bar='header'] {
+    height: 40px;
+  }
+
+  [data-chrome-bar='tabs'] {
+    height: 40px;
+    background: var(--ui-canvas-matte);
+    border-bottom: 0;
+  }
+
+  [data-document-tab] {
+    height: 32px;
+    border-color: transparent;
+  }
+
+  [data-document-tab] > svg {
+    display: none;
+  }
+
+  /* Tools: the picked one is filled with the accent */
+  [data-testid^='toolstrip-'] {
+    width: 36px;
+    height: 34px;
+  }
+
+  [data-testid^='toolstrip-']:is(button) svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  [data-testid^='toolstrip-'][aria-pressed='true'],
+  [data-testid^='toolstrip-'][aria-pressed='true']:hover {
+    background: var(--ui-accent);
+    color: var(--ui-accent-contrast);
+  }
+
+  /* The badge of the finger tool must not take the size of a button */
+  [data-testid^='toolstrip-finger-badge'] {
+    width: 6px;
+    height: 6px;
+  }
+
+  /* Docked panels are one surface */
+  [data-testid='dock-workspace'],
+  [data-testid^='dock-column-'],
+  [data-testid^='dock-group-'],
+  [data-testid='bottom-dock-zone'] {
+    background: var(--ui-bg-panel);
+  }
+
+  [data-dock-group-header='true'] {
+    height: 36px;
+    border-bottom: 0;
+  }
+
+  [data-testid^='dock-tab-'] {
+    height: 28px;
+    background: transparent;
+    font-size: 13px;
+  }
+
+  [data-testid^='dock-tab-'][data-open='true'] {
+    color: var(--ui-text-primary);
+    font-weight: 600;
+  }
+
+  [data-testid^='dock-tab-'] > span.truncate {
+    max-width: none;
+  }
+
+  [data-testid^='dock-tab-']:has(> span.truncate) > svg {
+    display: none;
+  }
+
+  /* Sliders */
+  [data-slider-mode='scrubber'] {
+    border-color: transparent;
+
+    &:focus-visible {
+      border-color: var(--ui-border-focus);
+    }
+
+    > .ui-checker-alpha {
+      background-image: none;
+
+      > :first-child {
+        display: none;
+      }
+    }
+  }
+
+  [data-slider-mode='scrubber']:not([data-variant='size']) > [aria-hidden='true'] > :last-child {
+    display: none;
+  }
+
+  [data-slider-mode='scrubber'][data-variant='size'] > [aria-hidden='true'] {
+    path {
+      d: path('M 0 24 L 100 0 L 100 24 Z');
+      fill: var(--ui-bg-control-active);
+    }
+
+    > :nth-child(2) path {
+      fill: var(--ui-text-muted);
+    }
+
+    > :last-child {
+      top: 4px;
+      bottom: 4px;
+      width: 4px;
+      margin-left: -2px;
+      border-radius: 2px;
+      background: var(--ui-text-primary);
+    }
+  }
+
+  /* Brush stroke above the brush settings */
+  [data-brush-stroke-preview] {
+    position: relative;
+
+    > canvas {
+      height: 64px;
+    }
+
+    > button {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      height: 24px;
+    }
+  }
+
+  /* Brush groups as a menu */
+  [data-subtool-group-menu] {
+    [data-subtool-actions] {
+      padding: 0 0 4px;
+      background: none;
+    }
+
+    [data-subtool-tab-bar] {
+      border: 0;
+      padding: 0;
+      background: none;
+    }
+
+    [data-testid='subtool-tab-strip'] {
+      flex-direction: column;
+      align-items: stretch;
+      padding: 0;
+      mask-image: none;
+    }
+
+    [data-active-tab] {
+      display: flex;
+      align-items: center;
+      height: 28px;
+      max-width: none;
+      padding-inline: 8px;
+      border-color: transparent;
+      text-align: left;
+      font-size: 13px;
+    }
+  }
+
+  /* Layer rows */
+  [data-testid='layers-scroll-stack'] .group {
+    min-height: 44px;
+  }
+
+  &[data-density='compact'] [data-testid='layers-scroll-stack'] .group {
+    min-height: 32px;
+  }
+
+  /* Names wrap between words only, and the star lies over the stroke to leave them the room */
+  [data-brush-view='stroke'] {
+    span.line-clamp-2 {
+      overflow-wrap: normal;
+      line-height: 1.2;
+    }
+
+    [data-testid^='subtool-quick-pin-'] {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      z-index: 1;
+    }
+  }
+
+  [data-subtool-actions] {
+    flex-wrap: wrap;
+  }
+
+  /* Titles of windows. Floating panels are as quiet as the docked ones. */
+  [data-title-bar='true'] {
+    border-bottom-color: transparent;
+  }
+
+  [role='dialog'] [data-title-bar='true'] :is(h2, h3, [id$='-title']),
+  [role='dialog'] [data-title-bar='true'] > span:first-child {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  [role='dialog'] .rounded-ui-lg.shadow-ui-popover {
+    border-color: transparent;
+    border-radius: 12px;
+  }
+
+  /* Options take the width of their labels, equal ones would cut the long labels off */
+  [data-segmented] > button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    border-color: transparent;
+    font-size: 12px;
+  }
+
+  /* Long translations move the buttons under the test colors instead of over them */
+  [data-testid='brush-studio-scratchpad'] > :first-child {
+    flex-wrap: wrap;
+
+    > :first-child {
+      flex-shrink: 0;
+    }
+  }
+
+  [data-canvas-categories] {
+    grid-template-columns: auto auto auto;
+  }
+
+  /* The larger buttons take a second line in a narrow window */
+  [data-timeline-bar] {
+    border-bottom-color: transparent;
+    white-space: nowrap;
+
+    &,
+    > div {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+  }
+
+  [data-primitive-grid] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ui-material-name {
+    overflow: visible;
+    white-space: normal;
+    line-height: 1.2;
+  }
+
+  /* Sections of settings: a plain row with its value on the right */
+  [data-section-head] {
+    min-height: 32px;
+
+    svg {
+      display: none;
+    }
+  }
+
+  :has(> [data-section-head]) {
+    border-top-color: transparent;
+  }
+
+  [data-section-summary] {
+    color: var(--ui-text-muted);
+  }
+
+  [data-dock-col-collapse-bar] {
+    background: var(--ui-bg-panel);
+    border-bottom: 0;
+  }
+
+  /* Buttons of panels wait for the pointer or the keyboard. Touch has neither, so they stay there. */
+  @media (hover: hover) {
+    [data-dock-group-header='true'] button:not([data-testid^='dock-tab-'], [data-testid^='dock-collapse-group'][aria-expanded='false'], [data-testid='subtool-group-menu-trigger']),
+    [data-brush-stroke-preview] > button,
+    [data-testid^='dock-collapse-']:not([data-testid^='dock-collapse-group']) {
+      opacity: 0;
+    }
+
+    /* The menu of every panel but the tools has the same command */
+    [data-testid^='dock-column-']:not(:has([data-testid='dock-tab-tools'])) > [data-dock-col-collapse-bar] {
+      display: none;
+    }
+
+    [data-dock-group-header='true']:is(:hover, :focus-within) button,
+    [data-brush-stroke-preview]:is(:hover, :focus-within) > button,
+    [data-testid^='dock-column-']:is(:hover, :focus-within) [data-testid^='dock-collapse-'] {
+      opacity: 1;
+    }
+  }
+}

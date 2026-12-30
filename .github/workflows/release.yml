@@ -60,6 +60,11 @@ jobs:
           # linuxdeploy's bundled strip fails on the newer `.relr.dyn` ELF sections (AppImage).
           echo "NO_STRIP=true" >> "$GITHUB_ENV"
 
+      - name: Fetch the DXC shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/scripts/fetch-dxc.ps1
+
       - name: Install frontend dependencies
         run: npm ci
 
@@ -171,13 +176,16 @@ jobs:
           $productName = if ($conf.productName) { [string]$conf.productName } else { 'Ink Studio' }
           Copy-Item -Path $exePath -Destination (Join-Path $stageDir "$productName.exe") -Force
           # DXC shader compiler (staged by src-tauri/build.rs); the engine loads it from next to the exe.
-          foreach ($dll in @('dxcompiler.dll', 'dxil.dll')) {
-            $dllPath = Join-Path 'src-tauri\dxc' $dll
-            if (-not (Test-Path $dllPath)) {
-              throw "Missing $dllPath (staged by src-tauri/build.rs)."
-            }
-            Copy-Item -Path $dllPath -Destination (Join-Path $stageDir $dll) -Force
+          $dllPath = 'src-tauri\dxc\dxcompiler.dll'
+          if (-not (Test-Path $dllPath)) {
+            throw "Missing $dllPath (staged by src-tauri/build.rs)."
           }
+          Copy-Item -Path $dllPath -Destination (Join-Path $stageDir 'dxcompiler.dll') -Force
+          # Turns on portable mode: the app keeps its data in `data` next to the exe (src-tauri/src/portable.rs).
+          Set-Content -Path (Join-Path $stageDir 'portable.txt') -Encoding utf8 -Value @(
+            'This file turns on portable mode: Ink Studio keeps settings, brushes and recovery files in the "data" folder next to the program.'
+            'To update, extract the new version over this folder. To back up, close Ink Studio and copy the whole folder.'
+          )
           if (Test-Path 'LICENSE') {
             Copy-Item -Path 'LICENSE' -Destination (Join-Path $stageDir 'LICENSE') -Force
           }

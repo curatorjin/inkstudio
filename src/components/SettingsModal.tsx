@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useExtraCommandStore } from '../stores/useExtraCommandStore';
 import { version as APP_VERSION } from '../../package.json';
 import { safeLocalStorageSetItem } from '../utils/safeStorage';
 import {
@@ -9,6 +10,12 @@ import {
   MIN_INTERFACE_SCALE,
   clampInterfaceScale,
 } from '../utils/interfaceScale';
+import {
+  DEFAULT_ICON_SCALE,
+  ICON_SCALE_STEP,
+  MAX_ICON_SCALE,
+  MIN_ICON_SCALE,
+} from '../utils/iconScale';
 import {
   X,
   Palette,
@@ -33,8 +40,10 @@ import {
   FolderOpen,
   Upload,
   Undo2,
+  Save,
+  Trash2,
   Hand,
-} from 'lucide-react';
+} from '../icons';
 import {
   AppLanguage,
   ResolvedLanguage,
@@ -55,6 +64,7 @@ import {
   DEFAULT_QUICK_PALETTE_CONFIG,
   DEFAULT_TOUCH_GESTURE_SETTINGS,
   ModifierAction,
+  ModifierKeySettings,
   ModifierKeySlot,
   MouseWheelAction,
   NICKNAME_CUSTOMIZED_STORAGE_KEY,
@@ -67,10 +77,11 @@ import {
   PICKER_LOOK_PRESET_IDS,
   BuiltInLookPresetId,
   DEFAULT_APPEARANCE_CONFIG,
-  createAppearanceFromPreset,
+  switchLookPreset,
 } from '../types/appearance';
 import { uiStoreActions } from '../stores';
 import { LookPresetCard } from './AppearanceStudioDrawer';
+import { DesignPicker } from './DesignPicker';
 import { CanvasColorMode, CspBrush } from '../types/editor';
 import { DPI_PRESETS } from './NewCanvasModal';
 import { MAX_CANVAS_DIM } from '../utils/canvasResizeCrop';
@@ -79,9 +90,18 @@ import { PerformanceSettingsTab } from './PerformanceSettingsTab';
 import { TouchSettingsTab } from './TouchSettingsTab';
 import { ShortcutKeyboardView } from './ShortcutKeyboardView';
 import {
-  parseShortcutsImportJson,
-  serializeShortcutsExportJson,
-} from '../utils/keyboardLayoutData';
+  BUILTIN_SHORTCUT_PRESETS,
+  DEFAULT_SHORTCUT_PRESET_ID,
+  MAX_PRESET_NAME_LENGTH,
+  ShortcutPreset,
+  addUserShortcutPreset,
+  findActivePreset,
+  loadUserShortcutPresets,
+  parseShortcutPresetFile,
+  resolvePresetSetup,
+  saveUserShortcutPresets,
+  serializeShortcutPresetFile,
+} from '../utils/shortcutPresets';
 import { saveFileWithDialog } from '../utils/fileSaveDialog';
 import {
   CommandDefinition,
@@ -222,12 +242,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<'All' | ShortcutCategory>('All');
   const [shortcutsViewMode, setShortcutsViewMode] = useState<'list' | 'keyboard'>('list');
-  const [shortcutHistory, setShortcutHistory] = useState<ShortcutOverrides[]>([]);
+  const [shortcutHistory, setShortcutHistory] = useState<
+    Array<{ shortcuts: ShortcutOverrides; modifierKeys?: ModifierKeySettings }>
+  >([]);
+  const [userPresets, setUserPresets] = useState<ShortcutPreset[]>(loadUserShortcutPresets);
+  const [presetToDelete, setPresetToDelete] = useState<ShortcutPreset | null>(null);
+  const [presetNameDraft, setPresetNameDraft] = useState<string | null>(null);
   const importShortcutsInputRef = useRef<HTMLInputElement>(null);
   const [recordingCommandId, setRecordingCommandId] = useState<string | null>(null);
   const [recordWithOsModifier, setRecordWithOsModifier] = useState<boolean>(false);
   const [customBrushes, setCustomBrushes] = useState<CspBrush[]>(() => getCachedCustomBrushes());
   const customSubToolGroups = useSubToolGroupStore((s) => s.groups);
+  const extraCommands = useExtraCommandStore((s) => s.commands);
   const [pendingConflict, setPendingConflict] = useState<{
     commandId: string;
     shortcut: string;
@@ -238,8 +264,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const osKeyLabel = getOsModifierDisplayName(shortcutPlatform);
 
   const allCommands = useMemo(
-    () => [...DEFAULT_COMMANDS, ...buildSubToolShortcutCommands(customBrushes, customSubToolGroups)],
-    [customBrushes, customSubToolGroups, lang]
+    () => [
+      ...DEFAULT_COMMANDS,
+      ...extraCommands,
+      ...buildSubToolShortcutCommands(customBrushes, customSubToolGroups),
+    ],
+    [customBrushes, customSubToolGroups, extraCommands, lang]
   );
 
   useEffect(() => {
@@ -291,6 +321,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRecordWithOsModifier(false);
       setPendingConflict(null);
       setShortcutHistory([]);
+      setPresetNameDraft(null);
+      setPresetToDelete(null);
       return;
     }
     if (initialTab) {
@@ -353,7 +385,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ...localSettings.shortcuts,
         [recordingCommandId]: captured,
       };
-      setShortcutHistory((prev) => [...prev.slice(-29), { ...localSettings.shortcuts }]);
+      setShortcutHistory((prev) => [
+        ...prev.slice(-29),
+        { shortcuts: { ...localSettings.shortcuts } },
+      ]);
       const updated: AppSettings = { ...localSettings, shortcuts: nextShortcuts };
       setLocalSettings(updated);
       onUpdateSettings(updated);
@@ -422,6 +457,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return groups;
   }, [allCommands, localSettings.shortcuts]);
 
+  // "All" would otherwise list every brush: sub tools without a key stay under "Sub Tools" / search.
+  const collapseSubTools = selectedCategory === 'All' && !searchQuery.trim();
+  const listedCommands = collapseSubTools
+    ? filteredCommands.filter(
+        (cmd) =>
+          cmd.category !== 'Sub Tools' || resolveCommandShortcut(cmd, localSettings.shortcuts)
+      )
+    : filteredCommands;
+  const hiddenSubToolCount = filteredCommands.length - listedCommands.length;
+
   if (!isOpen) return null;
 
   const handleChange = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -465,8 +510,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const commitShortcutsWithHistory = (nextShortcuts: ShortcutOverrides) => {
-    setShortcutHistory((prev) => [...prev.slice(-29), { ...localSettings.shortcuts }]);
+    setShortcutHistory((prev) => [
+      ...prev.slice(-29),
+      { shortcuts: { ...localSettings.shortcuts } },
+    ]);
     handleChange('shortcuts', nextShortcuts);
+  };
+
+  /** Presets and files change keys and modifiers together, so one Undo has to restore both. */
+  const commitShortcutSetup = (setup: {
+    shortcuts: ShortcutOverrides;
+    modifierKeys?: ModifierKeySettings;
+  }) => {
+    setShortcutHistory((prev) => [
+      ...prev.slice(-29),
+      {
+        shortcuts: { ...localSettings.shortcuts },
+        modifierKeys: { ...localSettings.modifierKeys },
+      },
+    ]);
+    const updated: AppSettings = {
+      ...localSettings,
+      shortcuts: setup.shortcuts,
+      modifierKeys: setup.modifierKeys ?? localSettings.modifierKeys,
+    };
+    setLocalSettings(updated);
+    onUpdateSettings(updated);
+    setRecordingCommandId(null);
+    setPendingConflict(null);
   };
 
   const handleConfirmConflictReplace = () => {
@@ -480,7 +551,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     }
     nextShortcuts[pendingConflict.commandId] = pendingConflict.shortcut;
-    setShortcutHistory((prev) => [...prev.slice(-29), { ...localSettings.shortcuts }]);
+    setShortcutHistory((prev) => [
+      ...prev.slice(-29),
+      { shortcuts: { ...localSettings.shortcuts } },
+    ]);
     const updated: AppSettings = { ...localSettings, shortcuts: nextShortcuts };
     setLocalSettings(updated);
     onUpdateSettings(updated);
@@ -496,7 +570,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...localSettings.shortcuts,
       [pendingConflict.commandId]: pendingConflict.shortcut,
     };
-    setShortcutHistory((prev) => [...prev.slice(-29), { ...localSettings.shortcuts }]);
+    setShortcutHistory((prev) => [
+      ...prev.slice(-29),
+      { shortcuts: { ...localSettings.shortcuts } },
+    ]);
     const updated: AppSettings = { ...localSettings, shortcuts: nextShortcuts };
     setLocalSettings(updated);
     onUpdateSettings(updated);
@@ -538,13 +615,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setShortcutHistory((prev) => prev.slice(0, -1));
     setRecordingCommandId(null);
     setPendingConflict(null);
-    handleChange('shortcuts', previous);
+    const updated: AppSettings = { ...localSettings, ...previous };
+    setLocalSettings(updated);
+    onUpdateSettings(updated);
     onShowToast(t('Restored previous shortcuts'));
+  };
+
+  const activePreset =
+    activeTab === 'shortcuts' ? findActivePreset(localSettings, userPresets) : null;
+
+  const storeUserPresets = (next: ShortcutPreset[]): boolean => {
+    if (!saveUserShortcutPresets(next)) {
+      onShowToast(t('Failed to save shortcut preset'));
+      return false;
+    }
+    setUserPresets(next);
+    return true;
+  };
+
+  const handleSelectPreset = (presetId: string) => {
+    const preset = [...BUILTIN_SHORTCUT_PRESETS, ...userPresets].find((p) => p.id === presetId);
+    if (!preset) return;
+    setPresetToDelete(null);
+    commitShortcutSetup(resolvePresetSetup(preset, localSettings.shortcuts));
+    onShowToast(t('Shortcut preset applied: {name}', { name: preset.name }));
+  };
+
+  const handleSavePreset = () => {
+    const name = presetNameDraft?.trim();
+    if (!name) return;
+    const added = addUserShortcutPreset(userPresets, name, localSettings);
+    if (!storeUserPresets(added.presets)) return;
+    setPresetNameDraft(null);
+    onShowToast(t('Shortcut preset saved: {name}', { name: added.preset.name }));
+  };
+
+  const handleDeletePreset = (preset: ShortcutPreset) => {
+    setPresetToDelete(null);
+    if (storeUserPresets(userPresets.filter((p) => p.id !== preset.id))) {
+      onShowToast(t('Shortcut preset deleted: {name}', { name: preset.name }));
+    }
   };
 
   const handleExportShortcuts = async () => {
     try {
-      const json = serializeShortcutsExportJson(localSettings.shortcuts);
+      const name =
+        activePreset && activePreset.id !== DEFAULT_SHORTCUT_PRESET_ID
+          ? activePreset.name
+          : undefined;
+      const json = serializeShortcutPresetFile(localSettings, name);
       const res = await saveFileWithDialog({
         data: json,
         suggestedName: 'ink-studio-shortcuts.json',
@@ -565,15 +684,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleImportShortcutsFile = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = parseShortcutsImportJson(text);
+      const parsed = parseShortcutPresetFile(text, file.name);
       if (!parsed) {
         onShowToast(t('Invalid shortcuts file'));
         return;
       }
-      commitShortcutsWithHistory(parsed);
-      setRecordingCommandId(null);
-      setPendingConflict(null);
-      onShowToast(t('Imported keyboard shortcuts'));
+      commitShortcutSetup(parsed);
+      // Keep the file as a preset so it can be chosen again without the file
+      const added = addUserShortcutPreset(userPresets, parsed.name, {
+        shortcuts: parsed.shortcuts,
+        modifierKeys: parsed.modifierKeys ?? localSettings.modifierKeys,
+      });
+      if (storeUserPresets(added.presets)) {
+        onShowToast(t('Shortcut preset imported: {name}', { name: added.preset.name }));
+      }
     } catch {
       onShowToast(t('Failed to import keyboard shortcuts'));
     }
@@ -637,19 +761,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleSelectLookPreset = (presetId: BuiltInLookPresetId) => {
     const cur = localSettings.appearance ?? DEFAULT_APPEARANCE_CONFIG;
-    const nextAppearance = createAppearanceFromPreset(presetId, {
-      accent: cur.accent,
-      customAccentHex: cur.customAccentHex,
-      cornerRadius: cur.cornerRadius,
-      chromeStyle: cur.chromeStyle,
-      floatingOpacity: cur.floatingOpacity,
-      density: cur.density,
-      fontProfile: cur.fontProfile,
-      iconStrokeWidth: cur.iconStrokeWidth,
-      sliderStyle: cur.sliderStyle,
-      brushListStyle: cur.brushListStyle,
-      layerThumbSize: cur.layerThumbSize,
-    });
+    const nextAppearance = switchLookPreset(cur, presetId);
     handleChange('appearance', nextAppearance);
   };
 
@@ -700,7 +812,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         }`}
       >
         {/* Header */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
           <span className="text-xs font-medium text-ui-primary">{t('Preferences')}</span>
           <button
             type="button"
@@ -835,6 +947,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <button
                     type="button"
                     data-testid="settings-open-appearance-studio-btn"
+                    data-raised="true"
                     onClick={handleOpenLiveAppearanceStudio}
                     className="h-7 px-3 rounded-ui-sm bg-ui-control-active hover:bg-ui-control-hover border border-ui-accent-border text-xs font-medium text-ui-primary flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                   >
@@ -842,6 +955,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>{t('Open Live Appearance Studio')}</span>
                   </button>
                 </section>
+
+                <DesignPicker
+                  appearance={localSettings.appearance ?? DEFAULT_APPEARANCE_CONFIG}
+                  onReplace={(next) => handleChange('appearance', next)}
+                  showSizeStrip={localSettings.showBrushSizeStrip}
+                  onShowSizeStripChange={(show) => handleChange('showBrushSizeStrip', show)}
+                  testIdPrefix="settings"
+                />
 
                 <section className="space-y-2.5" data-testid="settings-look-presets-section">
                   <div className="flex items-center justify-between">
@@ -1028,6 +1149,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       })}
                     </div>
                   </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-xs font-medium text-ui-primary">{t('Icon Size')}</h3>
+                      <p className="text-[11px] text-ui-muted">
+                        {t('Makes only the icons bigger, text and panels keep their size')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <input
+                        type="range"
+                        data-testid="settings-icon-scale-slider"
+                        aria-label={t('Icon Size')}
+                        min={MIN_ICON_SCALE}
+                        max={MAX_ICON_SCALE}
+                        step={ICON_SCALE_STEP}
+                        value={localSettings.iconScale}
+                        onChange={(e) => handleChange('iconScale', Number(e.target.value))}
+                        className="w-36"
+                      />
+                      <span className="w-9 text-right font-ui-mono tabular-nums text-[11px] text-ui-primary">
+                        {localSettings.iconScale}%
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="settings-icon-scale-reset"
+                        disabled={localSettings.iconScale === DEFAULT_ICON_SCALE}
+                        onClick={() => handleChange('iconScale', DEFAULT_ICON_SCALE)}
+                        className="h-6 px-2 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        {t('Reset')}
+                      </button>
+                    </div>
+                  </div>
                 </section>
 
                 <section className="space-y-2">
@@ -1055,6 +1210,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="checkbox"
                         checked={localSettings.showCheckerboard}
                         onChange={(e) => handleChange('showCheckerboard', e.target.checked)}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between py-1 cursor-pointer">
+                      <span className="text-xs text-ui-primary">{t('Canvas Drop Shadow')}</span>
+                      <input
+                        type="checkbox"
+                        data-testid="settings-canvas-shadow"
+                        checked={localSettings.showCanvasShadow}
+                        onChange={(e) => handleChange('showCanvasShadow', e.target.checked)}
                       />
                     </label>
                     <label className="flex items-center justify-between py-1 cursor-pointer">
@@ -1145,6 +1309,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           data-testid="settings-confirm-before-close"
                           checked={localSettings.confirmBeforeCloseApp !== false}
                           onChange={(e) => handleChange('confirmBeforeCloseApp', e.target.checked)}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between py-1 gap-3 cursor-pointer">
+                        <div className="min-w-0">
+                          <div className="text-xs text-ui-primary">
+                            {t('Confirm before deleting brushes')}
+                          </div>
+                          <div className="text-[10.5px] text-ui-muted">
+                            {t('Deleting a whole group of brushes always asks')}
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          data-testid="settings-confirm-brush-deletion"
+                          checked={localSettings.confirmBrushDeletion !== false}
+                          onChange={(e) => handleChange('confirmBrushDeletion', e.target.checked)}
                         />
                       </label>
                     </div>
@@ -1457,8 +1637,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => handleChange('smoothingEnabled', e.target.checked)}
                     />
                   </label>
-                  {/* QuickShape toggle hidden: hold-to-snap is not wired to the native brush
-                      path yet, so the switch changed nothing. Restore it with the feature. */}
+                  <label className="flex items-start justify-between gap-3 py-1.5 pt-2 mt-1 border-t border-ui-subtle cursor-pointer">
+                    <div className="min-w-0">
+                      <div className="text-xs text-ui-primary">
+                        {t('QuickShape (Hold Pen to Snap Shape)')}
+                      </div>
+                      <p className="text-[10px] text-ui-muted leading-relaxed mt-0.5">
+                        {t('Hold the stylus still (~350 ms) at the end of a freehand stroke to snap it into a smooth line, arc, circle, ellipse, triangle, or rectangle, then drag handles or corners before lifting.')}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      data-testid="settings-quick-shape-toggle"
+                      className="mt-0.5 shrink-0"
+                      checked={Boolean(localSettings.quickShapeEnabled)}
+                      onChange={(e) => handleChange('quickShapeEnabled', e.target.checked)}
+                    />
+                  </label>
                 </section>
 
                 <section className="space-y-2">
@@ -1549,9 +1744,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => importShortcutsInputRef.current?.click()}
                         title={t('Import shortcuts (.json)')}
                         aria-label={t('Import shortcuts (.json)')}
-                        className="w-7 h-7 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-ui-secondary hover:text-ui-primary flex items-center justify-center cursor-pointer transition-colors"
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors"
                       >
-                        <FolderOpen className="w-3.5 h-3.5" />
+                        <FolderOpen className="w-3 h-3" />
+                        <span>{t('Import')}</span>
                       </button>
                       <button
                         type="button"
@@ -1559,9 +1755,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onClick={() => void handleExportShortcuts()}
                         title={t('Export shortcuts (.json)')}
                         aria-label={t('Export shortcuts (.json)')}
-                        className="w-7 h-7 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-ui-secondary hover:text-ui-primary flex items-center justify-center cursor-pointer transition-colors"
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors"
                       >
-                        <Upload className="w-3.5 h-3.5" />
+                        <Upload className="w-3 h-3" />
+                        <span>{t('Export')}</span>
                       </button>
                     </div>
                   </div>
@@ -1589,6 +1786,123 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span>{t('Reset')}</span>
                     </button>
                   </div>
+                </div>
+
+                {/* Presets: other apps' keys, plus saved and imported ones */}
+                <div className="space-y-1.5 px-3 py-2 rounded-ui-md bg-ui-header border border-ui-subtle">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="settings-shortcuts-preset"
+                      className="text-xs text-ui-primary font-medium"
+                    >
+                      {t('Preset')}
+                    </label>
+                    <select
+                      id="settings-shortcuts-preset"
+                      data-testid="settings-shortcuts-preset-select"
+                      value={activePreset?.id ?? 'custom'}
+                      onChange={(e) => handleSelectPreset(e.target.value)}
+                      className="flex-1 min-w-32 bg-ui-input text-ui-primary text-xs px-2.5 py-1.5 rounded-ui-sm border border-ui-default cursor-pointer"
+                    >
+                      {!activePreset && (
+                        <option value="custom" disabled>
+                          {t('Custom')}
+                        </option>
+                      )}
+                      {[...BUILTIN_SHORTCUT_PRESETS, ...userPresets].map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.id === DEFAULT_SHORTCUT_PRESET_ID
+                            ? t('Ink Studio (default)')
+                            : preset.name}
+                        </option>
+                      ))}
+                    </select>
+                    {activePreset && !activePreset.builtIn && (
+                      <button
+                        type="button"
+                        data-testid="settings-shortcuts-preset-delete"
+                        onClick={() => setPresetToDelete(activePreset)}
+                        title={t('Delete this preset')}
+                        aria-label={t('Delete this preset')}
+                        className="w-7 h-7 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-ui-secondary hover:text-ui-primary flex items-center justify-center cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {presetNameDraft === null && (
+                      <button
+                        type="button"
+                        data-testid="settings-shortcuts-preset-save"
+                        onClick={() => setPresetNameDraft('')}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors"
+                      >
+                        <Save className="w-3 h-3" />
+                        <span>{t('Save as preset')}</span>
+                      </button>
+                    )}
+                  </div>
+                  {presetToDelete && (
+                    <div className="flex items-center gap-2 text-[11px] text-ui-primary">
+                      <span className="flex-1 min-w-0 break-words">
+                        {t('Delete the shortcut preset "{name}"?', { name: presetToDelete.name })}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="settings-shortcuts-preset-delete-confirm"
+                        onClick={() => handleDeletePreset(presetToDelete)}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors"
+                      >
+                        {t('Delete')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresetToDelete(null)}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors"
+                      >
+                        {t('Cancel')}
+                      </button>
+                    </div>
+                  )}
+                  {presetNameDraft !== null && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        autoFocus
+                        data-testid="settings-shortcuts-preset-name"
+                        value={presetNameDraft}
+                        maxLength={MAX_PRESET_NAME_LENGTH}
+                        placeholder={t('Preset name')}
+                        aria-label={t('Preset name')}
+                        onChange={(e) => setPresetNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (isImeComposing(e)) return;
+                          if (e.key === 'Enter') handleSavePreset();
+                          if (e.key === 'Escape') setPresetNameDraft(null);
+                        }}
+                        className="flex-1 min-w-0 bg-ui-input border border-ui-default rounded-ui-sm px-2.5 py-1.5 text-xs text-ui-primary placeholder:text-ui-muted"
+                      />
+                      <button
+                        type="button"
+                        data-testid="settings-shortcuts-preset-name-save"
+                        disabled={!presetNameDraft.trim()}
+                        onClick={handleSavePreset}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        {t('Save')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPresetNameDraft(null)}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-ui-sm bg-ui-control hover:bg-ui-control-hover border border-ui-subtle text-[11px] text-ui-secondary hover:text-ui-primary cursor-pointer shrink-0 transition-colors"
+                      >
+                        {t('Cancel')}
+                      </button>
+                    </div>
+                  )}
+                  <p className="text-[11px] text-ui-muted">
+                    {t('Presets and exported files also include modifier keys and the mouse wheel.')}
+                  </p>
                 </div>
 
                 {/* Shared Search Bar (filters List view & highlights keys on Keyboard view) */}
@@ -1757,7 +2071,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
 
                     <div className="space-y-0.5">
-                      {filteredCommands.map((cmd) => {
+                      {hiddenSubToolCount > 0 && (
+                        <button
+                          type="button"
+                          data-testid="settings-shortcuts-show-subtools"
+                          onClick={() => setSelectedCategory('Sub Tools')}
+                          className="w-full text-left px-2.5 py-1.5 rounded-ui-sm text-[11px] text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover/60 cursor-pointer"
+                        >
+                          {t('Show sub tools without a shortcut ({count})', {
+                            count: hiddenSubToolCount,
+                          })}
+                        </button>
+                      )}
+                      {listedCommands.map((cmd) => {
                         const activeKey = resolveCommandShortcut(cmd, localSettings.shortcuts);
                         const isRecording = recordingCommandId === cmd.id;
                         const isOverridden = Object.prototype.hasOwnProperty.call(
@@ -1780,10 +2106,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     {td(cmd.groupBadge)}
                                   </span>
                                 )}
-                                {cmd.springLoaded && (
+                                {(cmd.springLoaded || cmd.holdAction) && (
                                   <span
                                     className="text-[9px] px-1.5 py-0.5 rounded-ui-xs bg-ui-accent-subtle text-ui-accent"
-                                    title={t('Hold key > 250ms to temporarily activate and revert on release')}
+                                    title={
+                                      cmd.holdAction
+                                        ? td(cmd.description)
+                                        : t('Hold key > 250ms to temporarily activate and revert on release')
+                                    }
                                   >
                                     {t('Hold')}
                                   </span>
@@ -1953,7 +2283,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {t('Quick Palette')}
                     </div>
                     <div className="text-[10px] text-ui-muted">
-                      {t('Customize the colors, sliders, and quick action buttons shown in the floating Quick Palette popover')}
+                      {t('Customize the brushes, colors, sliders, and quick action buttons shown in the floating Quick Palette popover')}
                     </div>
                   </div>
                   <QuickPaletteEditor

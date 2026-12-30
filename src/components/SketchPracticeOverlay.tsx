@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, Square, Timer } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, Square, Timer } from '../icons';
 import { useI18n } from '../i18n';
 import {
   SketchPracticeSession,

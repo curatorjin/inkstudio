@@ -6,7 +6,7 @@ import {
   Copy,
   RotateCcw,
   Sliders,
-} from 'lucide-react';
+} from '../icons';
 import type { BrushSettings, CspBrush } from '../types/editor';
 import { getFactoryBrushDefaults } from '../utils/brushPresetManager';
 import {

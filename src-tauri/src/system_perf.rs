@@ -168,10 +168,8 @@ where
 pub fn get_startup_config_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(local_app_data)
-                .join("com.inkstudio.app")
-                .join("performance.json");
+        if let Some(dir) = crate::portable::windows_app_dir() {
+            return dir.join("performance.json");
         }
     }
     #[cfg(target_os = "macos")]

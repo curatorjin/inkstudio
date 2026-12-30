@@ -5,7 +5,7 @@ import { GlobalShortcutListener } from '../../components/GlobalShortcutListener'
 import { ToolOptionsBar } from '../../components/ToolOptionsBar';
 import { toolStoreActions, useToolStore, uiStoreActions, useUiStore } from '../../stores';
 import { shortcutManager } from '../shortcutManager';
-import type { TransformSession } from '../../types/editor';
+import type { CanvasSelection, TransformSession } from '../../types/editor';
 
 class TestTextNode {
   public nodeType = 3;
@@ -341,6 +341,80 @@ describe('Backspace layer-clear & modal Transform lock', () => {
 
     act(() => {
       dom.dispatchKeyDown({ key: 'Backspace', code: 'Backspace' });
+    });
+
+    expect(onClearLayer).toHaveBeenCalledTimes(1);
+    expect(onDeleteLayer).not.toHaveBeenCalled();
+    expect(onClearSelection).not.toHaveBeenCalled();
+  });
+
+  it('Clear Active Layer has its own shortcut that clears the whole layer even with a selection', () => {
+    const onClearLayer = vi.fn();
+    const onDeleteLayer = vi.fn();
+    const onClearSelection = vi.fn();
+    const isFalseRef = { current: false };
+
+    uiStoreActions.updateAppSettings({
+      ...useUiStore.getState().appSettings,
+      shortcuts: { 'layer.clear': 'Ctrl+Shift+K' },
+    });
+
+    act(() => {
+      root = createRoot(dom.container as unknown as Element);
+      root.render(
+        <GlobalShortcutListener
+          hasOpenDocument={true}
+          dimensions={{ width: 800, height: 600, dpi: 300 }}
+          layers={[]}
+          activeLayer={undefined}
+          activeLayerId="layer-1"
+          selection={{ x: 0, y: 0, width: 10, height: 10 } as unknown as CanvasSelection}
+          transformSession={null}
+          textSession={null}
+          activeAnimationTimeline={null}
+          isSpaceDown={false}
+          isHostModalOpen={false}
+          isDrawingRef={isFalseRef}
+          isSelectionPenDrawingRef={isFalseRef}
+          isPipetteSamplingRef={isFalseRef}
+          handleUndo={() => {}}
+          redo={() => {}}
+          handleAddLayer={() => {}}
+          handleTriggerOpenFile={() => {}}
+          handleSave={() => {}}
+          handleSaveAs={() => {}}
+          duplicateLayer={() => {}}
+          handleCutSelection={() => {}}
+          handleCopySelection={() => {}}
+          handleCopySelectedLayer={() => {}}
+          handlePasteSelectedLayer={() => {}}
+          handleMoveSelectionToNewLayer={() => {}}
+          handleCopySelectionToNewLayer={() => {}}
+          handleGroupSelectedLayers={() => {}}
+          handleStartTransform={() => {}}
+          handleSelectAll={() => {}}
+          handleDeselect={() => {}}
+          handleInvertSelection={() => {}}
+          handleApplyReverseGradient={() => {}}
+          handleOpenTonalModal={() => {}}
+          handleUpdateAnimationTimeline={() => {}}
+          handleAddAnimationCel={() => {}}
+          toggleFlipHorizontal={() => {}}
+          toggleFlipVertical={() => {}}
+          handleClearSelection={onClearSelection}
+          handleClearActiveLayer={onClearLayer}
+          handleDeleteSelectedLayer={onDeleteLayer}
+          handleCancelTransform={() => {}}
+          handleCancelText={() => {}}
+          handleApplyTransform={() => {}}
+          handleProcessFile={() => {}}
+          showToast={() => {}}
+        />
+      );
+    });
+
+    act(() => {
+      dom.dispatchKeyDown({ key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true });
     });
 
     expect(onClearLayer).toHaveBeenCalledTimes(1);

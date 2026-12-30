@@ -10,6 +10,7 @@
 //!    heavy DOM SVG marching ants!
 
 use super::mask::SparseSelectionMask;
+use crate::gpu_texture::EngineTextures;
 use crate::tiles::{TileCoord, TILE_SIZE};
 use crate::types::CameraState;
 use bytemuck::{Pod, Zeroable};
@@ -468,6 +469,7 @@ pub struct GpuSelectionOverlay {
     synced_version: u64,
     active: bool,
     live_preview_active: bool,
+    outline_visible: bool,
     default_value: u8,
     doc_width: u32,
     doc_height: u32,
@@ -491,6 +493,7 @@ impl GpuSelectionOverlay {
             synced_version: 0,
             active: false,
             live_preview_active: false,
+            outline_visible: true,
             default_value: 0,
             doc_width: 1,
             doc_height: 1,
@@ -886,7 +889,7 @@ impl GpuSelectionOverlay {
 
     fn alloc_atlas(device: &wgpu::Device, capacity: u32) -> (wgpu::Texture, wgpu::TextureView, u32) {
         let cap = capacity.clamp(4, device.limits().max_texture_array_layers.max(4));
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
+        let tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-sel-mask-atlas-r8"),
             size: wgpu::Extent3d {
                 width: TILE_SIZE as u32,
@@ -911,7 +914,7 @@ impl GpuSelectionOverlay {
     }
 
     fn alloc_vp_mask(device: &wgpu::Device, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
+        let tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-sel-vp-mask-r8"),
             size: wgpu::Extent3d {
                 width: w.max(1),
@@ -1011,6 +1014,18 @@ impl GpuSelectionOverlay {
         self.active || self.live_preview_active
     }
 
+    /// Shows or hides the marching ants of the committed selection.
+    #[inline]
+    pub fn set_outline_visible(&mut self, visible: bool) {
+        self.outline_visible = visible;
+    }
+
+    /// A live Select Pen / Select Eraser stroke is always outlined, or it would be invisible.
+    #[inline]
+    fn draws_ants(&self) -> bool {
+        (self.active && self.outline_visible) || self.live_preview_active
+    }
+
     #[inline]
     pub fn atlas_view(&self) -> &wgpu::TextureView {
         &self
@@ -1077,7 +1092,7 @@ impl GpuSelectionOverlay {
     /// marching-ants redraw tick at `now_ms`.
     #[inline]
     pub fn should_redraw_ants_idle(&self, now_ms: f64) -> bool {
-        (self.active || self.live_preview_active)
+        self.draws_ants()
             && (now_ms - self.last_ants_render_ms) >= Self::ANTS_IDLE_INTERVAL_MS
     }
 
@@ -1137,7 +1152,7 @@ impl GpuSelectionOverlay {
                 } else {
                     (fl.width, fl.height, std::borrow::Cow::Borrowed(&fl.rgba[..]))
                 };
-                let tex = device.create_texture(&wgpu::TextureDescriptor {
+                let tex = device.create_engine_texture(&wgpu::TextureDescriptor {
                     label: Some("ink-sel-floating-rgba8"),
                     size: wgpu::Extent3d {
                         width: tex_w,
@@ -1736,6 +1751,7 @@ impl GpuSelectionOverlay {
         if !self.has_visible_ants() || vp_w == 0 || vp_h == 0 {
             return;
         }
+        let draws_ants = self.draws_ants();
         let (Some(ref pipelines), Some(ref mut targets)) = (&self.pipelines, &mut self.targets)
         else {
             return;
@@ -1843,7 +1859,7 @@ impl GpuSelectionOverlay {
         }
 
         // Pass 2: Animated Display-Resolution GPU Marching Ants
-        {
+        if draws_ants {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ink-marching-ants-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2046,7 +2062,7 @@ mod tests {
              mask_opt: Option<&SparseSelectionMask>,
              live_opt: Option<&LiveSelectionStroke<'_>>|
              -> Vec<u8> {
-                let target_tex = device.create_texture(&wgpu::TextureDescriptor {
+                let target_tex = device.create_engine_texture(&wgpu::TextureDescriptor {
                     label: Some("test-sel-ants-target"),
                     size: wgpu::Extent3d {
                         width: 256,

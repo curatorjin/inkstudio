@@ -7,7 +7,7 @@ import {
   Layers,
   Loader2,
   X,
-} from 'lucide-react';
+} from '../icons';
 import { CrashedSessionInfo } from '../services/recoveryService';
 import { isImeComposing, useI18n } from '../i18n';
 
@@ -133,7 +133,7 @@ export const CrashRecoveryModal: React.FC<CrashRecoveryModalProps> = ({
     >
       <div className="bg-ui-panel rounded-ui-lg shadow-ui-popover border border-ui-default w-full max-w-[660px] flex flex-col overflow-hidden text-xs text-ui-primary">
         {/* Header Bar */}
-        <div className="h-10 px-4 flex items-center justify-between gap-3 bg-ui-header border-b border-ui-subtle shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between gap-3 bg-ui-header border-b border-ui-subtle shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-3.5 h-3.5 text-ui-warning shrink-0" />
             <h2

@@ -584,6 +584,11 @@ impl SymmetryBranch {
         };
         if self.is_reflection {
             out.strand[1] = -out.strand[1];
+            // Oil stamps keep their own flips there and are mirrored by the negative width alone.
+            let flags = out.strand[3] as u32;
+            if flags & 8 == 0 {
+                out.strand[3] = (flags ^ 16) as f32;
+            }
         }
         out
     }

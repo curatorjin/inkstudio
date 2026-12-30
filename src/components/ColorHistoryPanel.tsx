@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { LayoutGrid, Trash2, Plus, Copy, X } from 'lucide-react';
+import { LayoutGrid, Trash2, Plus, Copy, X } from '../icons';
 import { CanvasColorMode } from '../types/editor';
 import {
   useToolStore,

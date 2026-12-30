@@ -18,16 +18,21 @@
 
 use crate::brush::{
     compute_csp_tilt_magnitude, evaluate_csp_sensor_channels, BristleProfilePreset,
-    BristleSettings, BrushRenderMode, CompiledSensorLuts, NativeBrushConfig, Xoshiro256StarStar,
+    BristleSettings, BrushRenderMode, CompiledSensorLuts, GpuBrushDab, NativeBrushConfig,
+    StrokeDabEmitter, Xoshiro256StarStar,
 };
 use crate::natural_paint::pigment::{MAX_BRISTLES, UNDERBED_BANDS, UNDERBED_SLOT_BASE};
-use crate::stroke::{evaluate_csp_taper_factors, CompiledCurveLut, CspTaperFactors, StrokePoint};
+use crate::stroke::{
+    evaluate_csp_taper_factors, CompiledCurveLut, CspTaperFactors, CubicBezierSegment, StrokePoint,
+};
 use bytemuck::{Pod, Zeroable};
 
 /// Outermost under-bed band center, in brush half-widths.
 const UNDERBED_SPAN: f32 = 0.62;
 /// Under-bed band radius, in brush half-widths (solid cores of neighbouring bands overlap).
 const UNDERBED_BAND_RADIUS: f32 = 0.30;
+/// Paint height of a fully closed `BristleSettings::body`.
+const BODY_HEIGHT: f32 = 0.55;
 
 /// GPU-ready bristle capsule segment (`80` bytes, 16-byte aligned) passed directly into
 /// `cs_update_bristle_load` and `cs_raster_natural_paint`.
@@ -42,7 +47,9 @@ pub struct GpuBristleCapsule {
     /// - `bristle_idx_f`: `0..63` real bristles, `64..68` 5-band under-bed
     /// - `across_v`: normalized ferrule offset `[-1..+1]` (for StrokeFlow grain & edge ridges)
     /// - `flank_drop`: outer-flank dry-brush tooth load factor (`0.32..1.0`)
-    /// - `flags_f`: bit 0 (1.0): is_underbed, bit 1 (2.0): is_hybrid_stamp, bit 2 (4.0): is_knife
+    /// - `flags_f`: bit 0 (1.0): is_underbed, bit 1 (2.0): is_hybrid_stamp, bit 2 (4.0): is_knife,
+    ///   bit 3 (8.0): oil stamp, see [`GpuBristleCapsule::oil_stamp`], bit 4 (16.0): mirrored by a
+    ///   symmetry ruler, from bit 6: half brush width in 1/8 px, see [`half_width_flags`]
     pub strand: [f32; 4],
     /// `[arc_u0, arc_u1, tilt_mag, tangent_angle]` — continuous stroke arc-length at start/end, tilt, tangent angle.
     pub motion: [f32; 4],
@@ -54,6 +61,31 @@ pub struct GpuBristleCapsule {
 }
 
 impl GpuBristleCapsule {
+    /// One dab of the brush tip as oil paint (`BrushRenderMode::OilStamp`). The segment runs from
+    /// where the brush was `step` pixels ago to the middle of the dab, and the fields hold:
+    /// - `geom`: `[half diagonal ×2, pressure, dab alpha]`
+    /// - `strand`: `[0, half width / half diagonal, 1, flags]`, flags also carry both tip flips
+    ///   (bits 4 and 5) and the tip layer (from bit 6); a mirrored dab has a negative half width
+    /// - `motion`: `[arc, arc, tilt, tip angle]`
+    /// - `phys`: `[opacity ceiling, paint height ×2, 1]`
+    fn oil_stamp(dab: &GpuBrushDab, step: f32, arc: f32, tilt_mag: f32) -> Self {
+        let [x, y, hw, hh] = dab.pos_size;
+        let radius = hw.hypot(hh).max(0.5);
+        let (dir_y, dir_x) = dab.extra[3].sin_cos();
+        let step = step.max(0.01);
+        let flags = 8
+            | u32::from(dab.extra[0] < 0.0) << 4
+            | u32::from(dab.extra[1] < 0.0) << 5
+            | (dab.rot_tip[2].max(0.0) as u32) << 6;
+        Self {
+            p0_p1: [x - dir_x * step, y - dir_y * step, x, y],
+            geom: [radius, radius, dab.extra[2], dab.color_rgba[3]],
+            strand: [0.0, hw / radius, 1.0, flags as f32],
+            motion: [arc, arc, tilt_mag, dab.rot_tip[1].atan2(dab.rot_tip[0])],
+            phys: [dab.extra[0].abs(), 1.0, 1.0, 1.0],
+        }
+    }
+
     /// Document-space AABB `(min_x, min_y, max_x, max_y)` padded by radius + 3px.
     #[inline]
     pub fn doc_bounds(&self) -> (f32, f32, f32, f32) {
@@ -85,6 +117,12 @@ impl BristleRand {
         x ^= x >> 16;
         (x as f32) / 4_294_967_296.0
     }
+}
+
+/// Packs the half brush width into the upper bits of a capsule's flags (exact in an `f32`).
+#[inline]
+fn half_width_flags(half_w: f32) -> f32 {
+    ((half_w.clamp(0.5, 8000.0) * 8.0).round() as u32 * 64) as f32
 }
 
 /// Hermite smoothstep of `x` clamped to `[0, 1]`.
@@ -203,9 +241,120 @@ pub struct BristleRibbonSimulator {
     fixed_angle_rad: f32,
     follow_direction: bool,
     hybrid_accum_dist: f32,
+    oil_stamps: Option<OilStampState>,
+}
+
+/// `BrushRenderMode::OilStamp`: the dabs of the plain stamp engine, handed over as capsules.
+struct OilStampState {
+    emitter: StrokeDabEmitter,
+    dabs: Vec<GpuBrushDab>,
+    last_point: Option<StrokePoint>,
+    /// Direction the stroke had at `last_point`.
+    heading: Option<(f64, f64)>,
+    last_dab: Option<(f32, f32)>,
+    arc: f32,
+    exit_vel_doc: f64,
+}
+
+impl OilStampState {
+    /// The points arrive as a polyline; curving each piece out of the previous one keeps wide tips
+    /// from turning in visible jumps.
+    fn segment_to(&mut self, from: StrokePoint, to: StrokePoint) -> Option<CubicBezierSegment> {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let len = dx.hypot(dy);
+        if len < 0.05 {
+            return None;
+        }
+        let chord = (dx / len, dy / len);
+        let start = self
+            .heading
+            .filter(|h| h.0 * chord.0 + h.1 * chord.1 > 0.5)
+            .unwrap_or(chord);
+        self.heading = Some(chord);
+        let third = len / 3.0;
+        Some(CubicBezierSegment {
+            p0: from,
+            cp1x: from.x + start.0 * third,
+            cp1y: from.y + start.1 * third,
+            cp2x: to.x - chord.0 * third,
+            cp2y: to.y - chord.1 * third,
+            p3: to,
+            pressure_tan: [to.pressure - from.pressure; 2],
+            width_tan: [to.width - from.width; 2],
+        })
+    }
+
+    fn drain_into(&mut self, tilt_mag: f32, out: &mut Vec<GpuBristleCapsule>) {
+        for dab in self.dabs.drain(..) {
+            let (x, y) = (dab.pos_size[0], dab.pos_size[1]);
+            let (dir_y, dir_x) = dab.extra[3].sin_cos();
+            // Along the stroke only, so scattered dabs do not count as extra distance.
+            let step = self
+                .last_dab
+                .map_or(0.0, |(lx, ly)| ((x - lx) * dir_x + (y - ly) * dir_y).max(0.0));
+            self.last_dab = Some((x, y));
+            self.arc += step;
+            out.push(GpuBristleCapsule::oil_stamp(&dab, step, self.arc, tilt_mag));
+        }
+    }
 }
 
 impl BristleRibbonSimulator {
+    /// Tip layer count and width / height of the brush tip, which `OilStamp` dabs are sized by.
+    pub fn set_tip_metrics(&mut self, config: &NativeBrushConfig, seed: u64, metrics: (usize, f32)) {
+        if self.render_mode != BrushRenderMode::OilStamp {
+            return;
+        }
+        let mut emitter = StrokeDabEmitter::new(config.clone(), seed, metrics.0, metrics.1);
+        emitter.set_viewport_zoom(self.viewport_zoom);
+        self.oil_stamps = Some(OilStampState {
+            emitter,
+            dabs: Vec::with_capacity(64),
+            last_point: None,
+            heading: None,
+            last_dab: None,
+            arc: 0.0,
+            exit_vel_doc: self.oil_stamps.as_ref().map_or(0.0, |s| s.exit_vel_doc),
+        });
+    }
+
+    fn step_oil_stamps(
+        &mut self,
+        pt: StrokePoint,
+        config: &NativeBrushConfig,
+        out_capsules: &mut Vec<GpuBristleCapsule>,
+    ) {
+        let Some(state) = self.oil_stamps.as_mut() else {
+            return;
+        };
+        if !pt.x.is_finite() || !pt.y.is_finite() {
+            return;
+        }
+        let total = self.taper_total_length;
+        let exit_vel = state.exit_vel_doc;
+        match state.last_point {
+            None => {
+                state.last_point = Some(pt);
+                state.emitter.emit_initial_point(&pt, total, exit_vel, &mut state.dabs);
+            }
+            Some(from) => {
+                let Some(seg) = state.segment_to(from, pt) else {
+                    return;
+                };
+                state.last_point = Some(pt);
+                state.emitter.emit_segment(&seg, total, exit_vel, &mut state.dabs);
+            }
+        }
+        state.drain_into(compute_csp_tilt_magnitude(pt.tilt_x, pt.tilt_y), out_capsules);
+        self.batch_vel_sum += ((pt.velocity as f32) * self.viewport_zoom).clamp(0.0, 20.0);
+        self.batch_vel_count = self.batch_vel_count.saturating_add(1);
+        self.stroke_distance = state.arc;
+        if let Some(taper) = config.taper.as_ref() {
+            self.last_taper_factors =
+                evaluate_csp_taper_factors(taper, state.arc as f64, total, self.taper_exit_vel_screen);
+        }
+    }
+
     /// Initializes a deterministic bristle bundle matching `SpatialBristleReservoir::reset`
     /// in `colorMixingEngine.ts` with macro clump ribs, organic tuft widths, and relief contrast.
     pub fn new(config: &NativeBrushConfig, stroke_seed: u32) -> Self {
@@ -214,6 +363,7 @@ impl BristleRibbonSimulator {
         let clumping = bs.clumping.clamp(0.0, 1.0);
         let irregularity = bs.irregularity.clamp(0.0, 1.0);
         let edge_ridge = bs.edge_ridge.clamp(0.0, 1.0);
+        let body = bs.body.clamp(0.0, 1.0);
         let dry_brush = config
             .natural_paint
             .as_ref()
@@ -342,6 +492,8 @@ impl BristleRibbonSimulator {
                 (0.38 + 0.62 * profile_envelope) * tuft_contrast + edge_boost
             };
             let groove_weight = strand_peak.clamp(0.20, 1.85);
+            // In a closed body the shader shapes the relief, single tufts must not stick out of it.
+            let groove_weight = groove_weight + (BODY_HEIGHT - groove_weight) * body * 0.92;
 
             strands.push(BristleStrand {
                 index: i,
@@ -363,13 +515,11 @@ impl BristleRibbonSimulator {
             });
         }
 
-        // 5-band cohesive flat-ribbon under-bed (skipped for Rake, Fan, AND Knife!).
+        // 5-band cohesive flat-ribbon under-bed (skipped for Knife, and for Rake and Fan without `body`).
         // Knife's 16 overlapping flat blade strands already form a 100% solid blade with crisp ridges!
         let mut underbed = Vec::new();
-        if !matches!(
-            bs.profile,
-            BristleProfilePreset::Rake | BristleProfilePreset::Fan | BristleProfilePreset::Knife
-        ) {
+        let open_profile = matches!(bs.profile, BristleProfilePreset::Rake | BristleProfilePreset::Fan);
+        if bs.profile != BristleProfilePreset::Knife && (!open_profile || body > 0.01) {
             for b in 0..UNDERBED_BANDS {
                 let u_band = (b as f32 / (UNDERBED_BANDS.saturating_sub(1).max(1) as f32)) * 2.0 - 1.0;
                 underbed.push(UnderbedBand {
@@ -392,7 +542,7 @@ impl BristleRibbonSimulator {
             crate::brush::CspAngleDynamicsMode::Direction
                 | crate::brush::CspAngleDynamicsMode::InitialDirection
                 | crate::brush::CspAngleDynamicsMode::Tilt
-        ) || bs.profile != BristleProfilePreset::Round;
+        ) || bs.profile != BristleProfilePreset::Round || body > 0.0;
 
         let brush_pressure_lut = config
             .effective_pressure_curve()
@@ -448,7 +598,14 @@ impl BristleRibbonSimulator {
             fixed_angle_rad: config.custom_tip_angle.to_radians(),
             follow_direction,
             hybrid_accum_dist: 0.0,
+            oil_stamps: None,
         }
+        .with_oil_stamps(config, stroke_seed as u64)
+    }
+
+    fn with_oil_stamps(mut self, config: &NativeBrushConfig, seed: u64) -> Self {
+        self.set_tip_metrics(config, seed, (1, 1.0));
+        self
     }
 
     /// Number of independent bristle strands in this bundle (`4..=64`).
@@ -460,6 +617,9 @@ impl BristleRibbonSimulator {
     #[inline]
     pub fn set_viewport_zoom(&mut self, zoom: f32) {
         self.viewport_zoom = zoom.clamp(0.05, 64.0);
+        if let Some(state) = self.oil_stamps.as_mut() {
+            state.emitter.set_viewport_zoom(zoom);
+        }
     }
 
     /// Sets finalize taper context (`total_length`, `exit_vel_doc`) for pen-up re-rasterization.
@@ -467,6 +627,9 @@ impl BristleRibbonSimulator {
     pub fn set_finalize_taper(&mut self, total_length: Option<f64>, exit_vel_doc: f64) {
         self.taper_total_length = total_length;
         self.taper_exit_vel_screen = exit_vel_doc * (self.viewport_zoom as f64);
+        if let Some(state) = self.oil_stamps.as_mut() {
+            state.exit_vel_doc = exit_vel_doc;
+        }
     }
 
     /// Returns `(avg_screen_velocity, last_taper_factors)` accumulated during the latest batch
@@ -498,7 +661,7 @@ impl BristleRibbonSimulator {
                 velocity,
                 self.stroke_distance,
                 r,
-                !config.use_pressure,
+                config.sensors_skip_pressure(),
             )
         } else if config.use_pressure {
             self.brush_pressure_lut
@@ -571,6 +734,15 @@ impl BristleRibbonSimulator {
         config: &NativeBrushConfig,
         out_capsules: &mut Vec<GpuBristleCapsule>,
     ) {
+        if let Some(state) = self.oil_stamps.as_mut() {
+            let (total, exit_vel) = (self.taper_total_length, state.exit_vel_doc);
+            state.emitter.flush_pending_initial_point(total, exit_vel, &mut state.dabs);
+            let tilt = state
+                .last_point
+                .map_or(0.0, |p| compute_csp_tilt_magnitude(p.tilt_x, p.tilt_y));
+            state.drain_into(tilt, out_capsules);
+            return;
+        }
         if self.emitted_motion {
             self.pending_tap = None;
             return;
@@ -587,7 +759,7 @@ impl BristleRibbonSimulator {
         let r_nx = self.normal_x * cos_tw - self.normal_y * sin_tw;
         let r_ny = self.normal_x * sin_tw + self.normal_y * cos_tw;
         let tangent_angle = self.tangent_y.atan2(self.tangent_x);
-        let flags = if is_knife { 4.0 } else { 0.0 };
+        let flags = if is_knife { 4.0 } else { 0.0 } + half_width_flags(half_w);
 
         for st in &self.strands {
             let abs_off = st.offset.abs();
@@ -648,7 +820,11 @@ impl BristleRibbonSimulator {
         out_capsules: &mut Vec<GpuBristleCapsule>,
     ) {
         for &pt in points {
-            self.step_single_point(pt, config, out_capsules);
+            if self.oil_stamps.is_some() {
+                self.step_oil_stamps(pt, config, out_capsules);
+            } else {
+                self.step_single_point(pt, config, out_capsules);
+            }
         }
     }
 
@@ -731,7 +907,7 @@ impl BristleRibbonSimulator {
                 velocity,
                 self.stroke_distance,
                 r,
-                !config.use_pressure,
+                config.sensors_skip_pressure(),
             )
         } else {
             1.0
@@ -835,6 +1011,8 @@ impl BristleRibbonSimulator {
             1.48
         };
         let irreg = self.settings.irregularity.clamp(0.0, 1.0);
+        let body = if is_knife { 0.0 } else { self.settings.body.clamp(0.0, 1.0) };
+        let bed_alpha = if is_rake || is_fan { 0.95 * body } else { 0.95 };
         let strand_flags = if is_knife { 4.0 } else { 0.0 };
 
         for s in 1..=steps {
@@ -891,7 +1069,7 @@ impl BristleRibbonSimulator {
                     let long_stagger = if is_knife {
                         0.0
                     } else {
-                        (st.start_delay - 0.35) * prev_w * 0.38
+                        (st.start_delay - 0.35) * prev_w * 0.38 * (1.0 - 0.5 * body)
                     };
                     let ix = prev_x + init_nx * (st.offset * init_half_w) + self.tangent_x * long_stagger;
                     let iy = prev_y + init_ny * (st.offset * init_half_w) + self.tangent_y * long_stagger;
@@ -921,9 +1099,13 @@ impl BristleRibbonSimulator {
                     let max_turn = ((step_len / (sw * 0.75).max(12.0)) * 0.55).min(0.28);
                     signed_turn = (flipped_target * 0.35).clamp(-max_turn, max_turn);
                 } else {
-                    let max_turn =
-                        ((step_len / (sw * 0.45).max(8.0)) * (0.45 + stiffness * 0.45)).min(0.35);
-                    signed_turn = (d_theta * (0.45 + stiffness * 0.40)).clamp(-max_turn, max_turn);
+                    // Fine hairs show every fold, so such a brush turns with the hand sooner.
+                    let hairs = if is_knife { 0.0 } else { self.settings.hair_detail.clamp(0.0, 1.0) };
+                    let eager = 1.0 + body.max(hairs) * 1.2;
+                    let max_turn = ((step_len / (sw * 0.45).max(8.0)) * (0.45 + stiffness * 0.45) * eager)
+                        .min(0.35 * eager);
+                    signed_turn = (d_theta * ((0.45 + stiffness * 0.40) * eager).min(1.0))
+                        .clamp(-max_turn, max_turn);
                 }
                 let next_angle = self.prev_angle + signed_turn;
                 self.prev_angle = next_angle;
@@ -947,6 +1129,7 @@ impl BristleRibbonSimulator {
 
             let splay = self.compute_splay(config, sp, st_mag, velocity);
             let half_w = sw * 0.5 * splay;
+            let width_flags = half_width_flags(half_w);
             let tangent_angle = self.tangent_y.atan2(self.tangent_x);
 
             // Signed curvature kappa = dTheta / ds -> clamp inner-turn normal offset to prevent fold-over
@@ -964,15 +1147,16 @@ impl BristleRibbonSimulator {
                 // Adjacent bands' solid cores (55% of the radius) overlap -> one continuous paint
                 // body under the bristle clumps at every brush size; the outermost shoulder ends
                 // inside the bristle fringe (0.62 + 0.30 = 0.92 half-width) so ragged hairs form the edge.
-                let band_rad = (half_w * UNDERBED_BAND_RADIUS).max(1.2);
-                let recess = sw * 0.14;
+                // `body` widens it to the full brush: the shader then frays the edge.
+                let band_rad = (half_w * UNDERBED_BAND_RADIUS * (1.0 + 0.10 * body)).max(1.2);
+                let recess = sw * 0.14 * (1.0 - 0.6 * body);
                 let bed_cx = cx - self.tangent_x * recess;
                 let bed_cy = cy - self.tangent_y * recess;
                 let prev_bed_cx = bed_cx - step_dx;
                 let prev_bed_cy = bed_cy - step_dy;
 
                 for band in &mut self.underbed {
-                    let mut local_band_span = band.raw_band_off * half_w;
+                    let mut local_band_span = band.raw_band_off * (1.0 + 0.08 * body) * half_w;
                     if kappa * local_band_span > 0.0 && local_band_span.abs() > max_inner_radius {
                         let excess = local_band_span.abs() - max_inner_radius;
                         local_band_span = local_band_span.signum()
@@ -984,13 +1168,15 @@ impl BristleRibbonSimulator {
                     let abs_ub = band.u_band.abs();
                     let band_entry_delay = abs_ub * 0.28;
                     let bed_entry = ((self.stroke_distance
-                        - entry_zone * (0.25 + band_entry_delay))
-                        / (entry_zone * 0.55).max(8.0))
+                        - entry_zone * (0.25 + band_entry_delay) * (1.0 - 0.8 * body))
+                        / (entry_zone * 0.55 * (1.0 - 0.6 * body)).max(8.0 - 5.0 * body))
                         .clamp(0.0, 1.0);
-                    let bed_pressure_lift = ((sp - (0.16 + abs_ub * 0.14)) / 0.28).clamp(0.0, 1.0);
+                    let bed_pressure_lift =
+                        ((sp - (0.16 + abs_ub * 0.14) * (1.0 - body)) / (0.28 - 0.16 * body)).clamp(0.0, 1.0);
                     let bed_touch = smoothstep01(bed_entry / 0.5);
-                    let a_cur = (eff_opacity * 0.95 * bed_touch * bed_pressure_lift).clamp(0.0, 0.98);
-                    let h_cur = 0.26 * bed_entry * bed_pressure_lift;
+                    let a_cur = (eff_opacity * bed_alpha * bed_touch * bed_pressure_lift).clamp(0.0, 0.98);
+                    let bed_h = 0.26 + (BODY_HEIGHT * (0.3 + 0.7 * sp) - 0.26) * body;
+                    let h_cur = bed_h * bed_entry * bed_pressure_lift;
                     let bed_contact = (1.0 - abs_ub * 0.25) * (0.30 + 0.70 * bed_entry);
 
                     if !band.initialized {
@@ -1011,7 +1197,7 @@ impl BristleRibbonSimulator {
                                 band.bristle_idx as f32,
                                 band.raw_band_off,
                                 bed_contact,
-                                1.0, // bit 0: is_underbed
+                                1.0 + width_flags, // bit 0: is_underbed
                             ],
                             motion: [band.prev_arc_u, self.stroke_distance, st_mag, tangent_angle],
                             phys: [band.prev_alpha, band.prev_h_scale, h_cur, 1.0],
@@ -1053,7 +1239,7 @@ impl BristleRibbonSimulator {
                 let long_offset = if is_knife {
                     0.0
                 } else {
-                    (st.start_delay - 0.45) * sw * if is_rake { 0.36 } else { 0.24 }
+                    (st.start_delay - 0.45) * sw * if is_rake { 0.36 } else { 0.24 } * (1.0 - 0.5 * body)
                 };
                 let target_x = cx + self.normal_x * local_span + self.tangent_x * long_offset;
                 let target_y = cy + self.normal_y * local_span + self.tangent_y * long_offset;
@@ -1080,8 +1266,10 @@ impl BristleRibbonSimulator {
                     1.0
                 };
                 let strand_rad =
-                    (st.rel_radius * half_w * tuft_width_boost * rake_center_boost * width_breath)
+                    (st.rel_radius * half_w * tuft_width_boost * rake_center_boost * width_breath * (1.0 + 0.5 * body))
                         .max(0.75);
+                // The hairs of a closed body must line up between tufts that wander.
+                let across = if body > 0.0 { local_span / half_w.max(0.5) } else { raw_off };
 
                 // Staggered organic entry feathering: each bristle fades in at its own arcLength
                 let start_gate = st.start_delay * entry_zone * if is_rake { 0.65 } else { 0.52 };
@@ -1139,7 +1327,7 @@ impl BristleRibbonSimulator {
                     out_capsules.push(GpuBristleCapsule {
                         p0_p1: [st.prev_x, st.prev_y, bx, by],
                         geom: [st.prev_radius, eff_rad, sp, eff_alpha],
-                        strand: [st.index as f32, raw_off, contact_load, strand_flags],
+                        strand: [st.index as f32, across, contact_load, strand_flags + width_flags],
                         motion: [st.prev_arc_u, self.stroke_distance, st_mag, tangent_angle],
                         phys: [st.prev_alpha, st.prev_h_scale, eff_h_scale, st.length_factor],
                     });

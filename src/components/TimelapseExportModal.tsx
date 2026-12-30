@@ -22,7 +22,7 @@ import {
   Stamp,
   Trash2,
   X,
-} from 'lucide-react';
+} from '../icons';
 import {
   formatTimelapseBytes,
   globalTimelapseManager,
@@ -494,7 +494,7 @@ export const TimelapseExportModal: React.FC<TimelapseExportModalProps> = ({
           className="w-[840px] max-w-[96vw] max-h-[92vh] bg-ui-panel border border-ui-default rounded-ui-lg shadow-ui-popover overflow-hidden text-xs text-ui-primary flex flex-col"
         >
           {/* Header */}
-          <div className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center justify-between shrink-0">
+          <div data-title-bar="true" className="h-10 px-4 bg-ui-header border-b border-ui-subtle flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2 font-medium text-ui-primary">
               <Film className="w-3.5 h-3.5 text-ui-accent" />
               <span id="timelapse-modal-title">{t('Time-lapse Studio')}</span>
@@ -864,6 +864,7 @@ export const TimelapseExportModal: React.FC<TimelapseExportModalProps> = ({
                       disabled={stats.frameCount <= 1}
                       onClick={player.togglePlay}
                       title={t('Play / Pause (Space)')}
+                      data-raised="true"
                       className="px-2.5 py-1 rounded-ui-sm bg-ui-control-active hover:bg-ui-control-hover border border-ui-default text-ui-primary flex items-center gap-1 text-[11px] font-medium cursor-pointer disabled:opacity-35"
                     >
                       {player.isPlaying ? (

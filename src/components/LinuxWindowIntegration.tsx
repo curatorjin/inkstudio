@@ -1,6 +1,9 @@
 /**
- * WebKit desktop window integration; renders nothing on Windows and the web.
+ * Desktop window integration; renders nothing on Windows and the web.
+ * On Windows: the hover of a WinTab pen, for its side buttons (see `penActivity`).
  * On Linux (WebKitGTK):
+ * - The pen position for palm rejection (see `penActivity`).
+ * - Pointer events for touches on the canvas (see `webkitTouchPointers`).
  * - Eight invisible resize zones along the edges and corners of the frameless window
  *   (`decorations: false`), shown while the window is neither maximized nor fullscreen.
  * On Linux and macOS (where AppKit resizes the frameless window by itself):
@@ -19,6 +22,12 @@ import {
   isWebKitGtkRuntime,
 } from '../utils/interfaceScale';
 import { installNativeCanvasPointerDownBridge } from '../utils/nativeCanvasPointerDown';
+import {
+  installNativePenActivityBridge,
+  installNativePenHoverBridge,
+} from '../utils/penActivity';
+import { isTauriEnvironment } from '../utils/tauriEnv';
+import { installWebKitTouchPointers } from '../utils/webkitTouchPointers';
 
 export type ResizeDirection =
   | 'North'
@@ -155,6 +164,18 @@ export const LinuxWindowIntegration: React.FC = () => {
     void ensureLinuxDisplayScaleSync();
     return installNativeCanvasPointerDownBridge();
   }, [nativeInput]);
+
+  useEffect(() => {
+    if (linux) {
+      const removePenBridge = installNativePenActivityBridge();
+      const removeTouchPointers = installWebKitTouchPointers();
+      return () => {
+        removePenBridge();
+        removeTouchPointers();
+      };
+    }
+    if (!nativeInput && isTauriEnvironment()) return installNativePenHoverBridge();
+  }, [linux, nativeInput]);
 
   return <WindowResizeEdges enabled={linux} />;
 };

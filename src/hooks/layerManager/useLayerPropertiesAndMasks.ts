@@ -1,13 +1,14 @@
 import { useCallback, useRef } from 'react';
 import {
-  AdjustmentLayerData,
   AdjustmentType,
+  AdjustmentLayerData,
   BlendMode,
   LayerColorLabel,
   LayerItem,
   LayerStyles,
   isFolderLikeLayer,
 } from '../../types/editor';
+import { ADJUSTMENT_LABELS, sliderAdjustment } from '../../utils/adjustmentTypes';
 
 export interface SetBlendModeOptions {
   /** When true, updates the live compositor preview without recording an Undo history entry. */
@@ -26,8 +27,11 @@ import {
   computeBatchLock,
   computeBatchVisibility,
   isBackgroundLayerId,
+  isLayerEffectivelyLocked,
+  resolveUnlockedInsertionTarget,
 } from './layerTreeOps';
 import { LayerCanvasRegistryApi, LayerManagerContext } from './types';
+import { documentStoreActions } from '../../stores';
 import { t, tc } from '../../i18n';
 
 export function useLayerPropertiesAndMasks(
@@ -71,7 +75,7 @@ export function useLayerPropertiesAndMasks(
       const clamped = Math.max(0, Math.min(1, opacity));
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || Math.abs(target.opacity - clamped) < 0.0001) return;
+      if (!target || isLayerEffectivelyLocked(prev, id) || Math.abs(target.opacity - clamped) < 0.0001) return;
       const next = prev.map((l) => (l.id === id ? { ...l, opacity: clamped } : l));
       layersRef.current = next;
       setLayers(next);
@@ -94,10 +98,10 @@ export function useLayerPropertiesAndMasks(
     new Map()
   );
   // FIFO async chain so rapid preview -> preview -> commit IPCs never reorder in Rust.
-  const blendSyncChainRef = useRef<Promise<unknown> | null>(null);
+  const previewSyncChainRef = useRef<Promise<unknown> | null>(null);
 
-  const enqueueBlendSync = useCallback((task: () => Promise<unknown> | void) => {
-    const prev = blendSyncChainRef.current;
+  const enqueuePreviewSync = useCallback((task: () => Promise<unknown> | void) => {
+    const prev = previewSyncChainRef.current;
     if (!prev) {
       let result: Promise<unknown> | void;
       try {
@@ -109,11 +113,11 @@ export function useLayerPropertiesAndMasks(
         const tracked = (result as Promise<unknown>)
           .catch(() => {})
           .finally(() => {
-            if (blendSyncChainRef.current === tracked) {
-              blendSyncChainRef.current = null;
+            if (previewSyncChainRef.current === tracked) {
+              previewSyncChainRef.current = null;
             }
           });
-        blendSyncChainRef.current = tracked;
+        previewSyncChainRef.current = tracked;
       }
       return;
     }
@@ -121,18 +125,18 @@ export function useLayerPropertiesAndMasks(
       .then(() => task())
       .catch(() => {})
       .finally(() => {
-        if (blendSyncChainRef.current === next) {
-          blendSyncChainRef.current = null;
+        if (previewSyncChainRef.current === next) {
+          previewSyncChainRef.current = null;
         }
       });
-    blendSyncChainRef.current = next;
+    previewSyncChainRef.current = next;
   }, []);
 
   const setBlendMode = useCallback(
     (id: string, blendMode: BlendMode, options?: SetBlendModeOptions) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target) return;
+      if (!target || isLayerEffectivelyLocked(prev, id)) return;
 
       const docId = activeSessionIdRef.current;
       const isPreview = Boolean(options?.preview);
@@ -157,7 +161,7 @@ export function useLayerPropertiesAndMasks(
           layersRef.current = next;
           setLayers(next);
           if (docId) {
-            enqueueBlendSync(() =>
+            enqueuePreviewSync(() =>
               updateNativeLayer(docId, id, {
                 blendMode,
                 recordHistory: false,
@@ -180,7 +184,7 @@ export function useLayerPropertiesAndMasks(
             layersRef.current = next;
             setLayers(next);
             if (docId) {
-              enqueueBlendSync(() =>
+              enqueuePreviewSync(() =>
                 updateNativeLayer(docId, id, {
                   blendMode,
                   recordHistory: false,
@@ -199,7 +203,7 @@ export function useLayerPropertiesAndMasks(
         if (docId) {
           // Restore Rust baseline to pre-preview mode without history, then apply final mode
           // with `recordHistory: true` so Undo restores `originalMode` cleanly in one step.
-          enqueueBlendSync(async () => {
+          enqueuePreviewSync(async () => {
             await updateNativeLayer(docId, id, {
               blendMode: originalMode,
               recordHistory: false,
@@ -220,7 +224,7 @@ export function useLayerPropertiesAndMasks(
       layersRef.current = next;
       setLayers(next);
       if (docId) {
-        enqueueBlendSync(() =>
+        enqueuePreviewSync(() =>
           updateNativeLayer(docId, id, {
             blendMode,
             recordHistory: true,
@@ -230,7 +234,7 @@ export function useLayerPropertiesAndMasks(
         );
       }
     },
-    [activeSessionIdRef, enqueueBlendSync, layersRef, setLayers]
+    [activeSessionIdRef, enqueuePreviewSync, layersRef, setLayers]
   );
 
   const toggleLock = useCallback(
@@ -280,7 +284,12 @@ export function useLayerPropertiesAndMasks(
     (id: string) => {
       const prev = layersRef.current;
       const idx = prev.findIndex((l) => l.id === id);
-      if (idx === -1 || idx === prev.length - 1 || isBackgroundLayerId(id)) {
+      if (
+        idx === -1 ||
+        idx === prev.length - 1 ||
+        isBackgroundLayerId(id) ||
+        isLayerEffectivelyLocked(prev, id)
+      ) {
         return;
       }
       const next = prev.map((l) => (l.id === id ? { ...l, clipped: !l.clipped } : l));
@@ -302,7 +311,7 @@ export function useLayerPropertiesAndMasks(
     (id: string) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target) return;
+      if (!target || isLayerEffectivelyLocked(prev, id)) return;
       const next = prev.map((l) => (l.id === id ? { ...l, alphaLocked: !l.alphaLocked } : l));
       layersRef.current = next;
       setLayers(next);
@@ -321,7 +330,11 @@ export function useLayerPropertiesAndMasks(
   const setLayerColorLabel = useCallback(
     (id: string, colorLabel: LayerColorLabel) => {
       const prev = layersRef.current;
-      const next = computeBatchColorLabel(prev, selectedLayerIdsRef.current, id, colorLabel);
+      if (isLayerEffectivelyLocked(prev, id)) return;
+      const unlockedSelected = selectedLayerIdsRef.current.filter(
+        (sid) => !isLayerEffectivelyLocked(prev, sid)
+      );
+      const next = computeBatchColorLabel(prev, unlockedSelected, id, colorLabel);
       if (next === prev) return;
       layersRef.current = next;
       setLayers(next);
@@ -333,12 +346,14 @@ export function useLayerPropertiesAndMasks(
     [activeLayerIdRef, activeSessionIdRef, layersRef, selectedLayerIdsRef, setLayers]
   );
 
-  // Add a non-destructive 8-bit Layer Mask directly in Rust (0 full-doc DOM canvas allocated)
+  // Add a non-destructive 8-bit Layer Mask directly in Rust (0 full-doc DOM canvas allocated).
+  // An active selection becomes the visible area; `invert` swaps visible and hidden.
   const addLayerMask = useCallback(
-    (layerId: string) => {
+    (layerId: string, options?: { invert?: boolean }) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || target.hasMask || target.maskCanvas) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
 
       const next = prev.map((l) =>
         l.id === layerId
@@ -353,9 +368,14 @@ export function useLayerPropertiesAndMasks(
       );
       layersRef.current = next;
       setLayers(next);
+      documentStoreActions.setActiveEditTarget('mask');
       const docId = activeSessionIdRef.current;
       if (docId) {
-        void addNativeLayerMask(docId, layerId, 255, true).then(() => {
+        const invert = options?.invert ?? false;
+        void addNativeLayerMask(docId, layerId, invert ? 0 : 255, true, {
+          fromSelection: true,
+          invert,
+        }).then(() => {
           void requestNativeThumbnails(docId, [layerId]);
         });
       }
@@ -369,6 +389,7 @@ export function useLayerPropertiesAndMasks(
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || (!target.hasMask && !target.maskCanvas)) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
 
       const next = prev.map((l) =>
         l.id === layerId
@@ -400,6 +421,7 @@ export function useLayerPropertiesAndMasks(
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || (!target.hasMask && !target.maskCanvas)) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
       const nextEnabled = target.maskEnabled === false;
       const next = prev.map((l) => (l.id === layerId ? { ...l, maskEnabled: nextEnabled } : l));
       layersRef.current = next;
@@ -421,6 +443,7 @@ export function useLayerPropertiesAndMasks(
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || (!target.hasMask && !target.maskCanvas)) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
       const nextLinked = target.maskLinked === false;
       const next = prev.map((l) => (l.id === layerId ? { ...l, maskLinked: nextLinked } : l));
       layersRef.current = next;
@@ -512,18 +535,8 @@ export function useLayerPropertiesAndMasks(
             preserveLuminosity: true,
           };
           break;
-        case 'hue-saturation':
-          nameTemplate = 'Hue/Saturation {n}';
-          defaultData = customData || {
-            type: 'hue-saturation',
-            hue: 0,
-            saturation: 0,
-            lightness: 0,
-            colorize: false,
-          };
-          break;
         case 'exposure':
-          nameTemplate = 'Exposure {n}';
+          nameTemplate = `${ADJUSTMENT_LABELS[type]} {n}`;
           defaultData = customData || {
             type: 'exposure',
             exposure: 0,
@@ -532,7 +545,7 @@ export function useLayerPropertiesAndMasks(
           };
           break;
         case 'black-and-white':
-          nameTemplate = 'Black & White {n}';
+          nameTemplate = `${ADJUSTMENT_LABELS[type]} {n}`;
           defaultData = customData || {
             type: 'black-and-white',
             reds: 40,
@@ -547,18 +560,15 @@ export function useLayerPropertiesAndMasks(
           };
           break;
         case 'invert':
-          nameTemplate = 'Invert {n}';
+          nameTemplate = `${ADJUSTMENT_LABELS[type]} {n}`;
           defaultData = customData || { type: 'invert' };
           break;
+        default:
+          nameTemplate = `${ADJUSTMENT_LABELS[type]} {n}`;
+          defaultData = customData || sliderAdjustment(type);
       }
 
-      const activeIdx = prev.findIndex((l) => l.id === beforeActiveLayerId);
-      const activeLayer = prev[activeIdx];
-      const parentId = activeLayer
-        ? isFolderLikeLayer(activeLayer)
-          ? activeLayer.id
-          : activeLayer.parentId
-        : null;
+      const { parentId, insertIndex } = resolveUnlockedInsertionTarget(prev, beforeActiveLayerId);
 
       let count = 1;
       const enPrefix = nameTemplate.replace('{n}', '');
@@ -586,12 +596,6 @@ export function useLayerPropertiesAndMasks(
         adjustmentData: defaultData,
       };
 
-      const insertIndex =
-        activeIdx >= 0
-          ? activeLayer && isFolderLikeLayer(activeLayer)
-            ? activeIdx + 1
-            : activeIdx
-          : 0;
       const next = [...prev];
       next.splice(insertIndex, 0, newLayer);
       layersRef.current = next;
@@ -609,7 +613,7 @@ export function useLayerPropertiesAndMasks(
   const updateAdjustmentData = useCallback(
     (layerId: string, data: AdjustmentLayerData) => {
       const prev = layersRef.current;
-      if (!prev.some((l) => l.id === layerId)) return;
+      if (!prev.some((l) => l.id === layerId) || isLayerEffectivelyLocked(prev, layerId)) return;
       const next = prev.map((l) => (l.id === layerId ? { ...l, adjustmentData: data } : l));
       layersRef.current = next;
       setLayers(next);
@@ -626,25 +630,78 @@ export function useLayerPropertiesAndMasks(
     [activeSessionIdRef, layersRef, setLayers]
   );
 
+  // Styles the layer had before the Layer Style dialog started to preview others
+  const stylesPreviewRef = useRef<{
+    docId: string | null;
+    layerId: string;
+    original: LayerStyles | undefined;
+    latest: LayerStyles | undefined;
+  } | null>(null);
+
+  const setStylesInState = useCallback(
+    (id: string, styles: LayerStyles | undefined) => {
+      const next = layersRef.current.map((l) => (l.id === id ? { ...l, styles } : l));
+      layersRef.current = next;
+      setLayers(next);
+    },
+    [layersRef, setLayers]
+  );
+
+  /** Shows `styles` on the canvas without an Undo entry; `null` brings back the ones from before. */
+  const previewLayerStyles = useCallback(
+    (id: string | undefined, styles: LayerStyles | null) => {
+      const docId = activeSessionIdRef.current;
+      let preview = stylesPreviewRef.current;
+      if (preview && (preview.docId !== docId || (id && preview.layerId !== id))) preview = null;
+      if (!preview) {
+        const prev = layersRef.current;
+        const target = prev.find((l) => l.id === id);
+        if (!styles || !target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, target.id)) return;
+        preview = { docId, layerId: target.id, original: target.styles, latest: undefined };
+      }
+      stylesPreviewRef.current = styles ? preview : null;
+      const shown = styles ?? preview.original;
+      preview.latest = shown;
+      const { layerId } = preview;
+      setStylesInState(layerId, shown);
+      if (!docId) return;
+      const current = preview;
+      enqueuePreviewSync(() => {
+        // A newer change is already waiting
+        if (current.latest !== shown) return;
+        return updateNativeLayer(docId, layerId, { styles: shown ?? {}, recordHistory: false });
+      });
+    },
+    [activeSessionIdRef, enqueuePreviewSync, layersRef, setStylesInState]
+  );
+
   const updateLayerStyles = useCallback(
     (id: string, styles: LayerStyles) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return;
-      const next = prev.map((l) => (l.id === id ? { ...l, styles } : l));
-      layersRef.current = next;
-      setLayers(next);
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return;
       const docId = activeSessionIdRef.current;
-      if (docId) {
-        void updateNativeLayer(docId, id, {
+      const preview = stylesPreviewRef.current;
+      stylesPreviewRef.current = null;
+      setStylesInState(id, styles);
+      if (!docId) return;
+      enqueuePreviewSync(async () => {
+        // Undo has to bring back the styles from before the preview
+        if (preview && preview.docId === docId && preview.layerId === id) {
+          await updateNativeLayer(docId, id, {
+            styles: preview.original ?? {},
+            recordHistory: false,
+          });
+        }
+        await updateNativeLayer(docId, id, {
           styles,
           recordHistory: true,
           historyLabel: t('Layer Styles'),
           coalesceKey: `styles:${id}`,
         });
-      }
+      });
     },
-    [activeSessionIdRef, layersRef, setLayers]
+    [activeSessionIdRef, enqueuePreviewSync, layersRef, setStylesInState]
   );
 
   return {
@@ -664,5 +721,6 @@ export function useLayerPropertiesAndMasks(
     addAdjustmentLayer,
     updateAdjustmentData,
     updateLayerStyles,
+    previewLayerStyles,
   };
 }

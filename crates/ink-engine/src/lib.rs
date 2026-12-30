@@ -22,8 +22,12 @@ pub mod gpu;
 pub mod gpu_adapters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use gpu_adapters::{enumerate_gpu_adapters, GpuAdapterKind, GpuAdapterSummary};
+pub use gpu::early::start as start_gpu_early;
+pub mod gpu_log;
 pub mod gpu_sync;
+mod gpu_texture;
 pub mod gpu_timing;
+mod shader_stall;
 pub mod history;
 pub mod hit_test;
 pub mod io;
@@ -55,6 +59,8 @@ mod brush_parity_dx12_tests;
 #[cfg(test)]
 mod brush_quality_perf_tests;
 #[cfg(test)]
+mod visual_quality_tests;
+#[cfg(test)]
 mod engine_frame_profile_tests;
 #[cfg(test)]
 mod audit_regression_tests;
@@ -69,6 +75,8 @@ mod cpu_engine_tests;
 #[cfg(test)]
 mod collab_history_sync_tests;
 #[cfg(test)]
+mod collab_shadow_tests;
+#[cfg(test)]
 mod collab_live_draft_tests;
 #[cfg(test)]
 mod collab_local_tools_sync_tests;
@@ -80,18 +88,18 @@ pub use camera::{
     NativeCameraNavigator, MAX_ZOOM, MIN_ZOOM,
 };
 pub use compositor::{
-    CmykStandard, CompositorDisplayConfig, DocBounds, FlattenOptions, OnionSkinFrame, ScissorRect,
-    SoftProofConfig, StackCacheStats, WgpuCompositor,
+    CmykStandard, CompositorDisplayConfig, DocBounds, FlattenMoment, FlattenOptions, LayerPose,
+    OnionSkinFrame, ScissorRect, SoftProofConfig, StackCacheStats, WgpuCompositor,
 };
 pub use document::{
-    BlendMode, CanvasColorMode, CanvasDimensions, CanvasTextureConfig, ComicFrame, Document,
-    DocumentId, DocumentManager, DocumentMetaSnapshot, ExpressionColor, LayerColorLabel, LayerId,
+    BlendMode, CanvasColorMode, CanvasDimensions, CanvasTextureConfig, CelFolder, ComicFrame,
+    Document, DocumentId, DocumentManager, DocumentMetaSnapshot, ExpressionColor, LayerColorLabel, LayerId,
     LayerNode, LayerNodeMeta, LayerPropsPatch, LayerType, ToneDensityType, ToneDotShape,
 };
 pub use engine::{EngineConfig, EngineHandle, EnginePerfSnapshot, EnginePerfStages};
 pub use history::{
     AppliedHistoryChange, CanvasResizeDelta, HistoryEntry, HistoryItemMeta, HistoryStack,
-    HistoryStateSnapshot, LayerTreeMutation, SelectiveUndoOutcome,
+    HistoryStateSnapshot, LayerTreeMutation, SelectionDelta, SelectiveUndoOutcome,
 };
 pub use hit_test::{HitTestState, SharedHitTest};
 pub use memory::{
@@ -126,7 +134,7 @@ pub use types::{
     BrushParams, CameraState, CompositionCommitStatus, CursorConfig, CursorProConfig, CursorRotationSource, CursorShape,
     EngineCommand, EngineDiagnostics, EngineEvent, GpuInitPreferences, GpuPowerPreference,
     InteractionPolicy, ModifierAction, ModifierKeyBindings, NativeInputSample, NativeNavEvent,
-    NativeNavGesture, NativeToolKind, ScratchpadStrokeInput, ScratchpadStrokePoint, SurfaceTarget,
+    NativeNavGesture, NativeToolKind, QuickShapeEvent, QuickShapePhase, ScratchpadStrokeInput, ScratchpadStrokePoint, SurfaceTarget,
     ThumbnailUpdate, UiRect, ViewportRect, WheelNavMode,
 };
 #[cfg(target_os = "linux")]
@@ -142,6 +150,14 @@ pub(crate) fn lock_dx12_test() -> std::sync::MutexGuard<'static, ()> {
         std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
     DX12_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
+
+/// How long GPU tests wait for a result that may have to compile its shaders first. Test binaries
+/// usually run without the bundled DXC, and FXC needs over 3 s for the live-stroke pipelines alone
+/// on Iris Xe (~11 s for Natural Paint). Headless engines skip the background prewarm, so the
+/// first test in a process pays for that. Waits end as soon as the result arrives: only a real
+/// failure takes this long.
+#[cfg(test)]
+pub(crate) const COLD_SHADER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests {

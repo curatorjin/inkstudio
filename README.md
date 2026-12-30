@@ -1,114 +1,117 @@
 # Ink Studio
 
-A free and open source painting app for Windows and Linux. Illustration, comics, a bit of animation, and drawing with friends on the same canvas.
+Painting, comics and animation software for Windows, macOS and Linux. Free, open source, works offline. No account, no generative AI.
 
-No subscription, no account, no AI features. It runs offline on your own machine.
-
-[Website](https://praisesora.github.io/inkstudio/) · [Download](https://github.com/praisesora/inkstudio/releases/latest) · [Changelog](./CHANGELOG.md) · [Discord](https://discord.gg/37dYhgBePe) · [X](https://x.com/inkstudio_app) · [Report a bug](https://github.com/praisesora/inkstudio/issues)
+[Website](https://praisesora.github.io/inkstudio/) · [Download](https://github.com/praisesora/inkstudio/releases/latest) · [Changelog](./CHANGELOG.md) · [Discord](https://discord.gg/37dYhgBePe) · [X](https://x.com/inkstudio_app) · [Issues](https://github.com/praisesora/inkstudio/issues)
 
 ![Ink Studio workspace](./docs/images/01-workspace.webp)
 
 ## Download
 
-The current version is **2.2.0**. Get it from the [website](https://praisesora.github.io/inkstudio/) or [GitHub Releases](https://github.com/praisesora/inkstudio/releases/latest).
+Current version: [**2.4.1**](https://github.com/praisesora/inkstudio/releases/latest)
 
-| Your system | File to take | Updates |
+| System | File | Updates |
 | --- | --- | --- |
-| Windows 10 or 11 | `…_x64-setup.exe` (installer) | Itself |
-| Windows, no install | `…_x64-portable.zip` | By hand |
-| Linux, any distro | `….AppImage` | Itself |
-| Ubuntu, Debian, Mint | `….deb` | Shows a link |
-| Fedora | `….rpm` | Shows a link |
+| Windows 10, 11 | `x64-setup.exe` | Automatic |
+| Windows, portable | `x64-portable.zip` | Manual |
+| macOS 12+, Apple Silicon (beta) | `aarch64.dmg` | Manual |
+| Linux, any distro | `.AppImage` | Automatic |
+| Debian, Ubuntu, Mint | `.deb` | Manual |
+| Fedora | `.rpm` | Manual |
 
-**On Linux** (64-bit, new in 2.2), Ink Studio runs on both Wayland and X11 and draws with Vulkan. Drawing tablets work with pressure, tilt, rotation, barrel buttons and the eraser end. Timelapse recording needs `ffmpeg`. If the window is blank or flickers on an NVIDIA card under Wayland, try the `Interface Renderer (WebKit)` setting in `Preferences` → `Performance`.
+The macOS build is not notarized. After moving it to Applications, run once:
 
-If your graphics card can't run the canvas, the app draws on the processor instead (CPU mode). If a broken graphics driver crashes it on startup, the next launch opens in CPU mode and tells you what doesn't work there. Still stuck? Hit `Copy Diagnostics` and post it in an issue or on Discord.
+```bash
+xattr -cr "/Applications/Ink Studio.app"
+```
 
-## What's in it
+<details>
+<summary>Platform notes</summary>
 
-**Brushes.** 50 built-in brushes, cleaned up in 2.0 so there are fewer near-duplicates. Brush Studio lets you tweak everything with a live scratchpad: pressure curves per brush, dual tips, ribbon brushes, tilt and twist. In the `Tip` tab you can pick a tip from the gallery, import a picture as a tip, or just box-select part of your canvas and turn it into one. Brushes save as `.inkb`, and Clip Studio `.sut` brushes import directly. Line art brushes that follow pen pressure start and end in a sharp point, and Brush Studio works with the eraser too.
+- **macOS:** Intel Macs are not supported. CPU mode and time-lapse of the whole window are not available.
+- **Linux:** Wayland and X11, 64-bit. Time-lapse needs `ffmpeg`. If the window is blank or flickers on NVIDIA under Wayland, change `Preferences` → `Performance` → `Interface Renderer (WebKit)`.
+- **Windows, portable:** settings, brushes and recovery files are kept in the `data` folder next to the program. To back up or move to another PC, close Ink Studio and copy the whole folder. To update, extract the new version over the old one.
+- **No supported GPU:** on Windows and Linux the canvas falls back to CPU mode.
+- **Bug reports:** attach the output of `Copy Diagnostics`.
 
-**Color that mixes like paint.** Blue and yellow give you green, not gray. This works in brushes, smudge, blur and gradients. Impasto adds actual relief to thick strokes. For picking colors there's a wheel, sliders, a 3D color sphere, color sets (`.cls` from Clip Studio works too), and a history of everything you've used. `Shift+Y` flips the canvas to grayscale to check values.
+</details>
 
-**Editing.** Selections, Lasso Fill and Lasso Erase, Liquify (current layer, selected layers or everything visible), Puppet Warp, Mesh and Cage transforms, retouch tools, vector layers, curves, levels, gradient maps and filters. Fill handles gaps in lineart and can paint whatever area you missed. Rotate and flip layers, merge visible into a new layer, crop to selection, and there's a canvas grid that never ends up in your exports. Images you drop or paste in open in Free Transform, with `Fit` and `Fill` buttons. You can save your own layer tint color pairs.
-
-**Comics.** Frame border folders, horizontal and vertical text, screentones, perspective rulers (1, 2 or 3 points) with brush snapping, symmetry ruler.
-
-**3D Studio.** A separate panel for lighting and figure study. There are four built-in Asaro heads and bodies, or you can drop in your own `.glb`, `.gltf` or `.obj`. Up to 8 lights, PBR / ink / B&W shading, and the result goes straight onto a layer or into References. There's also a poseable mannequin and basic shapes for blocking out perspective.
-
-**Animation.** Frame-by-frame timeline with onion skin. Drag cels around, stretch them to hold longer, split and duplicate them at the playhead, select several at once. Exports to GIF, APNG, WebM, MP4 or a PNG sequence.
-
-**Time-lapse.** Records while you draw. You can preview it in the app before exporting, pick the capture area (just the artwork, your view, or the whole window) and add a watermark.
-
-**Drawing together.** Start a room and send the code (`INK-XXXX-XXXXXX`) or an invite link. Everyone sees each other's strokes (while they're still being drawn) and cursors live, there's a chat, roles (host / editor / viewer), layer locking, and you can grab someone else's brush to try it out.
-
-**Making it your own.** Several themes (Ink Noir, Graphite Atelier, Obsidian OLED, Studio Neutral 18%, Warm Paper Light, Daylight Crisp) with fine-tuning for brightness, contrast, warmth and accent color, plus saving your own. Workspace presets in the style of Photoshop, Clip Studio and others, panels you can undock or split, a left-handed mirror layout, and Focus Mode on `Tab`. Every shortcut can be remapped, including toggling individual panels, and there's a visual keyboard map. Quick Access holds your favorite tools, brushes, panels and menu commands. `Ctrl+F` searches all commands. Touchscreens and gestures are supported.
-
-Languages: English, Simplified Chinese, Japanese, Spanish.
-
-## Screenshots
-
-| Warm Paper Light | Clip Studio layout |
-| :---: | :---: |
-| ![Warm Paper Light theme](./docs/images/02-light-theme.webp) | ![Clip Studio layout](./docs/images/05-clip-studio.webp) |
-
-| Focus Mode | Black and white manga page |
-| :---: | :---: |
-| ![Focus Mode](./docs/images/04-focus-mode.webp) | ![Manga page](./docs/images/08-manga-studio.webp) |
-
-| Brush Studio | Drawing together |
-| :---: | :---: |
-| ![Brush Studio with an impasto oil brush](./docs/images/06-brush-studio.webp) | ![Collaborative room with two people](./docs/images/09-collab.webp) |
-
-| Appearance Studio | 3D color sphere | 3D Studio |
-| :---: | :---: | :---: |
-| ![Appearance Studio](./docs/images/03-appearance-studio.webp) | ![3D color sphere](./docs/images/07-color-sphere.webp) | ![3D Studio with an Asaro head](./docs/images/10-3d-reference.webp) |
-
-**Animation timeline**
-
-![Animation timeline](./docs/images/11-animation.webp)
-
-## Files
+## Features
 
 | | |
 | --- | --- |
-| Opens | `.ink`, `.psd`, `.psb`, `.clip`, `.csp`, `.lip`, `.png`, `.jpg`, `.webp`, `.gif`, `.bmp`, `.svg` |
-| Saves | `.ink`, `.psd`, `.psb`, `.png`, `.jpg`, `.webp` |
-| Brushes | `.inkb` (import and export), `.sut` (import) |
-| Palettes | `.cls`, `.png` |
-| 3D models | `.glb`, `.gltf`, `.obj` |
-| Animation | `.gif`, `.apng`, `.webm`, `.mp4`, PNG sequence |
+| **Brushes** | 58 brushes, 3 erasers, Brush Studio, dual tips, custom tips from an image or the canvas |
+| **Color** | Pigment mixing, impasto, color wheel, 3D color sphere, color sets |
+| **Editing** | Vector and adjustment layers, filters with live preview, Liquify, Puppet Warp, Mesh and Cage transforms, gap-closing fill |
+| **Comics** | Multi-page projects, spreads, print guides, page numbers, panels, vertical text, screentones, perspective rulers |
+| **3D** | Poseable figures, hands and heads, face and body sliders, skeleton view, hand scanner for your camera, custom models, camera with perspective control, lighting studio |
+| **Animation** | Tracks, onion skin, motion keys, symbols, camera, sound, motion blur |
+| **Collaboration** | Shared canvas by room code, live strokes, chat, roles, layer locking |
+| **Clip Studio** | Import of brushes, fonts, `.clip` files and `.cmc` projects, saving raster layers back to `.clip` |
+| **Workspace** | Themes, layout presets, remappable shortcuts, Photoshop, Clip Studio and Krita key presets, time-lapse |
 
-`.ink` is the native format and keeps everything. PSD is the best choice if you need to move to another program.
+Interface languages: English, Simplified Chinese, Japanese, Spanish.
 
-## Building from source
+| | |
+| :---: | :---: |
+| ![Clip Studio layout](./docs/images/05-clip-studio.webp) | ![Manga page](./docs/images/08-manga-studio.webp) |
+| ![Brush Studio](./docs/images/06-brush-studio.webp) | ![Drawing together](./docs/images/09-collab.webp) |
 
-Starting with 2.0, the canvas and brushes are a native engine written in Rust on top of `wgpu` (DirectX 12 on Windows, Vulkan on Linux), and it lives in [`crates/ink-engine`](./crates/ink-engine). The interface is React + TypeScript running in Tauri v2.
+## File formats
 
-You'll need Windows 10/11 or Linux, [Node.js 22+](https://nodejs.org/), [Rust stable](https://www.rust-lang.org/tools/install) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+| | |
+| --- | --- |
+| Open | `.ink` `.psd` `.psb` `.clip` `.csp` `.lip` `.cmc` `.png` `.jpg` `.webp` `.gif` `.bmp` `.svg` |
+| Save | `.ink` `.psd` `.psb` `.clip` (raster layers of an opened file) `.png` `.jpg` `.webp` |
+| Comic export | `.png` `.jpg` `.cbz` `.pdf` |
+| Animation export | `.gif` `.apng` `.webm` `.mp4` `.mov` PNG sequence |
+| Brushes | `.inkb` `.sut` `.sutg` |
+| Palettes | `.cls` `.png` |
+| 3D models | `.glb` `.gltf` `.obj` `.fbx` |
+| Fonts | `.ttf` `.otf` `.ttc` `.otc` |
 
-```powershell
+## Building
+
+Rust engine on `wgpu` ([`crates/ink-engine`](./crates/ink-engine)), React and TypeScript interface, Tauri v2.
+
+Requires [Node.js 22+](https://nodejs.org/), [Rust stable](https://www.rust-lang.org/tools/install) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+On Windows the build also needs `dxcompiler.dll` 1.8.2505 or newer. It is taken from the Windows SDK. If yours is older, download a [DirectX Shader Compiler release](https://github.com/microsoft/DirectXShaderCompiler/releases) and set `INK_DXC_DIR` to its `bin\x64` folder.
+
+```bash
 npm install
-npm run tauri dev      # run in dev mode
-npm run tauri build    # build the installer or packages
+npm run tauri dev      # development
+npm run tauri build    # installers and packages
 ```
 
-On Ubuntu, this installs the system libraries:
+```bash
+npm test
+cargo test --workspace
+```
+
+<details>
+<summary>Ubuntu packages</summary>
 
 ```bash
 sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf pkg-config libssl-dev \
   libwayland-dev libxkbcommon-dev libvulkan-dev libxi-dev libxdo-dev libfuse2
 ```
 
-Tests:
-
-```powershell
-npm test
-cargo test --workspace
-```
+</details>
 
 ## License
 
-[GPL-3.0](./LICENSE). Copyright (c) 2026 Sora.
+[GPL-3.0](./LICENSE). Copyright (c) 2026 Sora. Network use is described in [PRIVACY.md](./PRIVACY.md), signing of the Windows files in the [code signing policy](./CODE_SIGNING.md).
 
-For what the app does and doesn't send over the network, see [PRIVACY.md](./PRIVACY.md).
+3D models:
+
+- Mannequin, hands and heads: [MakeHuman](https://github.com/makehumancommunity/makehuman) base mesh and targets, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- Skeleton: [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/desc.html), © The Database Center for Life Science licensed under [CC Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). Changes: simplified, reshaped to fit the mannequin and attached to its joints.
+
+Shader compiler (Windows):
+
+- [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) by Microsoft, [University of Illinois/NCSA Open Source License](https://github.com/microsoft/DirectXShaderCompiler/blob/main/LICENSE.TXT).
+
+Hand scanner:
+
+- [MediaPipe](https://github.com/google-ai-edge/mediapipe) and its Hand Landmarker model by Google, [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Changes: the usage reports to Google are removed. It finds the points of your hand in the camera picture, on your computer, and generates nothing. The license texts come with the app in `licenses/mediapipe`.

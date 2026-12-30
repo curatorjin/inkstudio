@@ -318,6 +318,51 @@ input[type="range"]:hover::-moz-range-thumb {
   transform: scale(1.18);
 }
 
+/* Figure sliders: a bigger handle, and a track filled from where the slider starts */
+input[type="range"].feature-slider {
+  --thumb: 14px;
+  --at: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--from) / 100);
+  --until: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--to) / 100);
+  --tick: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--origin) / 100);
+  height: 18px;
+  touch-action: pan-y;
+}
+
+input[type="range"].feature-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  background:
+    linear-gradient(to right, transparent calc(var(--tick) - 1px), var(--ui-text-muted) calc(var(--tick) - 1px) calc(var(--tick) + 1px), transparent calc(var(--tick) + 1px)),
+    linear-gradient(to right, transparent var(--at), var(--ui-accent) var(--at) var(--until), transparent var(--until)),
+    var(--ui-bg-control-active);
+}
+
+input[type="range"].feature-slider::-moz-range-track {
+  height: 6px;
+  background:
+    linear-gradient(to right, transparent var(--at), var(--ui-accent) var(--at) var(--until), transparent var(--until)),
+    var(--ui-bg-control-active);
+}
+
+input[type="range"].feature-slider::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: -4px;
+  border: 2px solid var(--ui-bg-elevated);
+  box-shadow: 0 0 0 1px var(--ui-accent);
+}
+
+input[type="range"].feature-slider::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  box-sizing: border-box;
+  border: 2px solid var(--ui-bg-elevated);
+  box-shadow: 0 0 0 1px var(--ui-accent);
+}
+
+input[type="range"].feature-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--ui-border-focus);
+}
+
 input[type="checkbox"] {
   accent-color: var(--ui-accent);
 }
@@ -379,6 +424,11 @@ input[type="checkbox"] {
 .ui-drafting-grid {
   background-image: radial-gradient(var(--ui-border-subtle) 1px, transparent 1px);
   background-size: 20px 20px;
+}
+
+/* zoom and not transform, so that the interface makes room for bigger icons */
+:root[data-icon-scale] svg:is(.lucide, .ui-old-icon, .ui-solid-icon, .ui-icon) {
+  zoom: var(--ui-icon-scale);
 }
 
 .ui-icon-stroke svg[stroke] {
@@ -750,6 +800,45 @@ input[type="checkbox"] {
   -webkit-backdrop-filter: none !important;
 }
 
+/* Areas the Easy Fill Brush is about to fill */
+@keyframes fill-area-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fill-area-wait {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.fill-area-preview {
+  animation: fill-area-in 90ms ease-out;
+}
+
+/* Still looking for the rest of the area, or painting it */
+.fill-area-preview[data-partial],
+.fill-area-preview[data-phase='filling'] {
+  animation:
+    fill-area-in 90ms ease-out,
+    fill-area-wait 900ms ease-in-out 250ms infinite;
+}
+
+.fill-area-preview[data-phase='done'] {
+  animation: none;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill-area-preview,
+  .fill-area-preview[data-partial],
+  .fill-area-preview[data-phase='filling'] {
+    animation: none;
+  }
+}
+
 /* Search Commands palette smooth entrance */
 @keyframes search-commands-backdrop-in {
   from {
@@ -784,5 +873,64 @@ input[type="checkbox"] {
   .search-commands-backdrop-enter,
   .search-commands-enter {
     animation: none !important;
+  }
+}
+
+/* Reading mode of a comic project */
+@keyframes reader-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.reader-root {
+  animation: reader-in 260ms ease-out;
+  transition: opacity 200ms ease-in;
+}
+
+.reader-closing {
+  opacity: 0;
+}
+
+.reader-desk {
+  background: radial-gradient(ellipse at 50% 42%, #3a3633 0%, #211f1d 55%, #131211 100%);
+}
+
+.reader-scroll {
+  scrollbar-width: none;
+}
+
+.reader-gutter-left {
+  background: linear-gradient(to left, rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.05) 3.5%, transparent 9%);
+}
+
+.reader-gutter-right {
+  background: linear-gradient(to right, rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.05) 3.5%, transparent 9%);
+}
+
+/* Shadow of a turning page on the page below it */
+.reader-cast-left {
+  background: linear-gradient(to left, rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.12));
+}
+
+.reader-cast-right {
+  background: linear-gradient(to right, rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.12));
+}
+
+.reader-paper-edge {
+  background: repeating-linear-gradient(to right, #e9e4da 0 1px, #b9b2a5 1px 2px);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.55);
+}
+
+::view-transition-group(reader-page),
+::view-transition-group(reader-bar) {
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(0.3, 0, 0.1, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-root {
+    animation: none;
+    transition: none;
   }
 }

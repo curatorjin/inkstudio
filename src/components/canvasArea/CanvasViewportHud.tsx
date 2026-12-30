@@ -5,6 +5,8 @@ import { StraightRulerOverlay } from '../StraightRulerOverlay';
 import { PerspectiveRulerOverlay } from '../PerspectiveRulerOverlay';
 import { SymmetryRulerOverlay } from '../SymmetryRulerOverlay';
 import { CanvasGridOverlay } from '../CanvasGridOverlay';
+import { CompositionGuidesOverlay } from '../CompositionGuidesOverlay';
+import { PrintGuidesOverlay } from '../PrintGuidesOverlay';
 import { CanvasTipCaptureOverlay } from '../CanvasTipCaptureOverlay';
 import { notifyOccludersDirty } from '../focus/focusHudUtils';
 
@@ -18,7 +20,7 @@ import {
   isCanvasOffscreen,
 } from '../../hooks/useCanvasNavigation';
 import { shortcutManager } from '../../utils/shortcutManager';
-import { CanvasDimensions } from '../../types/editor';
+import { CanvasDimensions, usesFillBrush } from '../../types/editor';
 import { CanvasAreaProps } from './types';
 import { QuickPalettePopover } from './QuickPalettePopover';
 import { useI18n } from '../../i18n';
@@ -592,8 +594,12 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
     layers,
     onAddAnimationCel,
     onAnimationCelAction,
+    onSymbolAction,
+    onCollectCels,
+    onAddCelTrack,
     onDeleteAnimationCel,
     onSelectCelLayer,
+    onRenameCelLayer,
     isExternalFileDropActive = false,
     externalFileDropKind,
   } = canvasProps;
@@ -617,6 +623,28 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
     <>
       {/* Non-destructive canvas grid guide (View > Grid) */}
       <CanvasGridOverlay
+        dimensions={dimensions}
+        livePan={livePan}
+        liveZoom={liveZoom}
+        liveRotation={liveRotation}
+        liveFlipX={liveFlipX}
+        liveFlipY={liveFlipY}
+        navigation={navigation}
+      />
+
+      {/* Non-destructive composition guide (View > Composition Guides) */}
+      <CompositionGuidesOverlay
+        dimensions={dimensions}
+        livePan={livePan}
+        liveZoom={liveZoom}
+        liveRotation={liveRotation}
+        liveFlipX={liveFlipX}
+        liveFlipY={liveFlipY}
+        navigation={navigation}
+      />
+
+      {/* Trim, bleed, inner frame and number of comic project pages */}
+      <PrintGuidesOverlay
         dimensions={dimensions}
         livePan={livePan}
         liveZoom={liveZoom}
@@ -898,19 +926,19 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
                   size: liveResizePreview
                     ? tool === 'liquify' ||
                       tool === 'retouch' ||
-                      (tool === 'fill' && fillSettings?.method === 'paint-unfilled')
+                      usesFillBrush(tool, fillSettings)
                       ? Math.round(liveResizePreview.size)
                       : liveResizePreview.size
                     : tool === 'liquify' && liquifySettings
                       ? liquifySettings.size
                       : tool === 'retouch' && retouchSettings
                         ? retouchSettings.size
-                        : tool === 'fill' && fillSettings?.method === 'paint-unfilled'
-                          ? Math.round(fillSettings.brushSize ?? 24)
+                        : usesFillBrush(tool, fillSettings)
+                          ? Math.round(fillSettings?.brushSize ?? 24)
                           : brushSettings.size,
                 })}
               </span>
-              {!(tool === 'fill' && fillSettings?.method === 'paint-unfilled') &&
+              {!usesFillBrush(tool, fillSettings) &&
                 tool !== 'liquify' && (
                   <>
                     <span className="text-ui-muted">·</span>
@@ -974,11 +1002,18 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
             timeline={animationTimeline}
             onChangeTimeline={onUpdateAnimationTimeline}
             layers={layers}
+            activeLayerId={canvasProps.activeLayerId ?? ''}
             dimensions={dimensions}
             onAddCel={onAddAnimationCel || (() => {})}
             onCelAction={onAnimationCelAction}
+            onSymbolAction={onSymbolAction}
+            onCollectCels={onCollectCels}
+            onAddCelTrack={onAddCelTrack}
             onDeleteCel={onDeleteAnimationCel || (() => {})}
             onSelectCelLayer={onSelectCelLayer}
+            onRenameCel={onRenameCelLayer}
+            viewportRef={viewportRef}
+            navigation={navigation}
           />
         </React.Suspense>
       )}
@@ -986,13 +1021,13 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
       {isExternalFileDropActive && (
         <div
           data-testid="canvas-file-drop-overlay"
-          className="pointer-events-none absolute inset-2 z-50 rounded-ui-md border-2 border-dashed border-ui-accent bg-ui-accent-subtle flex items-center justify-center"
+          className="pointer-events-none absolute inset-2 z-50 rounded-ui-md border-2 border-dashed border-ui-accent bg-ui-accent/14 flex items-center justify-center"
         >
           <div className="px-3.5 py-2 rounded-ui-md bg-ui-floating border border-ui-accent-border text-xs font-medium text-ui-primary shadow-ui-popover">
             {externalFileDropKind === '3d-model'
-              ? t('Drop 3D model (.glb, .gltf, .obj) to load')
+              ? t('Drop 3D model (.glb, .gltf, .obj, .fbx) to load')
               : externalFileDropKind === 'any-3d'
-                ? t('Drop 3D model (.glb, .gltf, .obj) or image')
+                ? t('Drop 3D model (.glb, .gltf, .obj, .fbx) or image')
                 : t('Drop image to import as layer')}
           </div>
         </div>

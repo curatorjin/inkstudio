@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Crop, X } from 'lucide-react';
+import { Crop, X } from '../icons';
 import { CanvasNavigationHandle } from '../hooks/useCanvasNavigation';
 import { CanvasDimensions } from '../types/editor';
 import { getCanvasToViewportMatrix } from '../utils/canvasUtils';

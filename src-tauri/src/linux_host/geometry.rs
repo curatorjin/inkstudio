@@ -34,6 +34,19 @@ pub fn sanitize_scale(scale: i32) -> i32 {
     scale.max(1)
 }
 
+/// Pixels per logical unit of a web view snapshot, from its real pixel width and the web view's
+/// logical width. WebKitGTK renders the snapshot in physical pixels but leaves the cairo device
+/// scale at 1, so the surface's own scale cannot be trusted. Rounded, because a resize may land
+/// between the snapshot and this call. An unknown logical width falls back to `window_scale`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn snapshot_scale(snapshot_w_px: i32, view_w_logical: i32, window_scale: i32) -> i32 {
+    // GTK reports 1 for a widget that has no allocation yet.
+    if snapshot_w_px <= 0 || view_w_logical <= 1 {
+        return sanitize_scale(window_scale);
+    }
+    sanitize_scale((f64::from(snapshot_w_px) / f64::from(view_w_logical)).round() as i32)
+}
+
 /// Logical rect covering a physical-pixel rect at integer `scale` (origin rounded down, far
 /// edge rounded up, so the logical rect always covers every physical pixel).
 pub fn physical_to_logical(x_px: i64, y_px: i64, w_px: i64, h_px: i64, scale: i32) -> LogicalRect {
@@ -237,6 +250,19 @@ mod tests {
         assert_eq!(physical_to_logical(-3, -1, 4, 2, 2), LogicalRect { x: -2, y: -1, width: 3, height: 2 });
         // Invalid scale behaves like 1.
         assert_eq!(physical_to_logical(4, 4, 4, 4, 0), LogicalRect { x: 4, y: 4, width: 4, height: 4 });
+    }
+
+    #[test]
+    fn snapshot_scale_comes_from_real_pixels() {
+        assert_eq!(snapshot_scale(1920, 1920, 1), 1);
+        assert_eq!(snapshot_scale(3840, 1920, 2), 2);
+        // A snapshot taken at 1x on a 2x monitor stays 1x.
+        assert_eq!(snapshot_scale(1920, 1920, 2), 1);
+        // The window was resized a little in between.
+        assert_eq!(snapshot_scale(3840, 1900, 2), 2);
+        // Unknown view size: the window's scale.
+        assert_eq!(snapshot_scale(3840, 0, 2), 2);
+        assert_eq!(snapshot_scale(3840, 1, 0), 1);
     }
 
     #[test]

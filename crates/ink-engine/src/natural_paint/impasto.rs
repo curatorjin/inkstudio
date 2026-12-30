@@ -12,6 +12,7 @@
 //! - On stroke finish (`commit_to_layer`), writes updated tiles straight into `GpuTilePool`
 //!   and produces `(color_tiles, impasto_height_tiles)` for CoW `SparseLayerGrid` + Undo/Redo.
 
+use crate::gpu_texture::EngineTextures;
 use crate::compositor::layer_tree::{
     build_layer_tree, folder_is_true_pass_through, group_tree_nodes_for_compositing,
     layer_has_active_mask, LayerTreeNode,
@@ -380,7 +381,7 @@ impl NaturalPaintTilePools {
             Self::create_rgba16f_scratch_sized(device, "ink-np-cmix-cov-scratch-dummy", 1);
         let (dummy_rgba16f_array_tex, dummy_rgba16f_array_view) =
             Self::create_dummy_rgba16f_array(device, "ink-np-dummy-rgba16f-array");
-        let dummy_rgba16f_2d_tex = device.create_texture(&wgpu::TextureDescriptor {
+        let dummy_rgba16f_2d_tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-np-dummy-rgba16f-2d"),
             size: wgpu::Extent3d {
                 width: 1,
@@ -397,7 +398,7 @@ impl NaturalPaintTilePools {
         let dummy_rgba16f_2d_view =
             dummy_rgba16f_2d_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let height_scratch_r32f_tex = device.create_texture(&wgpu::TextureDescriptor {
+        let height_scratch_r32f_tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some("ink-np-height-scratch-r32f"),
             size: wgpu::Extent3d {
                 width: TILE_SIZE as u32,
@@ -627,7 +628,7 @@ impl NaturalPaintTilePools {
         label: &str,
         dim: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        let t = device.create_texture(&wgpu::TextureDescriptor {
+        let t = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
                 width: dim,
@@ -652,7 +653,7 @@ impl NaturalPaintTilePools {
         device: &wgpu::Device,
         label: &str,
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
+        let tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
                 width: 1,
@@ -748,7 +749,7 @@ impl NaturalPaintTilePools {
         label: &str,
         dim: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
-        let t = device.create_texture(&wgpu::TextureDescriptor {
+        let t = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
                 width: dim,
@@ -875,7 +876,7 @@ impl NaturalPaintTilePools {
         label: &str,
         capacity: u32,
     ) -> (wgpu::Texture, wgpu::TextureView, Vec<wgpu::TextureView>) {
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
+        let tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
                 width: TILE_SIZE as u32,
@@ -914,7 +915,7 @@ impl NaturalPaintTilePools {
         label: &str,
         capacity: u32,
     ) -> (wgpu::Texture, wgpu::TextureView, Vec<wgpu::TextureView>) {
-        let tex = device.create_texture(&wgpu::TextureDescriptor {
+        let tex = device.create_engine_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
                 width: TILE_SIZE as u32,
@@ -1017,6 +1018,7 @@ impl NaturalPaintTilePools {
         device: &wgpu::Device,
         r32_to_r16_bgl: &wgpu::BindGroupLayout,
     ) -> wgpu::RenderPipeline {
+        let _stall = crate::shader_stall::compiling("r32_to_r16_pipe");
         let r32_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ink-np-r32-to-r16-wgsl"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(R32F_TO_R16F_BLIT_WGSL)),
@@ -1057,6 +1059,7 @@ impl NaturalPaintTilePools {
         device: &wgpu::Device,
         ground_bgl: &wgpu::BindGroupLayout,
     ) -> wgpu::ComputePipeline {
+        let _stall = crate::shader_stall::compiling("ground_pipe");
         let ground_wgsl = build_ground_composite_wgsl();
         let ground_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ink-np-ground-wgsl"),
@@ -1081,6 +1084,7 @@ impl NaturalPaintTilePools {
         device: &wgpu::Device,
         pack_bgl: &wgpu::BindGroupLayout,
     ) -> wgpu::ComputePipeline {
+        let _stall = crate::shader_stall::compiling("pack_pipe");
         let pack_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ink-np-pack-rgba8-wgsl"),
             source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(NP_PACK_RGBA8_WGSL)),

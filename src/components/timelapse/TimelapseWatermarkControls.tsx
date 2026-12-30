@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Image as ImageIcon, Trash2, Type, Upload } from 'lucide-react';
+import { Image as ImageIcon, Trash2, Type, Upload } from '../../icons';
 import {
   prepareWatermarkImageDataUrl,
   TimelapseWatermarkConfig,

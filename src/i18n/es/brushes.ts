@@ -19,6 +19,7 @@ export const ES_BRUSHES: TranslationDictionary = {
   'renderMode::stamp': 'Sello',
   'renderMode::bristle-ribbon': 'Cinta de cerda',
   'renderMode::bristle-hybrid': 'Cerda híbrida',
+  'renderMode::oil-stamp': 'Sello al óleo',
 
   'bristleProfile::round': 'Redondo',
   'bristleProfile::flat': 'Plano',
@@ -34,9 +35,11 @@ export const ES_BRUSHES: TranslationDictionary = {
   'grainMap::Flow': 'Sigue el trazo',
   'textureMode::Compare': 'Densidad comparada',
   'textureMode::Height': 'Altura',
+  'textureMode::Height (Linear)': 'Altura (lineal)',
   'textureMode::Outline': 'Contorno',
   'dualBlend::Lin Burn': 'Subexponer lineal',
   'dualBlend::Col Burn': 'Subexponer color',
+  'dualBlend::Col Burn (Solid)': 'Subexp. color (sólido)',
 
   'mixingMode::Blend': 'Mezcla',
   'mixingMode::Running': 'Arrastre de color',
@@ -84,6 +87,7 @@ export const ES_BRUSHES: TranslationDictionary = {
   'tool::eraser': 'Borrador',
   'tool::decoration': 'Decoración',
   'tool::eyedropper': 'Cuentagotas',
+  'tool::pipette': 'Cuentagotas',
   'tool::hand': 'Mano',
   'tool::zoom': 'Zoom',
   'tool::rotate': 'Rotar',
@@ -128,11 +132,11 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Imported / Custom': 'Importados y personalizados',
   Favorites: 'Favoritos',
   Eraser: 'Borrador',
-  'Standard Eraser Tool': 'Herramienta borrador estándar',
 
   // Badges
   'brushBadge::Sketch': 'Boceto',
   Oil: 'Óleo',
+  Thick: 'Espeso',
   Dry: 'Seco',
   Acrylic: 'Acrílico',
   Knife: 'Cuchillo',
@@ -228,7 +232,6 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Chiseled Multi-Tuft Hog-Bristle Filbert — Bold Impasto Ridges & Rich Directional Color Drag':
     'Filbert de cerda de jabalí biselado con varias motas: crestas de empaste audaces y rico arrastre direccional del color',
 
-  'Dry Bristle Rake': 'Rastrillo de cerda seca',
   'Separated Organic Bristle Clusters — Expressive Dry Highlights, Cheek Scratches, Hair & Fabric Tooth':
     'Grupos de cerda orgánica separados: luces secas expresivas, rayones en mejillas, pelo y diente de tela',
 
@@ -307,13 +310,56 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Translucent Watercolor Glaze with Wet Edge Rim & Pigment Settling into Cold-Press Valleys':
     'Veladura de acuarela translúcida con borde húmedo y pigmento que se asienta en los valles del prensado en frío',
 
-  'Dry Bristle Blender': 'Mezclador de cerda seca',
-  'Zero-Load Physical Fan Bristle Blender — Pulls & Harmonizes Paint with Relief Grooves Intact':
-    'Mezclador físico de cerda en abanico sin carga: arrastra y armoniza la pintura conservando los surcos del relieve',
-
   'Soft Oil Pastel': 'Pastel al óleo blando',
   'Creamy Oil Pastel with Broad Stylus Tilt Shading & Crisp Coverage Across Rough Paper Peaks':
     'Pastel al óleo cremoso con sombreado amplio al inclinar y cobertura nítida sobre las crestas del papel rugoso',
+
+  // ===========================================================================
+  // 3a. Everyday Brushes & Erasers (11 Presets)
+  // ===========================================================================
+  'Maru Pen': 'Plumilla Maru',
+  'Extra-Fine Round Nib — Hairline Strokes for Hair, Eyelashes & Hatching':
+    'Plumilla redonda extrafina: trazos finísimos para pelo, pestañas y tramas',
+
+  'Monoline Fineliner': 'Rotulador fino de línea uniforme',
+  'Constant-Width Technical Liner — Panel Frames, Backgrounds & Mechanical Drawing':
+    'Rotulador técnico de grosor constante: viñetas, fondos y dibujo mecánico',
+
+  'Fude Brush Pen': 'Rotulador pincel Fude',
+  'Flexible Japanese Brush Pen — Dramatic Thick-to-Thin Lines With a Dry, Streaky Tail':
+    'Rotulador pincel japonés flexible: gran contraste de grosor y final seco y estriado',
+
+  'Soft Airbrush': 'Aerógrafo suave',
+  'Smooth Airbrush — Gradual Buildup for Shadows, Glow & Gradients':
+    'Aerógrafo uniforme: acumulación gradual para sombras, brillos y degradados',
+
+  'Hard Round': 'Redondo duro',
+  'Crisp Round Brush — Pressure Controls Size':
+    'Pincel redondo nítido: la presión controla el tamaño',
+
+  'Soft Round': 'Redondo suave',
+  'Soft-Edged Round Brush — Pressure Controls Opacity':
+    'Pincel redondo de borde suave: la presión controla la opacidad',
+
+  'Flat Color / Cel Shading': 'Color plano / Cel shading',
+  'Even, Fully Opaque Color — Base Fills & Crisp Anime Shadows':
+    'Color uniforme y totalmente opaco: rellenos base y sombras nítidas de anime',
+
+  'Simple Blender': 'Mezclador simple',
+  'Clean Round Blender — Smooths Colors Together With No Texture & No Added Paint':
+    'Mezclador redondo limpio: funde los colores sin textura ni pintura añadida',
+
+  'Hard Eraser': 'Borrador duro',
+  'Crisp-Edged Eraser — Clean, Complete Removal':
+    'Borrador de borde nítido: borrado limpio y completo',
+
+  'Soft Eraser': 'Borrador suave',
+  'Feathered Eraser — Fades Edges & Shading, Pressure Controls Strength':
+    'Borrador difuminado: desvanece bordes y sombras, la presión controla la fuerza',
+
+  'Kneaded Eraser': 'Goma moldeable',
+  'Putty Eraser — Lifts Pencil Little by Little, Lighter With Every Pass':
+    'Goma maleable: levanta el lápiz poco a poco, más claro con cada pasada',
 
   // ===========================================================================
   // 3b. Pro & Blender Expanded Built-in Preset Brushes (28 New Presets)
@@ -426,7 +472,6 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Broken-Color Old Master Canvas Scumble — Mottled Stone Wash & Painterly Ground Patina':
     'Frotado seco de maestro antiguo con color quebrado: aguada de piedra moteada y pátina de fondo pictórica',
 
-  'Gilded Trowel Knife': 'Espátula de paleta dorada',
   'Pointed Diamond Trowel Blade — Crisp Metallic Impasto Scrapes & Sculptural Specular Flecks':
     'Hoja de paleta en punta de diamante: raspados de empaste metálico nítidos y motas especulares esculpidas',
 
@@ -521,42 +566,12 @@ export const ES_BRUSHES: TranslationDictionary = {
     'Mopa sfumato de pelo de cabra en abanico: funde bordes duros en piel clásica continua y brillo atmosférico',
 
   'Sculptural Impasto Oil': 'Óleo de empaste escultórico',
-  'Creamy Alla-Prima Oil Impasto — Tactile 3D Bristle Ridges, Matte-Satin Sheen & Portrait Linen Tooth':
-    'Empaste al óleo alla prima cremoso: crestas de cerda táctiles en 3D, brillo mate satinado y diente del lino de retrato',
-
-  'Buttery Portrait Oil Filbert — Velvety Wet-Into-Wet Temperature Shifts & Soft Satin Bristle Flow':
-    'Filbert al óleo para retrato mantecoso: cambios de temperatura húmedo sobre húmedo aterciopelados y flujo de cerda satinado suave',
-
-  'Stiff Separated Bristles — Crisp Parallel Tracks, Paint Exhaustion & Classical Linen Breakup':
-    'Cerdas rígidas separadas: pistas paralelas nítidas, agotamiento de pintura y quiebre del lino clásico',
-
-  'Opaque Springy Flat Bristle Acrylic — Crisp Planar Edges, Low-Glare Satin Relief & Primed Panel Tooth':
-    'Acrílico opaco de cerda plana con rebote: bordes planos nítidos, relieve satinado de bajo brillo y diente del panel imprimado',
-
-  'Broken Palette Knife': 'Espátula de paleta quebrada',
-  'Sharp-Edged Painting Knife — Clean Impasto Ridges, Painterly Edge Break & Tactile Satin Scrape':
-    'Espátula de pintura de filo agudo: crestas de empaste limpias, quiebre pictórico del borde y raspado satinado táctil',
-
-  'Smooth Matte Opaque Gouache — Gentle Wet Reactivation & Velvety Primed Panel Finish':
-    'Gouache opaco mate y suave: reactivación húmeda delicada y acabado aterciopelado sobre panel imprimado',
 
   'Granulating Watercolor Bloom': 'Floración de acuarela granulada',
-  'Translucent Watercolor Bloom — Delicate Wet-Edge Rim & Organic Pigment Settling into Cold-Press Valleys':
-    'Floración de acuarela translúcida: borde húmedo delicado y asentamiento orgánico del pigmento en los valles del prensado en frío',
 
   'Woven-Canvas Oil Pastel': 'Pastel al óleo sobre lienzo',
   'Creamy Artist Oil Pastel — Rich Toothy Drag Across Woven Portrait Linen with Broad Tilt Shading':
     'Pastel al óleo cremoso de artista: arrastre rico con diente sobre el lino de retrato tejido y sombreado amplio al inclinar',
-
-  'Alla-Prima Hog Flat': 'Plano de jabalí alla prima',
-  'Broad Chiseled Alla-Prima Hog Flat — Bold Matte-Satin Oil Planes & Tactile Canvas Weave':
-    'Plano de jabalí ancho y biselado alla prima: planos al óleo mates satinados audaces y tejido de lienzo táctil',
-
-  'Velvety Zero-Gloss Casein Illustration Paint — Opaque Creamy Coverage & Primed Panel Scumble':
-    'Pintura de caseína para ilustración aterciopelada y sin brillo: cobertura opaca cremosa y frotado seco sobre panel imprimado',
-
-  'Pointed Diamond Trowel Blade — Sculptural Impasto Ridges & Tasteful Satin Highlight Scrapes':
-    'Hoja de paleta en punta de diamante: crestas de empaste escultóricas y raspados de brillo satinado de buen gusto',
 
   'Organic Sponge Stipple': 'Punteado de esponja natural',
   'Porous Natural Sea-Sponge Stipple — Organic Foliage, Skin Texture, Mottled Washes & Patina':
@@ -669,14 +684,9 @@ export const ES_BRUSHES: TranslationDictionary = {
     'Plano de jabalí ancho y biselado alla prima: planos al óleo tridimensionales audaces con crestas de pintura nítidas',
 
   'Splayed Bristle Fan': 'Abanico de cerda abierta',
-  'Wide Splayed Physical Fan Brush — Organic Foliage, Pine Needles, Grass & Expressive Hair Sweeps':
-    'Pincel abanico físico ancho: follaje orgánico, acículas de pino, hierba y barridos de pelo expresivos',
 
   'Sumi Ink Wash': 'Aguada de tinta sumi',
-  'Fluid East Asian Sumi Bristle — Rich Wet-Edge Paper Bloom with Dry Flying-White Exhaustion':
-    'Cerda sumi oriental fluida: floración rica de borde húmedo con agotamiento de blanco volado en seco',
 
-  'Matte Casein & Tempera': 'Caseína y témpera mate',
   'Velvety Zero-Gloss Casein Illustration Paint — Opaque Creamy Coverage & Dry Gesso Scumble':
     'Pintura de caseína para ilustración aterciopelada y sin brillo: cobertura opaca cremosa y frotado seco de yeso',
 
@@ -912,15 +922,14 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Sub Tool Shortcut': 'Atajo de subherramienta',
   'Sub Tool options for {name} (move group, shortcut, export)':
     'Opciones de subherramienta para {name} (mover de grupo, atajo, exportar)',
-  '+ Group': '+ Grupo',
   '+ Add Sub Tools': '+ Añadir subherramientas',
   '+ Create New Group': '+ Crear grupo nuevo',
   'New Group': 'Grupo nuevo',
   'New Group with Brush...': 'Grupo nuevo con pincel...',
   'Custom Group {n}': 'Grupo personalizado {n}',
   'Create Custom Sub Tool Group': 'Crear grupo de subherramientas personalizado',
-  'Create Custom Sub Tool Group (click or drag any brush here)':
-    'Crear grupo de subherramientas personalizado (haz clic o arrastra un pincel aquí)',
+  'Create Custom Sub Tool Group (click or Ctrl+drag any brush here)':
+    'Crear grupo de subherramientas personalizado (haz clic o arrastra un pincel aquí con Ctrl)',
   'Created Sub Tool group "{name}"': 'Se creó el grupo de subherramientas “{name}”',
   'Created "{group}" with "{brush}"': 'Se creó “{group}” con “{brush}”',
   'Rename Group': 'Renombrar grupo',
@@ -934,6 +943,22 @@ export const ES_BRUSHES: TranslationDictionary = {
     'Su 1 subherramienta volverá sin riesgo a su sección original.',
   'Its {count} sub tools will safely return to their default sections.':
     'Sus {count} subherramientas volverán sin riesgo a sus secciones originales.',
+  'Delete Group and Brushes':
+    'Eliminar grupo y pinceles',
+  'Delete group "{name}" together with its brushes ({count})?':
+    '¿Eliminar el grupo “{name}” junto con sus pinceles ({count})?',
+  'This permanently removes the brushes from your library and cannot be undone. Default brushes return to their sections.':
+    'Los pinceles se quitarán de forma permanente de la biblioteca y no se podrá deshacer. Los pinceles predeterminados vuelven a sus secciones.',
+  'Its brushes are kept, and imported ones move to "Imported". To remove them too, use "Delete Group and Brushes".':
+    'Sus pinceles se conservan y los importados pasan a “Importados”. Para quitarlos también, usa “Eliminar grupo y pinceles”.',
+  'Delete All Imported Brushes':
+    'Eliminar todos los pinceles importados',
+  'Delete all brushes in "Imported" ({count})?':
+    '¿Eliminar todos los pinceles de “Importados” ({count})?',
+  'This permanently removes them from your library and cannot be undone. Brushes in other groups are not affected.':
+    'Se quitarán de forma permanente de la biblioteca y no se podrá deshacer. Los pinceles de otros grupos no se ven afectados.',
+  'Deleted brushes: {count}':
+    'Pinceles eliminados: {count}',
   'Cancel creating group': 'Cancelar la creación del grupo',
   'Group Shortcut': 'Atajo del grupo',
   'Group Tag Color': 'Color de etiqueta del grupo',
@@ -950,26 +975,26 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Returned "{name}" to default section': '“{name}” volvió a su sección original',
   'Add or manage brushes in "{name}"': 'Añadir o gestionar pinceles en “{name}”',
   'Assign brushes to “{name}”': 'Asignar pinceles a “{name}”',
-  'Drag any brush here or add sub tools':
-    'Arrastra un pincel aquí o añade subherramientas',
-  'Drag any brush here to add to {label}':
-    'Arrastra un pincel aquí para añadirlo a {label}',
+  'Ctrl+drag any brush here or add sub tools':
+    'Arrastra con Ctrl un pincel aquí o añade subherramientas',
+  'Ctrl+drag any brush here to add to {label}':
+    'Arrastra con Ctrl un pincel aquí para añadirlo a {label}',
   'Show all Sub Tool groups': 'Mostrar todos los grupos de subherramientas',
   'Show all Decoration sub tools': 'Mostrar todas las subherramientas de decoración',
-  '{label} sub tools — Drag any brush here to move it into {label}':
-    'Subherramientas de {label}: arrastra un pincel aquí para moverlo a {label}',
-  '{label} decoration brushes — Drag any brush here to move it into {label}':
-    'Pinceles de decoración de {label}: arrastra un pincel aquí para moverlo a {label}',
-  'Imported & custom brushes — Drag any brush here to move it into Imported':
-    'Pinceles importados y personalizados: arrastra un pincel aquí para moverlo a Importados',
+  '{label} sub tools{shortcut} — Ctrl+drag any brush here to move it into {label}, right-click to set a shortcut':
+    'Subherramientas de {label}{shortcut}: arrastra con Ctrl un pincel aquí para moverlo a {label}, o haz clic derecho para definir un atajo',
+  '{label} decoration brushes — Ctrl+drag any brush here to move it into {label}':
+    'Pinceles de decoración de {label}: arrastra con Ctrl un pincel aquí para moverlo a {label}',
+  'Imported & custom brushes — Ctrl+drag any brush here to move it into Imported':
+    'Pinceles importados y personalizados: arrastra con Ctrl un pincel aquí para moverlo a Importados',
   '{name} (double-click to rename, right-click for options)':
     '{name} (doble clic para renombrar, clic derecho para opciones)',
-  '{name}{shortcut} — Drag brushes here or right-click for options':
-    '{name}{shortcut}: arrastra pinceles aquí o haz clic derecho para opciones',
-  '{name} — {desc}{shortcut} · Drag to move or reorder':
-    '{name}: {desc}{shortcut} · Arrastra para mover o reordenar',
-  '{name}{shortcut} · Drag to move or reorder':
-    '{name}{shortcut} · Arrastra para mover o reordenar',
+  '{name}{shortcut} — Ctrl+drag brushes here or right-click for options':
+    '{name}{shortcut}: arrastra con Ctrl pinceles aquí o haz clic derecho para opciones',
+  '{name} — {desc}{shortcut} · Ctrl+drag to move or reorder':
+    '{name}: {desc}{shortcut} · Ctrl+arrastrar para mover o reordenar',
+  '{name}{shortcut} · Ctrl+drag to move or reorder':
+    '{name}{shortcut} · Ctrl+arrastrar para mover o reordenar',
   'Reorder (before)': 'Reordenar (antes)',
   'Reorder (after)': 'Reordenar (después)',
   '{badge} brush': 'Pincel {badge}',
@@ -990,14 +1015,25 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Reset brush to default': 'Restablecer el pincel a los valores predeterminados',
   'Brush reset to default': 'Pincel restablecido a los valores predeterminados',
   'Delete Brush': 'Eliminar pincel',
-  'Delete brush': 'Eliminar pincel',
   'Are you sure you want to delete this brush?': '¿Seguro que quieres eliminar este pincel?',
   'This permanently removes the brush from your library and cannot be undone.':
     'El pincel se quitará de forma permanente de la biblioteca y no se podrá deshacer.',
+  'Delete Selected Brushes': 'Eliminar pinceles seleccionados',
+  'Delete the selected brushes ({count})?': '¿Eliminar los pinceles seleccionados ({count})?',
+  'Your own and imported brushes ({count}) are removed permanently. This cannot be undone.':
+    'Los pinceles propios e importados ({count}) se eliminan de forma permanente. No se puede deshacer.',
+  'Selected: {count}': 'Seleccionados: {count}',
+  'Cancel Brush Selection (Esc)': 'Cancelar la selección de pinceles (Esc)',
+  'Select Several Brushes': 'Seleccionar varios pinceles',
+  'Ctrl+click or Shift+click brushes to select several':
+    'Ctrl+clic o Mayús+clic en los pinceles para seleccionar varios',
+  "Don't ask again until Ink Studio is restarted": 'No volver a preguntar hasta reiniciar Ink Studio',
+  'Never ask again (can be turned back on in Settings)':
+    'No volver a preguntar nunca (se puede reactivar en Ajustes)',
   'Import Brush': 'Importar pincel',
   'Import Brush...': 'Importar pincel...',
-  'Import Brush (.inkb, .sut, .abr)': 'Importar pincel (.inkb, .sut, .abr)',
-  'Drop .inkb / .sut / .abr': 'Suelta un .inkb / .sut / .abr',
+  'Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)': 'Importar pincel (.inkb, .sut, .sutg, .mokobrushes, .abr)',
+  'Drop .inkb / .sut / .sutg / .mokobrushes / .abr': 'Suelta un .inkb / .sut / .sutg / .mokobrushes / .abr',
   'Importing...': 'Importando...',
   'Import failed': 'Error de importación',
   'Brush Import Failed': 'Error al importar el pincel',
@@ -1006,6 +1042,11 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Imported custom brush': 'Pincel personalizado importado',
   'Imported "{name}"': 'Se importó “{name}”',
   'Imported brush "{name}"': 'Pincel "{name}" importado',
+  'This is not a Moko brush file.': 'No es un archivo de pinceles de Moko.',
+  'No brushes were found in this file.': 'No se encontraron pinceles en este archivo.',
+  'Imported {count} brushes into "{group}"': '{count} pinceles importados en "{group}"',
+  'Imported {count} brushes into "{group}" ({skipped} other tools skipped)':
+    '{count} pinceles importados en "{group}" (se omitieron {skipped} herramientas de otro tipo)',
   'Imported "{name}" into "{group}"': 'Se importó “{name}” en “{group}”',
   'Imported "{name}" (Notice: {notice})': 'Se importó «{name}» (aviso: {notice})',
   'Imported "{name}" with {count} CSP import notices':
@@ -1019,7 +1060,6 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Export .inkb': 'Exportar .inkb',
   'Export Brush (.inkb)': 'Exportar pincel (.inkb)',
   'Export Active Brush (.inkb)': 'Exportar el pincel activo (.inkb)',
-  'Export {name} (.inkb)': 'Exportar {name} (.inkb)',
   'Exported {fileName}': 'Se exportó {fileName}',
   'Export failed': 'Error de exportación',
   'Brush Export Failed': 'Error al exportar el pincel',
@@ -1222,6 +1262,7 @@ export const ES_BRUSHES: TranslationDictionary = {
   Stamp: 'Sello',
   'Bristle Ribbon': 'Cinta de cerda',
   'Bristle Hybrid': 'Cerda híbrida',
+  'Oil Stamp': 'Sello al óleo',
   'Primary Tip Shape': 'Forma de la punta principal',
   'Upload Tip': 'Cargar punta',
   'Use Rake Tip': 'Usar punta de rastrillo',
@@ -1257,6 +1298,9 @@ export const ES_BRUSHES: TranslationDictionary = {
     'Gira la vista previa del cursor del pincel para seguir la dirección del trazo',
   'Rotate the brush cursor silhouette as you move to track brush direction':
     'Gira la silueta del cursor del pincel al moverte para seguir la dirección del trazo',
+  'Hide cursor': 'Ocultar el cursor',
+  'Show no cursor over the canvas with this brush. Useful on screen tablets':
+    'No muestra ningún cursor sobre el lienzo con este pincel. Útil en tabletas con pantalla',
   'Flip Horizontal': 'Voltear horizontalmente',
   'Flip Vertical': 'Voltear verticalmente',
   'Flip H': 'Voltear H',
@@ -1452,7 +1496,9 @@ export const ES_BRUSHES: TranslationDictionary = {
   Studio: 'Estudio',
   Stab: 'Estab',
   Stabilization: 'Estabilización',
-  'Stabilization & Stroke': 'Estabilización y trazo',
+  'Steadies the line while you draw. 0 turns it off, except in Pull-String mode (status bar).':
+    'Estabiliza la línea mientras dibujas. 0 la desactiva, salvo en el modo Cuerda tensa (barra de estado).',
+  Stroke: 'Trazo',
   'Brush Tip': 'Punta del pincel',
   'Texture & Spray': 'Textura y pulverización',
   'Dynamics & Jitter': 'Dinámica y vibración',
@@ -1535,22 +1581,30 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Brush over outlines and tight corners to fill only tiny enclosed unfilled pixels. Press [ / ] to resize, Esc to cancel.':
     'Pasa el pincel por los bordes de las líneas y las esquinas cerradas para rellenar solo los píxeles pequeños sin rellenar. Pulsa [ / ] para cambiar el tamaño y Esc para cancelar.',
 
+  // Easy Fill Brush
+  'Easy Fill Brush': 'Pincel de relleno fácil',
+  Hatching: 'Tramado',
+  'Ignore Hatching': 'Ignorar el tramado',
+  'Brush over lineart to fill every area the stroke crosses':
+    'Pasa el pincel sobre el lineart para rellenar todas las zonas que cruce el trazo',
+  'Hatching and texture lines up to this wide do not stop the fill. 0 turns it off':
+    'El tramado y las líneas de textura de hasta este ancho no detienen el relleno. 0 lo desactiva',
+  'Brush across the areas you want to fill. Each one is filled up to its outline when you release. Press [ / ] to resize, Esc to cancel.':
+    'Pasa el pincel por las zonas que quieras rellenar. Al soltar, cada una se rellena hasta su contorno. Pulsa [ / ] para cambiar el tamaño y Esc para cancelar.',
+
   // Selection Tools
   Rect: 'Rectángulo',
   Lasso: 'Lazo',
   Wand: 'Varita',
   Erase: 'Borrar',
+  'Selection Mode': 'Modo de selección',
+  'New selection': 'Nueva selección',
+  'Add to selection': 'Añadir a la selección',
+  'Subtract from selection': 'Restar de la selección',
+  'Intersect with selection': 'Intersecar con la selección',
   Contiguous: 'Contiguo',
   'Wand Refer Mode': 'Modo de referencia de la varita',
-  'Refer: All': 'Referir: todo',
-  'Refer: Active': 'Referir: capa activa',
   Ref: 'Ref',
-  'Expand +5px': 'Expandir +5 px',
-  'Expand 5px': 'Expandir 5 px',
-  'Expand Selection by 5px': 'Expandir la selección 5 px',
-  'Contract 5px': 'Contraer 5 px',
-  'Feather 5px': 'Difuminar 5 px',
-  'Feather Selection (5px)': 'Difuminar el borde de la selección (5 px)',
   'Cut Selection (Ctrl+X)': 'Cortar la selección (Ctrl+X)',
   'Copy Selection (Ctrl+C)': 'Copiar la selección (Ctrl+C)',
   'Paste to New Layer (Ctrl+V)': 'Pegar en una capa nueva (Ctrl+V)',
@@ -1558,7 +1612,6 @@ export const ES_BRUSHES: TranslationDictionary = {
     'Mover la selección a una capa nueva (Ctrl+Shift+J)',
   'Move to New Layer': 'Mover a una capa nueva',
   'Delete Selected Section (Del)': 'Borrar el contenido de la selección (Supr)',
-  'Delete Section': 'Eliminar la selección',
   'Delete Outside Selected Section': 'Borrar fuera de la selección',
   'Delete Outside': 'Eliminar lo de fuera',
   'Invert Selection': 'Invertir la selección',
@@ -1771,10 +1824,24 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Divide Method': 'Método de división',
   'Divide Frame Border (Same Folder)': 'Dividir el marco de viñeta (misma carpeta)',
   'Divide Frame Folder (2 Folders)': 'Dividir la carpeta de marcos (2 carpetas)',
+  'Hold Shift to keep the dividing line straight (15° steps).':
+    'Mantén Mayús para mantener recta la línea de división (pasos de 15°).',
   'Border Width': 'Ancho del borde',
   'Vert Gutter': 'Margen vertical',
   'Horiz Gutter': 'Margen horizontal',
   'Frame Background': 'Fondo de la viñeta',
+  'Move Panel Corner': 'Mover esquina de la viñeta',
+  'Move Panel Edge': 'Mover borde de la viñeta',
+  'Move Panel': 'Mover viñeta',
+  'Extend Panel': 'Ampliar viñeta',
+  'Change Panel Style': 'Cambiar estilo de la viñeta',
+  'Delete Panel': 'Eliminar viñeta',
+  'A frame folder needs at least one panel. Delete the folder instead.':
+    'Una carpeta de marco necesita al menos una viñeta. Elimina la carpeta en su lugar.',
+  'Border Color': 'Color del borde',
+  'Panel Fill': 'Relleno de la viñeta',
+  'Click a panel to select it. Drag its edges, corners or inside; click a yellow triangle to extend it to the next panel or the page edge.':
+    'Haz clic en una viñeta para seleccionarla. Arrastra sus bordes, esquinas o interior; haz clic en un triángulo amarillo para ampliarla hasta la siguiente viñeta o el borde de la página.',
   Empty: 'Sin elementos',
 
   Border: 'Borde',
@@ -1884,8 +1951,8 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Your custom brushes and groups will not be affected.':
     'Tus pinceles y grupos personalizados no se verán afectados.',
   'Restored default brushes': 'Pinceles predeterminados restaurados',
-  'No brushes available. Import (.inkb / .sut / .abr), click New, or restore default brushes.':
-    'No hay pinceles disponibles. Importa uno (.inkb / .sut / .abr), pulsa Nuevo o restaura los pinceles predeterminados.',
+  'No brushes available. Import (.inkb / .sut / .sutg / .mokobrushes / .abr), click New, or restore default brushes.':
+    'No hay pinceles disponibles. Importa uno (.inkb / .sut / .sutg / .mokobrushes / .abr), pulsa Nuevo o restaura los pinceles predeterminados.',
   // Liquify targets & Brush Studio tip library
   'Liquify Target Layers': 'Capas afectadas por Licuar',
   'Which layers Liquify warps': 'Qué capas deforma Licuar',
@@ -1903,6 +1970,9 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Dots': 'Puntos',
   'Sampled': 'Muestreada',
   'Delete tip {name}': 'Eliminar la punta {name}',
+  'Rename tip {name}': 'Cambiar el nombre de la punta {name}',
+  'selection::Expand': 'Expandir',
+  'selection::Contract': 'Contraer',
   'Import an image as a tip': 'Importar una imagen como punta',
   'Capture from Canvas': 'Capturar del lienzo',
   'Drag a box over your canvas and use it as the tip': 'Arrastra un recuadro sobre el lienzo y úsalo como punta',
@@ -1925,7 +1995,7 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Live': 'En vivo',
   'Show Sample S-Curve Stroke': 'Mostrar trazo de muestra en S',
   'New Brush': 'Pincel nuevo',
-  'No decoration brushes. Import (.inkb / .sut / .abr) or click New to add one.': 'No hay pinceles de decoración. Importa uno (.inkb / .sut / .abr) o haz clic en Nuevo para añadirlo.',
+  'No decoration brushes. Import (.inkb / .sut / .sutg / .mokobrushes / .abr) or click New to add one.': 'No hay pinceles de decoración. Importa uno (.inkb / .sut / .sutg / .mokobrushes / .abr) o haz clic en Nuevo para añadirlo.',
   'Stabilizer Presets & Pull-String Mode': 'Preajustes del estabilizador y modo de cuerda',
   'Pull': 'Cuerda',
   'Stabilizer Presets & Mode': 'Preajustes y modo del estabilizador',
@@ -1947,4 +2017,227 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Stabilizer Sketch': 'Boceto',
   'Stabilizer Ink': 'Entintado',
   'Stabilizer Precision': 'Precisión',
+
+  // Natural Paint, rebuilt set
+  'Loaded hog filbert: deep bristle grooves, streaky wet color and a dry linen tail':
+    'Filbert de cerda cargado: surcos profundos, color húmedo con vetas y final seco sobre el lino',
+  'Smooth Thick Paint': 'Pintura espesa suave',
+  'Buttery paint with a soft raised rim and gentle lumps instead of hard bristle lines':
+    'Pintura mantecosa con borde suave en relieve y ondulaciones leves en vez de líneas duras de cerda',
+  'Soft portrait filbert: picks up wet color as it goes and melts edges together':
+    'Filbert suave para retrato: recoge el color húmedo a su paso y funde los bordes',
+  'Hog Flat Edge': 'Plano de cerda con borde',
+  'Wide flat hog brush: thick paint rails on both edges, thin streaked paint in the middle':
+    'Pincel plano ancho de cerda: gruesos rieles de pintura en los bordes y un centro fino con vetas',
+  'Variable Rake': 'Rastrillo variable',
+  'Separate stiff tufts that draw parallel lines, wider or finer with pressure':
+    'Mechones rígidos separados que trazan líneas paralelas, más anchas o finas según la presión',
+  'Fan of fine hairs for grass, foliage, fur and soft broken texture':
+    'Abanico de pelos finos para hierba, follaje, pelaje y texturas suaves y rotas',
+  'Soft Sable Round': 'Redondo de marta suave',
+  'Pointed sable round for details: thin at a light touch, full and silky when pressed':
+    'Redondo de marta con punta para detalles: fino al rozar, lleno y sedoso al presionar',
+  'Opaque flat acrylic: clean color, crisp ridges, hardly mixes with what is below':
+    'Acrílico plano opaco: color limpio, crestas nítidas y casi sin mezclarse con lo de abajo',
+  'Steel blade: smooth slabs of paint, sharp ridges and broken scrapes over the weave':
+    'Hoja de acero: capas lisas de pintura, crestas afiladas y raspados rotos sobre la trama',
+  'Flat matte gouache with a soft dry edge and a faint brush mark':
+    'Gouache plano y mate con borde seco suave y una leve marca de pincel',
+  'Wet transparent wash: paint gathers at the rim and settles into the cold-press paper':
+    'Aguada húmeda y transparente: la pintura se acumula en el borde y se asienta en el papel prensado en frío',
+  'Soft ink brush: wet dark body that dries into flying-white streaks':
+    'Pincel de tinta suave: cuerpo húmedo y oscuro que se seca en vetas de blanco volado',
+  'Bristle Blender': 'Mezclador de cerdas',
+  'Clean dry bristles that drag wet colors into each other and leave fine brush marks':
+    'Cerdas limpias y secas que arrastran los colores húmedos entre sí y dejan finas marcas de pincel',
+  'Soft Mop Blender': 'Mezclador de mopa suave',
+  'Fluffy mop for smooth skin, sky and fog: melts edges and brush marks away':
+    'Mopa esponjosa para piel, cielo y niebla: funde bordes y marcas de pincel',
+  'Fan Blender': 'Mezclador de abanico',
+  'Light fan that feathers one color over another in thin hair strokes':
+    'Abanico ligero que difumina un color sobre otro con finos trazos de pelo',
+  'Finger Smudge': 'Difuminado con el dedo',
+  'Pushes paint like a fingertip: short soft pulls with a small rim of moved paint':
+    'Empuja la pintura como la yema del dedo: arrastres cortos y suaves con un pequeño borde de pintura',
+  'Knife Scraper': 'Raspador de espátula',
+  'Pulls wet paint in long marbled bands, like the side of a palette knife':
+    'Arrastra la pintura húmeda en largas bandas veteadas, como el canto de una espátula',
+  'Fine Hairs': 'Pelos finos',
+  'Paint Body': 'Cuerpo de pintura',
+  'Paint Streaks': 'Vetas de pintura',
+
+  // Brush pack (brushPack.ts)
+  'brushCategory::watercolor': 'Acuarela',
+  'brushCategory::texture': 'Textura',
+  'Marker': 'Rotulador',
+  'Nature': 'Naturaleza',
+  'Trim': 'Adorno',
+  'Jewelry': 'Joyería',
+  'Fabric': 'Tela',
+  'Magic': 'Magia',
+  'Romance': 'Romance',
+  'Weather': 'Clima',
+  'Party': 'Fiesta',
+  'Hard Square': 'Cuadrado duro',
+  'Plain square brush with a clean edge and pressure opacity, for blocking in, planes and buildings': 'Pincel cuadrado simple de borde limpio y opacidad por presión, para manchar, planos y edificios',
+  'Concept Chalk': 'Tiza de concepto',
+  'Square chalk for concept art: solid matte planes when pressed, dry grainy edges at a light touch': 'Tiza cuadrada para arte conceptual: planos mates y sólidos al presionar, bordes secos y granulados al rozar',
+  'Wide Concept Chalk': 'Tiza de concepto ancha',
+  'Broad side of the chalk, turns with the stroke: big rough shapes, skies, rocks and backgrounds': 'Lado ancho de la tiza, gira con el trazo: grandes formas toscas, cielos, rocas y fondos',
+  'Textured Round': 'Redondo con textura',
+  'Round brush with a rough edge and soft build-up: draws, shades and blends out with pressure alone': 'Pincel redondo de borde áspero que se acumula con suavidad: dibuja, sombrea y difumina solo con la presión',
+  'Oil Pastel': 'Pastel al óleo',
+  'Creamy pastel stick that drags the color below and leaves a waxy, slightly broken edge': 'Barra de pastel cremosa que arrastra el color de abajo y deja un borde ceroso algo roto',
+  'Soft creamy round that melts into the color below, for skin, petals and smooth form': 'Redondo suave y cremoso que se funde con el color de abajo, para piel, pétalos y formas lisas',
+  'Canvas Scumble': 'Frotado sobre lienzo',
+  'Dry oil rubbed over linen: broken color for old-master backgrounds, cloth and worn surfaces': 'Óleo seco frotado sobre lino: color roto para fondos clásicos, telas y superficies gastadas',
+  'Atmospheric Grain': 'Grano atmosférico',
+  'Soft dusty cloud of grain for skies, mist and painterly shading': 'Nube suave de grano para cielos, niebla y sombreado pictórico',
+  'Firm finger smudge that pulls paint a long way, for hair, mist and soft trails': 'Difuminado firme con el dedo que arrastra la pintura lejos, para pelo, niebla y estelas suaves',
+  'Watercolor': 'Acuarela',
+  'Colored Pencil': 'Lápiz de color',
+  'Ballpoint Pen': 'Bolígrafo',
+  'Wax Crayon': 'Crayón de cera',
+  'Graphite Shader': 'Sombreador de grafito',
+  'Painter\'s Round': 'Redondo del pintor',
+  'Anime Soft Shade': 'Sombra suave de anime',
+  'Mixes with the color below and keeps a clean edge, for skin and cloth in anime coloring': 'Se mezcla con el color de abajo y conserva un borde limpio, para piel y tela en estilo anime',
+  'Grain Airbrush': 'Aerógrafo con grano',
+  'Airbrush that fades into fine grain, for the popular noisy shading and gradients': 'Aerógrafo que se desvanece en grano fino, para sombras y degradados con ruido',
+  'Flyaway Hair': 'Pelos sueltos',
+  'Loose single hairs for highlights, lashes, whiskers and the outline of a hairstyle': 'Pelos sueltos para brillos, pestañas, bigotes y el contorno del peinado',
+  'Animal Fur': 'Pelaje animal',
+  'Brush Marker': 'Rotulador de pincel',
+  'Watercolor Round': 'Acuarela redonda',
+  'Wet-in-Wet Bloom': 'Flor húmedo sobre húmedo',
+  'Dry Watercolor': 'Acuarela seca',
+  'Little water on rough paper: sparkling broken strokes for water, bark and grass': 'Poca agua sobre papel rugoso: trazos rotos y brillantes para agua, corteza e hierba',
+  'Diluted Ink Wash': 'Aguada de tinta diluida',
+  'Halftone Dots': 'Puntos de semitono',
+  'Comic dots painted by hand: press harder for bigger dots, overlapping strokes always line up': 'Puntos de cómic pintados a mano: más presión da puntos más grandes y los trazos siempre encajan',
+  'Halftone Lines': 'Líneas de semitono',
+  'Slanted comic lines that get thicker with pressure': 'Líneas de cómic inclinadas que engordan con la presión',
+  'Auto Crosshatch': 'Trama cruzada automática',
+  'Natural Sponge': 'Esponja natural',
+  'Concrete & Grunge': 'Hormigón y desgaste',
+  'Canvas Rub': 'Frotado de lienzo',
+  'Rubs the weave of rough canvas into the picture': 'Lleva la trama de un lienzo áspero a la imagen',
+  'Surface Scratches': 'Arañazos',
+  'Stipple Dots': 'Punteado',
+  'Spray of round ink dots; press harder for more of them': 'Rocío de puntos de tinta redondos; más presión da más puntos',
+  'Ink Splatter': 'Salpicadura de tinta',
+  'Falling Leaves': 'Hojas al viento',
+  'Tree Foliage': 'Follaje de árbol',
+  'Pine Forest': 'Bosque de pinos',
+  'Meadow Flowers': 'Flores de pradera',
+  'Ivy Vine': 'Enredadera de hiedra',
+  'Soft Clouds': 'Nubes suaves',
+  'Anime Cumulus': 'Cúmulos de anime',
+  'Starry Sky': 'Cielo estrellado',
+  'Stitches': 'Puntadas',
+  'Metal Chain': 'Cadena de metal',
+  'String of Pearls': 'Collar de perlas',
+  'Twisted Rope': 'Cuerda trenzada',
+  'Zipper': 'Cremallera',
+  'Knitted Band': 'Banda de punto',
+  'Fishnet': 'Malla de red',
+  'Net for stockings, veils and fences; strokes join without seams': 'Red para medias, velos y vallas; los trazos se unen sin costuras',
+  'Sparkles': 'Destellos',
+  'Glow Light': 'Luz resplandeciente',
+  'Adds light: lamps, sun rays, neon and glowing eyes. Best over dark colors': 'Añade luz: lámparas, rayos de sol, neón y ojos brillantes. Mejor sobre colores oscuros',
+  'Sakura Petals': 'Pétalos de sakura',
+  'Hearts': 'Corazones',
+  'Bubbles': 'Burbujas',
+  'Bokeh Lights': 'Luces bokeh',
+  'Smoke & Steam': 'Humo y vapor',
+  'Fire Embers': 'Ascuas de fuego',
+  'Snowfall': 'Nevada',
+  'Soft snow, near and far flakes together': 'Nieve suave, con copos cercanos y lejanos a la vez',
+  'Snowflakes': 'Copos de nieve',
+  'Rain': 'Lluvia',
+  'Slanted rain streaks, light and heavy drops mixed': 'Trazos de lluvia inclinados, gotas ligeras y fuertes mezcladas',
+  'Feathers': 'Plumas',
+  'Confetti': 'Confeti',
+  'Waxy colored pencil: layers build up softly, firm pressure burnishes the paper': 'Lápiz de color ceroso: las capas se suman con suavidad y la presión firme pule el papel',
+  'Ballpoint: skips a little, gets darker with pressure and with every pass, for notebook sketches': 'Bolígrafo: falla un poco y se oscurece con la presión y con cada pasada, para bocetos de cuaderno',
+  'Greasy crayon that crumbles at the edge and leaves bare paper between the wax': 'Crayón graso que se desmorona en el borde y deja papel desnudo entre la cera',
+  'Side of a soft graphite stick: wide silvery tone for shadows and backgrounds': 'El lado de una barra de grafito blando: tono ancho y plateado para sombras y fondos',
+  'Willow Charcoal': 'Carboncillo de sauce',
+  'Broad side of a charcoal stick: velvety when pressed, dusty and broken when it barely touches': 'El lado ancho del carboncillo: aterciopelado al presionar, polvoriento y roto al rozar',
+  'The one brush for everything: solid when pressed, bristly and broken when it barely touches': 'Un pincel para todo: sólido al presionar, con cerdas y roto al apenas rozar',
+  'Block-In Flat': 'Plano para bloquear',
+  'Wide flat brush with torn ends, for big shapes, planes and cuts': 'Pincel plano ancho con puntas rasgadas, para formas grandes, planos y cortes',
+  'Rough Concept': 'Concepto áspero',
+  'Chunky broken paint: rocks, armor, clothes and rough forms in a few strokes': 'Pintura rota y gruesa: rocas, armaduras, ropa y formas toscas en pocos trazos',
+  'Dry Bristle Rake': 'Rastrillo de cerdas secas',
+  'Almost dry bristles that drag separate hairs of paint over the canvas, for texture and speed': 'Cerdas casi secas que arrastran pelos sueltos de pintura sobre el lienzo, para textura y velocidad',
+  'Torn Gouache': 'Gouache rasgado',
+  'Opaque matte paint whose edges tear open at a light touch, for bold graphic shapes': 'Pintura mate opaca cuyos bordes se abren con un toque ligero, para formas gráficas fuertes',
+  'Wet Oil Flat': 'Plano de óleo húmedo',
+  'Loaded flat brush that lifts and drags the paint below and leaves raised ridges of color': 'Pincel plano cargado que levanta y arrastra la pintura de abajo y deja crestas de color',
+  'Hair Lock': 'Mechón de pelo',
+  'A whole lock in one stroke: fine and thick strands that close to a point': 'Un mechón entero en un trazo: hebras finas y gruesas que acaban en punta',
+  'Thick layered fur that lies along the stroke; the sub color lights the tips of the hairs': 'Pelaje denso en capas que sigue el trazo; el color secundario ilumina las puntas',
+  'Scribble Shade': 'Sombra de garabatos',
+  'Loops of loose pen lines that pile up into tone, for sketchy shadows, curls and bushes': 'Bucles de líneas sueltas que se acumulan en tono, para sombras de boceto, rizos y arbustos',
+  'Alcohol marker with a flexible nib: translucent color that darkens where strokes overlap': 'Rotulador de alcohol de punta flexible: color translúcido que se oscurece al superponer trazos',
+  'Everyday watercolor brush: wandering edge, dark rim and paper grain, thin lines at a light touch': 'Pincel de acuarela para todo: borde irregular, contorno oscuro y grano de papel, líneas finas con poca presión',
+  'Big Sky Wash': 'Gran aguada de cielo',
+  'Wide granulating wash with drifting pigment, for skies and backgrounds': 'Aguada ancha y granulada con pigmento a la deriva, para cielos y fondos',
+  'Color dropped on wet paper: it branches, drifts and melts into its neighbors': 'Color sobre papel mojado: se ramifica, deriva y se funde con sus vecinos',
+  'Granulating Pigment': 'Pigmento granulado',
+  'Heavy pigment that settles in the paper with ragged edges: stone, storm, old walls': 'Pigmento pesado que se posa en el papel con bordes irregulares: piedra, tormenta, muros viejos',
+  'Ink thinned with water: ragged gray pools for shading line art and moody landscapes': 'Tinta diluida en agua: charcos grises irregulares para sombrear líneas y paisajes sombríos',
+  'Hand-drawn hatching in one stroke: light pressure draws one direction, more pressure crosses it': 'Trama a mano en un solo trazo: poca presión dibuja una dirección, más presión la cruza',
+  'Sea sponge with open pores: stone, moss, foliage and old walls': 'Esponja marina de poros abiertos: piedra, musgo, follaje y muros viejos',
+  'Chipped, flaking surface with dust, for walls, rust, armor and dirt': 'Superficie desconchada con polvo, para paredes, óxido, armaduras y suciedad',
+  'Hairline and deep scratches along the stroke, for metal, wood, leather and old film': 'Arañazos finos y profundos a lo largo del trazo, para metal, madera, cuero y película vieja',
+  'Ink flicked from a loaded brush: torn blots, flying drops and mist, for action, dirt and blood': 'Tinta sacudida de un pincel cargado: manchas rotas, gotas al vuelo y niebla, para acción, suciedad y sangre',
+  'Dense tufts with bent blades and seed heads, dark at the root and lit at the tips': 'Matas densas con hojas dobladas y espigas, oscuras en la raíz e iluminadas en las puntas',
+  'Four kinds of folded leaves with veins and spots, turned every way: branches, autumn, wind': 'Cuatro tipos de hojas dobladas con nervios y manchas, giradas en todas direcciones: ramas, otoño, viento',
+  'Hundreds of leaves on round clumps lit from above, for tree crowns, hedges and bushes': 'Cientos de hojas en grupos redondos iluminados desde arriba, para copas, setos y arbustos',
+  'Fern Fronds': 'Frondas de helecho',
+  'Arching fern fronds with toothed leaflets, for forest floors and jungle': 'Frondas de helecho arqueadas con foliolos dentados, para bosques y selvas',
+  'Fir trees with hanging boughs and single needles; press harder for taller trees': 'Abetos con ramas colgantes y agujas sueltas; más presión da árboles más altos',
+  'Daisies, cosmos and anemones with silky petals; the centers take the sub color': 'Margaritas, cosmos y anémonas de pétalos sedosos; los centros toman el color secundario',
+  'Rose Garland': 'Guirnalda de rosas',
+  'Full roses with wrapped petals and leaves, laid close together along the stroke': 'Rosas llenas con pétalos envueltos y hojas, muy juntas a lo largo del trazo',
+  'Endless climbing ivy in two layers that follows your line: walls, frames, columns': 'Hiedra trepadora sin fin en dos capas que sigue tu línea: paredes, marcos, columnas',
+  'Boulders': 'Rocas',
+  'Cut stones with lit faces, chipped ridges and cracks, for cliffs, rivers and ruins': 'Piedras talladas con caras iluminadas, aristas rotas y grietas, para acantilados, ríos y ruinas',
+  'Water Glints': 'Reflejos de agua',
+  'Flat ripples and glints of sun for seas, lakes and rivers': 'Ondas planas y reflejos de sol para mares, lagos y ríos',
+  'Torn wisps, haze and fog that build up slowly': 'Jirones, bruma y niebla que se acumulan poco a poco',
+  'Towering summer clouds with crisp tops: the main color is the light, the sub color the shade': 'Nubes de verano altas de cimas nítidas: el color principal es la luz, el secundario la sombra',
+  'Star clusters, faint dust and a few bright stars with rays, never in a visible pattern': 'Cúmulos de estrellas, polvo tenue y unas pocas brillantes con rayos, sin patrón visible',
+  'Floral Lace': 'Encaje floral',
+  'Corded flowers on a see-through net with a scalloped edge. Paint it in the color of the thread': 'Flores con cordón sobre una red transparente de borde ondulado. Píntalo del color del hilo',
+  'Ruffle': 'Volante',
+  'Gathered cloth with soft folds, a seam and a stitched hem, for skirts, cuffs and curtains': 'Tela fruncida con pliegues suaves, costura y dobladillo cosido, para faldas, puños y cortinas',
+  'Seam of twisted thread sunk into the cloth, for clothes, bags and leather': 'Costura de hilo retorcido hundida en la tela, para ropa, bolsos y cuero',
+  'Polished links that pass through each other; the sub color is the shine': 'Eslabones pulidos que pasan uno por otro; el color secundario es el brillo',
+  'Round pearls with reflected light and small beads between them': 'Perlas redondas con luz reflejada y cuentas pequeñas entre ellas',
+  'Rope of round strands with visible yarn, from thin cord to ship rope': 'Cuerda de cabos redondos con el hilo visible, de cordón fino a cuerda de barco',
+  'Hair Braid': 'Trenza de pelo',
+  'Plaited hair drawn strand by strand, with a band of shine on every lock': 'Pelo trenzado hebra por hebra, con una banda de brillo en cada mechón',
+  'Closed metal zipper on woven tape with a seam on both sides': 'Cremallera de metal cerrada sobre cinta tejida, con costura a ambos lados',
+  'Fuzzy two-ply yarn in stocking stitch for sweaters, scarves and cuffs': 'Lana de dos cabos con pelusa en punto jersey, para suéteres, bufandas y puños',
+  'Lens stars with thin rays, a hot core and a soft halo, for magic, eyes and jewelry': 'Estrellas de lente con rayos finos, núcleo intenso y halo suave, para magia, ojos y joyas',
+  'Magic Dust': 'Polvo mágico',
+  'A trail of glowing grains in shifting hues; their hearts take the sub color': 'Estela de granos brillantes de tonos cambiantes; su centro toma el color secundario',
+  'Silky cherry petals, flat, curled and edge-on, with a whole blossom now and then': 'Pétalos de cerezo sedosos, planos, curvados y de canto, con una flor entera de vez en cuando',
+  'Shiny balloon hearts and hearts drawn with a brush, in many sizes': 'Corazones brillantes como globos y corazones a pincel, en muchos tamaños',
+  'Butterflies': 'Mariposas',
+  'Butterflies with veined, spotted wings, open, tilted and half closed': 'Mariposas de alas con venas y manchas, abiertas, inclinadas y medio cerradas',
+  'See-through soap bubbles with swirling film and reflected windows': 'Pompas de jabón transparentes con película ondulante y ventanas reflejadas',
+  'Blurred lights of a camera lens, round and six-sided, in neighboring colors': 'Luces desenfocadas de una lente, redondas y hexagonales, en colores vecinos',
+  'Folding sheets and threads of smoke that spread out along the stroke': 'Láminas e hilos de humo que se pliegan y se ensanchan a lo largo del trazo',
+  'Flames': 'Llamas',
+  'Licking tongues of fire: orange main color, yellow sub color, press harder for taller flames': 'Lenguas de fuego: color principal naranja, secundario amarillo; más presión da llamas más altas',
+  'Sparks with glowing trails that fly up from a fire; hot in the sub color': 'Chispas con estelas que suben del fuego; su centro toma el color secundario',
+  'Lightning': 'Relámpago',
+  'One branching bolt from the start of the stroke to its end, with a glow around it': 'Un rayo ramificado de un extremo del trazo al otro, con resplandor alrededor',
+  'Ice crystals with fine branches, four different ones, for winter pictures and patterns': 'Cristales de hielo de ramas finas, cuatro distintos, para imágenes y patrones de invierno',
+  'Feathers with separate barbs, small gaps and down at the quill, for wings and dreams': 'Plumas de barbas separadas, pequeños huecos y plumón en el cañón, para alas y sueños',
+  'Bent paper scraps and curled streamers in all colors around the one you picked': 'Papelitos doblados y serpentinas de todos los colores a partir del que elegiste',
 };

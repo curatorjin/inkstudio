@@ -1,14 +1,18 @@
 use std::path::{Path, PathBuf};
 
-/// DXC files the engine loads from next to `ink-studio.exe` (see `GpuRenderer::bundled_dxc_path`).
-const DXC_FILES: [&str; 2] = ["dxcompiler.dll", "dxil.dll"];
+/// Shader compiler the engine loads from next to `ink-studio.exe` (see `GpuRenderer::bundled_dxc_path`).
+const DXC_FILE: &str = "dxcompiler.dll";
+
+/// First DXC that always validates shaders itself. Older ones need `dxil.dll`, which is not open
+/// source and must not be shipped.
+const MIN_DXC_VERSION: (u16, u16, u16) = (1, 8, 2505);
 
 fn main() {
     stage_dxc();
     tauri_build::build()
 }
 
-/// Copies the redistributable DXC shader compiler (`dxcompiler.dll` + `dxil.dll`, v1.8.2502+)
+/// Copies the open-source DXC shader compiler (`dxcompiler.dll`, `MIN_DXC_VERSION` or newer)
 /// into `src-tauri/dxc/`, which `tauri.conf.json` bundles next to the executable (and which
 /// `tauri dev` copies into `target/<profile>/`). Source: `INK_DXC_DIR` if set, else the newest
 /// Windows SDK `Redist\D3D\<arch>` folder. Without them the engine falls back to FXC, which works
@@ -30,34 +34,46 @@ fn stage_dxc() {
     let source = std::env::var_os("INK_DXC_DIR")
         .map(PathBuf::from)
         .or_else(|| find_sdk_redist(arch))
-        .filter(|dir| DXC_FILES.iter().all(|f| dir.join(f).is_file()));
+        .map(|dir| dir.join(DXC_FILE))
+        .filter(|file| dxc_version(file).is_some_and(|v| v >= MIN_DXC_VERSION));
 
     let Some(source) = source else {
-        if !DXC_FILES.iter().all(|f| dest_dir.join(f).is_file()) {
+        if !dxc_version(&dest_dir.join(DXC_FILE)).is_some_and(|v| v >= MIN_DXC_VERSION) {
             panic!(
-                "DXC shader compiler not found. Install Windows SDK 10.0.26100 or newer (it ships \
-                 Redist\\D3D\\{arch}\\dxcompiler.dll + dxil.dll), or set INK_DXC_DIR to a folder \
-                 containing both files from https://github.com/microsoft/DirectXShaderCompiler/releases \
-                 (v1.8.2502 or newer)."
+                "DXC shader compiler v1.8.2505 or newer not found. Set INK_DXC_DIR to the \
+                 bin\\{arch} folder of a release from \
+                 https://github.com/microsoft/DirectXShaderCompiler/releases, or install a \
+                 Windows SDK that ships it in Redist\\D3D\\{arch}."
             );
         }
         return;
     };
 
     std::fs::create_dir_all(&dest_dir).expect("create src-tauri/dxc");
-    for file in DXC_FILES {
-        let from = source.join(file);
-        let to = dest_dir.join(file);
-        println!("cargo:rerun-if-changed={}", from.display());
-        if !up_to_date(&from, &to) {
-            std::fs::copy(&from, &to)
-                .unwrap_or_else(|e| panic!("copy {} -> {}: {e}", from.display(), to.display()));
-        }
+    let dest = dest_dir.join(DXC_FILE);
+    println!("cargo:rerun-if-changed={}", source.display());
+    if !up_to_date(&source, &dest) {
+        std::fs::copy(&source, &dest)
+            .unwrap_or_else(|e| panic!("copy {} -> {}: {e}", source.display(), dest.display()));
     }
 }
 
+/// File version of a DLL, read from the `VS_FIXEDFILEINFO` block of its version resource.
+fn dxc_version(dll: &Path) -> Option<(u16, u16, u16)> {
+    const SIGNATURE: [u8; 8] = [0xBD, 0x04, 0xEF, 0xFE, 0x00, 0x00, 0x01, 0x00];
+    let bytes = std::fs::read(dll).ok()?;
+    let start = bytes.windows(SIGNATURE.len()).rposition(|w| w == SIGNATURE)?;
+    let word = |offset: usize| {
+        let at = start + offset;
+        Some(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]))
+    };
+    // dwFileVersionMS is at 8 and dwFileVersionLS at 12, each with its low word first. Microsoft
+    // leaves the product version of DXC at zero.
+    Some((word(10)?, word(8)?, word(14)?))
+}
+
 /// Newest `Windows Kits\10\Redist\D3D\<arch>` (SDK 10.0.26100+ ships DXC 1.8.2502 there), else
-/// the newest versioned `bin\<ver>\<arch>` folder that has both files.
+/// the newest versioned `bin\<ver>\<arch>` folder that has it.
 fn find_sdk_redist(arch: &str) -> Option<PathBuf> {
     let kits = std::env::var_os("WindowsSdkDir")
         .map(PathBuf::from)
@@ -66,13 +82,13 @@ fn find_sdk_redist(arch: &str) -> Option<PathBuf> {
                 .map(|p| PathBuf::from(p).join("Windows Kits").join("10"))
         })?;
     let redist = kits.join("Redist").join("D3D").join(arch);
-    if DXC_FILES.iter().all(|f| redist.join(f).is_file()) {
+    if redist.join(DXC_FILE).is_file() {
         return Some(redist);
     }
     let mut versions: Vec<PathBuf> = std::fs::read_dir(kits.join("bin"))
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path().join(arch)))
-        .filter(|dir| DXC_FILES.iter().all(|f| dir.join(f).is_file()))
+        .filter(|dir| dir.join(DXC_FILE).is_file())
         .collect();
     versions.sort();
     versions.pop()

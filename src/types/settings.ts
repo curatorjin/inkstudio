@@ -13,6 +13,7 @@ import {
   DEFAULT_INTERFACE_SCALE,
   clampInterfaceScale,
 } from '../utils/interfaceScale';
+import { DEFAULT_ICON_SCALE, clampIconScale } from '../utils/iconScale';
 import {
   AppLanguage,
   DEFAULT_APP_LANGUAGE,
@@ -115,7 +116,8 @@ export type ShortcutCategory =
   | 'Canvas View'
   | 'Layer'
   | 'Edit'
-  | 'Panels';
+  | 'Panels'
+  | 'Auto Actions';
 
 export type ShortcutOverrides = Record<string, string>;
 
@@ -240,6 +242,8 @@ export type StartupMode = 'home' | 'new-canvas' | 'workspace';
 export type QuickPaletteColorMode = 'recent' | 'custom';
 
 export interface QuickPaletteConfig {
+  /** The brushes of the Quick Brush Panel, or the group of the current brush if it is empty */
+  showBrushes: boolean;
   showColors: boolean;
   colorMode: QuickPaletteColorMode;
   customColors: string[];
@@ -264,6 +268,7 @@ export const DEFAULT_QUICK_PALETTE_CUSTOM_COLORS: readonly string[] = [
 ];
 
 export const DEFAULT_QUICK_PALETTE_CONFIG: QuickPaletteConfig = {
+  showBrushes: true,
   showColors: true,
   colorMode: 'recent',
   customColors: [...DEFAULT_QUICK_PALETTE_CUSTOM_COLORS],
@@ -285,10 +290,18 @@ export interface AppSettings {
   uiTone?: 'slate' | 'oled' | 'charcoal';
   appearance: AppearanceConfig;
   interfaceScale: number;
+  /** Percent, on top of interfaceScale */
+  iconScale: number;
   showCheckerboard: boolean;
+  showCanvasShadow: boolean;
+  /** Upright size and opacity sliders next to the canvas */
+  showBrushSizeStrip: boolean;
+  /** Marching ants around the selection */
+  showSelectionOutline: boolean;
   showCursorCoordinates: boolean;
   showPressureInStatusBar: boolean;
   confirmBeforeCloseApp: boolean;
+  confirmBrushDeletion: boolean;
   startupMode: StartupMode;
 
   // Canvas Defaults
@@ -305,6 +318,10 @@ export interface AppSettings {
   usePressureByDefault: boolean;
   smoothingEnabled: boolean;
   quickShapeEnabled: boolean;
+  /** Drawing on an empty animation frame adds a cel (a new layer) for it. */
+  autoCreateAnimationCels: boolean;
+  /** New cels go into a folder with the others instead of on top of the layer list. */
+  groupAnimationCels: boolean;
   maxHistorySteps: number;
 
   // Shortcuts, Modifier Keys, Touch Gestures & Pen Pressure Calibration
@@ -358,10 +375,15 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   uiTone: 'charcoal',
   appearance: { ...DEFAULT_APPEARANCE_CONFIG },
   interfaceScale: DEFAULT_INTERFACE_SCALE,
+  iconScale: DEFAULT_ICON_SCALE,
   showCheckerboard: true,
+  showCanvasShadow: false,
+  showBrushSizeStrip: true,
+  showSelectionOutline: true,
   showCursorCoordinates: true,
   showPressureInStatusBar: true,
   confirmBeforeCloseApp: true,
+  confirmBrushDeletion: true,
   startupMode: 'home',
 
   defaultWidth: 1920,
@@ -376,6 +398,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   usePressureByDefault: true,
   smoothingEnabled: true,
   quickShapeEnabled: false,
+  autoCreateAnimationCels: true,
+  groupAnimationCels: false,
   maxHistorySteps: 50,
 
   shortcuts: {},
@@ -453,6 +477,8 @@ export function sanitizeQuickPaletteConfig(raw: unknown): QuickPaletteConfig {
   };
   if (!raw || typeof raw !== 'object') return defaults;
   const obj = raw as Record<string, unknown>;
+  const showBrushes =
+    typeof obj.showBrushes === 'boolean' ? obj.showBrushes : defaults.showBrushes;
   const showColors =
     typeof obj.showColors === 'boolean' ? obj.showColors : defaults.showColors;
   const colorMode: QuickPaletteColorMode =
@@ -498,6 +524,7 @@ export function sanitizeQuickPaletteConfig(raw: unknown): QuickPaletteConfig {
   }
 
   return {
+    showBrushes,
     showColors,
     colorMode,
     customColors,
@@ -507,7 +534,7 @@ export function sanitizeQuickPaletteConfig(raw: unknown): QuickPaletteConfig {
   };
 }
 
-function sanitizeModifierKeys(raw: unknown): ModifierKeySettings {
+export function sanitizeModifierKeys(raw: unknown): ModifierKeySettings {
   const result: ModifierKeySettings = { ...DEFAULT_MODIFIER_KEY_SETTINGS };
   if (!raw || typeof raw !== 'object') return result;
   const obj = raw as Record<string, unknown>;
@@ -792,6 +819,10 @@ export function loadAppSettings(): AppSettings {
         typeof parsed.confirmBeforeCloseApp === 'boolean'
           ? parsed.confirmBeforeCloseApp
           : DEFAULT_APP_SETTINGS.confirmBeforeCloseApp;
+      const validConfirmBrushDeletion: boolean =
+        typeof parsed.confirmBrushDeletion === 'boolean'
+          ? parsed.confirmBrushDeletion
+          : DEFAULT_APP_SETTINGS.confirmBrushDeletion;
       const validStartupMode: StartupMode = sanitizeStartupMode(parsed.startupMode);
       const validSkippedUpdateVersion: string =
         typeof parsed.skippedUpdateVersion === 'string'
@@ -847,12 +878,15 @@ export function loadAppSettings(): AppSettings {
         uiTone: validTone,
         appearance: validAppearance,
         interfaceScale: validInterfaceScale,
+        iconScale: clampIconScale(parsed.iconScale),
         defaultWidth: validDefaultWidth,
         defaultHeight: validDefaultHeight,
         defaultDpi: validDefaultDpi,
         defaultColorMode: validDefaultColorMode,
         defaultBgColor: validDefaultBgColor,
         quickShapeEnabled: validQuickShapeEnabled,
+        autoCreateAnimationCels: parsed.autoCreateAnimationCels !== false,
+        groupAnimationCels: parsed.groupAnimationCels === true,
         maxHistorySteps: validMaxHistorySteps,
         collabSignalingUrl: validCollabSignalingUrl,
         collabTurnUrl: validCollabTurnUrl,
@@ -880,6 +914,7 @@ export function loadAppSettings(): AppSettings {
         preview3DAntialias: validPreview3DAntialias,
         autoCheckUpdates: validAutoCheckUpdates,
         confirmBeforeCloseApp: validConfirmBeforeCloseApp,
+        confirmBrushDeletion: validConfirmBrushDeletion,
         startupMode: validStartupMode,
         skippedUpdateVersion: validSkippedUpdateVersion,
         shortcuts: sanitizeShortcuts(parsed.shortcuts),

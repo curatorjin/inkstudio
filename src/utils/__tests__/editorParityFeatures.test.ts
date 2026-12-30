@@ -119,6 +119,7 @@ describe('editor parity shortcuts', () => {
   it('registers new commands with valid, conflict-free default shortcuts', () => {
     const ids = [
       'view.grid',
+      'view.compositionGuides',
       'view.rotateLeft',
       'view.rotateRight',
       'layer.mergeDown',

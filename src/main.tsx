@@ -5,6 +5,7 @@ import { markIntentionalReload } from "./utils/reloadGuard";
 import { notifySplashAppReady, reportSplashProgress } from "./utils/splashBridge";
 import { ensureLanguageLoaded, getResolvedLanguage, t } from "./i18n";
 import "./index.css";
+import "./styles/designs.css";
 
 interface Props {
   children: ReactNode;

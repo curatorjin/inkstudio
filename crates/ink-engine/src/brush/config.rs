@@ -103,6 +103,17 @@ impl CspSensorConfig {
     }
 }
 
+/// Which color the color dynamics change (`BrushDynamics::color_change_target`). The second color
+/// is only visible with dual-tone tips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorChangeTarget {
+    #[default]
+    Main,
+    Sub,
+    Both,
+}
+
 /// Multi-axis brush jitter & color dynamics (`BrushDynamics`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,6 +158,33 @@ pub struct BrushDynamics {
     /// CSP `BrushSubColorEffector`: scales the main/sub color mix.
     #[serde(default)]
     pub fg_bg_jitter_sensor: Option<CspSensorConfig>,
+    /// Fixed shifts from -1 to 1 (hue: 1 = 360°) that the channel's sensor scales; no randomness.
+    #[serde(default)]
+    pub hue_shift: f32,
+    #[serde(default)]
+    pub saturation_shift: f32,
+    #[serde(default)]
+    pub luminance_shift: f32,
+    #[serde(default)]
+    pub color_change_target: ColorChangeTarget,
+    /// Random change `[sub color mix, hue, saturation, luminance]` drawn once per stroke, on top of
+    /// the per-dab one.
+    #[serde(default)]
+    pub stroke_jitter: [f32; 4],
+    /// Moko color streaks: above 0 (up to 100, finer), the hue, saturation and luminance jitter
+    /// vary across the stroke and stay put for the whole stroke instead of changing with every dab.
+    #[serde(default)]
+    pub color_streak_detail: f32,
+    /// Direction in which the streaks alternate, in degrees from the stroke direction.
+    #[serde(default)]
+    pub color_streak_angle: f32,
+    /// Degrees added to the tip angle while a pen that turns the tip with its tilt leans. A mouse
+    /// or an upright pen leaves the tip as it is.
+    #[serde(default)]
+    pub tilt_angle_offset: f32,
+    /// In `Tilt` mode an upright pen (or a mouse) turns the tip along the stroke.
+    #[serde(default)]
+    pub tilt_follows_direction: bool,
 }
 
 fn default_count() -> u32 {
@@ -174,7 +212,44 @@ impl Default for BrushDynamics {
             saturation_jitter_sensor: None,
             luminance_jitter_sensor: None,
             fg_bg_jitter_sensor: None,
+            hue_shift: 0.0,
+            saturation_shift: 0.0,
+            luminance_shift: 0.0,
+            color_change_target: ColorChangeTarget::Main,
+            stroke_jitter: [0.0; 4],
+            color_streak_detail: 0.0,
+            color_streak_angle: 0.0,
+            tilt_angle_offset: 0.0,
+            tilt_follows_direction: false,
         }
+    }
+}
+
+impl BrushDynamics {
+    #[inline]
+    pub fn has_color_streaks(&self) -> bool {
+        self.color_jitter_enabled
+            && self.color_streak_detail > 0.0
+            && self.hue_jitter.max(self.saturation_jitter).max(self.luminance_jitter) > 0.001
+    }
+
+    /// The streak settings as the dab shaders read them (`apply_color_streaks`): three 9-bit
+    /// jitter amounts, then a 7-bit detail and a 9-bit angle. Bit 29 marks them as on and keeps
+    /// the words normal floats, since some of them travel in float fields.
+    pub fn packed_color_streaks(&self) -> [u32; 2] {
+        if !self.has_color_streaks() {
+            return [0; 2];
+        }
+        const ON: u32 = 1 << 29;
+        let amount = |v: f32| (v.clamp(0.0, 1.0) * 511.0).round() as u32;
+        let detail = self.color_streak_detail.clamp(1.0, 100.0).round() as u32;
+        let angle = self.color_streak_angle.rem_euclid(360.0) as u32;
+        [
+            ON | amount(self.hue_jitter) << 18
+                | amount(self.saturation_jitter) << 9
+                | amount(self.luminance_jitter),
+            ON | detail << 9 | angle,
+        ]
     }
 }
 
@@ -237,7 +312,7 @@ impl Default for CspSpraySettings {
     }
 }
 
-/// All 9 CSP Paper Texture blending modes (`CspPaperTextureMode`).
+/// All CSP Paper Texture blending modes (`CspPaperTextureMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CspPaperTextureMode {
@@ -251,6 +326,10 @@ pub enum CspPaperTextureMode {
     ColorBurn = 6,
     LinearBurn = 7,
     Height = 8,
+    ColorDodge = 9,
+    HardMix = 10,
+    /// Photoshop-style height: the texture is subtracted from the density times ten.
+    HeightLinear = 11,
 }
 
 impl CspPaperTextureMode {
@@ -325,7 +404,7 @@ pub enum CspAngleDynamicsMode {
     DirectionRandom,
 }
 
-/// All 12 CSP Dual Brush composite modes (`DualBrushCompositeMode`).
+/// All CSP Dual Brush composite modes (`DualBrushCompositeMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DualBrushCompositeMode {
@@ -342,6 +421,16 @@ pub enum DualBrushCompositeMode {
     Lighten = 9,
     HardMix = 10,
     Normal = 11,
+    AddGlow = 12,
+    ColorDodge = 13,
+    /// CSP "Height (Linear)": a dense second brush digs into the stroke, a faint one builds it up.
+    HeightLinear = 14,
+    /// Photoshop "Linear Height": the stroke fills up ten times faster and the second brush only
+    /// bites into its thin parts.
+    HeightPhotoshop = 15,
+    /// Photoshop "Color Burn": solid paint stays solid, only thin paint is burned away where the
+    /// second brush is faint or missing.
+    ColorBurnPhotoshop = 16,
 }
 
 impl DualBrushCompositeMode {
@@ -445,6 +534,9 @@ pub enum BrushRenderMode {
     BristleRibbon,
     /// Hybrid stamp texture + continuous multi-bristle ribbons + impasto relief.
     BristleHybrid,
+    /// Oil paint laid down by the dabs of the brush tip (same spacing, rotation and scatter as
+    /// `Stamp`): the tip shapes the stroke, the bristle count only combs grooves into its relief.
+    OilStamp,
 }
 
 /// Physical brush ferrule / tuft cross-section profile (`BristleProfilePreset`).
@@ -503,6 +595,14 @@ pub struct BristleSettings {
     /// Paint mounding pushed toward outer edges of the brush (`0..=1`).
     #[serde(default = "default_bristle_edge_ridge")]
     pub edge_ridge: f32,
+    /// Fine hairs inside every bristle tuft (`0..=1`): thin grooves, frayed edges and soft canvas
+    /// contact. `0` leaves smooth tufts.
+    #[serde(default)]
+    pub hair_detail: f32,
+    /// How far the bristles close into one body of paint: `0.0` separate tufts, `1.0` a single film
+    /// whose relief comes from the hairs, the rim (`edge_ridge`) and soft lumps.
+    #[serde(default)]
+    pub body: f32,
 }
 
 fn default_bristle_count() -> u32 {
@@ -535,6 +635,8 @@ impl Default for BristleSettings {
             splay: default_bristle_splay(),
             irregularity: default_bristle_irregularity(),
             edge_ridge: default_bristle_edge_ridge(),
+            hair_detail: 0.0,
+            body: 0.0,
         }
     }
 }
@@ -604,6 +706,10 @@ pub struct NaturalPaintSettings {
     /// Optional custom surface heightfield penetration spline control points (`[[x, y], ...]`).
     #[serde(default)]
     pub penetration_curve_points: Option<Vec<[f32; 2]>>,
+    /// Unevenly mixed paint (`0..=1`): lighter and darker streaks, and thin paint that lets the
+    /// canvas through under light pressure.
+    #[serde(default)]
+    pub streaks: f32,
 }
 
 fn default_pigment_strength() -> f32 {
@@ -641,6 +747,7 @@ impl Default for NaturalPaintSettings {
             granulation: 0.0,
             penetration_curve: 1.0,
             penetration_curve_points: None,
+            streaks: 0.0,
         }
     }
 }
@@ -714,6 +821,43 @@ pub enum RibbonRepeatMode {
     Once,
 }
 
+/// Paper texture of the second brush (`CspDualBrushConfig::paper`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DualBrushPaper {
+    pub texture_key: Option<String>,
+    pub density: f32,
+    pub density_sensor: Option<CspSensorConfig>,
+    pub mode: CspPaperTextureMode,
+    pub mapping_mode: GrainMappingMode,
+    pub scale: f32,
+    pub rotate: f32,
+    pub brightness: f32,
+    pub contrast: f32,
+    pub invert: bool,
+    pub apply_each_plot: bool,
+    pub emphasize_density: bool,
+}
+
+impl Default for DualBrushPaper {
+    fn default() -> Self {
+        Self {
+            texture_key: None,
+            density: 0.0,
+            density_sensor: None,
+            mode: CspPaperTextureMode::Normal,
+            mapping_mode: GrainMappingMode::CanvasLocked,
+            scale: 1.0,
+            rotate: 0.0,
+            brightness: 0.0,
+            contrast: 0.0,
+            invert: false,
+            apply_each_plot: false,
+            emphasize_density: false,
+        }
+    }
+}
+
 /// Secondary Dual Brush configuration (`CspDualBrushConfig`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -779,6 +923,21 @@ pub struct CspDualBrushConfig {
     pub is_ribbon: bool,
     #[serde(default)]
     pub ribbon_repeat_mode: RibbonRepeatMode,
+    /// CSP "Apply RGB value": the second brush blends its color into the stroke with
+    /// `combine_mode` and leaves the stroke's opacity alone.
+    #[serde(default)]
+    pub blend_color: bool,
+    /// Anti-aliasing of the second brush (`None` = same as the main brush).
+    #[serde(default)]
+    pub anti_alias: Option<u8>,
+    #[serde(default)]
+    pub blend_tips_mode: CspBlendTipsMode,
+    #[serde(default)]
+    pub is_color_tip: bool,
+    #[serde(default)]
+    pub is_dual_tone_tip: bool,
+    #[serde(default)]
+    pub paper: Option<DualBrushPaper>,
 }
 
 fn default_dual_size() -> f32 {
@@ -827,6 +986,12 @@ impl Default for CspDualBrushConfig {
             spray: None,
             is_ribbon: false,
             ribbon_repeat_mode: RibbonRepeatMode::Repeat,
+            blend_color: false,
+            anti_alias: None,
+            blend_tips_mode: CspBlendTipsMode::Normal,
+            is_color_tip: false,
+            is_dual_tone_tip: false,
+            paper: None,
         }
     }
 }
@@ -854,6 +1019,10 @@ pub struct NativeBrushConfig {
     pub brush_density: f32,
     #[serde(default)]
     pub adjust_density_by_gap: bool,
+    /// Paint by Clip Studio rules (imported brushes): no added pointed start, opacity is only the
+    /// ceiling of the stroke, and textured tips keep their grays at every anti-aliasing level.
+    #[serde(default)]
+    pub csp_rules: bool,
     #[serde(default = "default_one")]
     pub hardness: f32,
     /// `0` = crisp 1-bit binary manga inking, `1` = weak AA, `2` = medium AA, `3` = strong AA.
@@ -1062,6 +1231,8 @@ pub struct NativeBrushConfig {
     pub natural_paint: Option<NaturalPaintSettings>,
     #[serde(default)]
     pub impasto: Option<ImpastoSettings>,
+    #[serde(default)]
+    pub watercolor: Option<WatercolorSettings>,
     /// Internal marker set by `build_secondary_brush_config`:
     /// `(primary_base_size, dual_link_size, dual_has_own_size_sensor)`.
     #[serde(skip)]
@@ -1108,6 +1279,7 @@ impl Default for NativeBrushConfig {
             flow: 1.0,
             brush_density: 1.0,
             adjust_density_by_gap: false,
+            csp_rules: false,
             hardness: 0.9,
             anti_alias: 2,
             spacing: 0.1,
@@ -1199,6 +1371,7 @@ impl Default for NativeBrushConfig {
             bristle: None,
             natural_paint: None,
             impasto: None,
+            watercolor: None,
             secondary_size_mode: None,
         }
     }
@@ -1237,6 +1410,35 @@ impl NativeBrushConfig {
         self.texture_density.max(self.grain).clamp(0.0, 1.0)
     }
 
+    /// True when pressure must not drive opacity, density and the other sensors. In InkStudio one
+    /// switch turns pressure off for all of them; in CSP it belongs to the size alone and every
+    /// other setting has its own.
+    #[inline]
+    pub fn sensors_skip_pressure(&self) -> bool {
+        !self.use_pressure && !self.csp_rules
+    }
+
+    /// Dab spacing as a fraction of the diameter. CSP brushes count on gaps down to 1 % because a
+    /// faint tip builds up its density from them.
+    #[inline]
+    pub fn effective_spacing(&self) -> f32 {
+        let min = if self.csp_rules { 0.01 } else { 0.02 };
+        self.spacing.clamp(min, 4.0)
+    }
+
+    /// Anti-aliasing level the rasterizer uses. Levels 0 and 1 sharpen a textured tip to (almost)
+    /// black and white; Clip Studio only does that to its own round tip.
+    #[inline]
+    pub fn raster_anti_alias(&self) -> u8 {
+        let level = self.anti_alias.min(3);
+        let textured = self.tip_key.is_some() || !self.sub_tip_keys.is_empty();
+        if self.csp_rules && textured {
+            level.max(2)
+        } else {
+            level
+        }
+    }
+
     /// Resolves this pen's effective pressure curve points (`pressure_curve` preferred, falling
     /// back to `size_sensor.pressure_curve` when present with >= 2 points).
     #[inline]
@@ -1271,6 +1473,25 @@ impl NativeBrushConfig {
             || self.brush_combine_mode == CspBrushCombineMode::Clear
     }
 
+    /// The watercolor wash of this brush, if it paints one (see `build_wash_tile_wgsl`).
+    #[inline]
+    pub fn wash(&self) -> Option<&WatercolorSettings> {
+        self.watercolor.as_ref().filter(|w| {
+            w.enabled
+                && !self.is_effective_eraser()
+                && !self.is_natural_paint_brush()
+                && !self.is_color_mixing_stamp_brush()
+                && !self.is_ribbon_brush()
+        })
+    }
+
+    /// How far the paint of a wash moves, in document pixels. The pass sees one tile around.
+    #[inline]
+    pub fn wash_radius_px(&self) -> f32 {
+        let pull = self.watercolor.map_or(0.0, |w| w.pull.clamp(0.0, 1.0));
+        (self.size * (0.35 + 0.85 * pull)).clamp(4.0, 224.0)
+    }
+
     /// True if this brush runs on the Phase 5 Natural Paint / Multi-Bristle / Impasto GPU compute engine
     /// (exact parity with `isNaturalPaintBrush()` in InkStudio).
     #[inline]
@@ -1280,7 +1501,9 @@ impl NativeBrushConfig {
         }
         matches!(
             self.render_mode,
-            BrushRenderMode::BristleRibbon | BrushRenderMode::BristleHybrid
+            BrushRenderMode::BristleRibbon
+                | BrushRenderMode::BristleHybrid
+                | BrushRenderMode::OilStamp
         ) || self.natural_paint.as_ref().is_some_and(|n| n.enabled)
             || self.impasto.is_some_and(|i| i.enabled)
     }
@@ -1347,23 +1570,32 @@ impl NativeBrushConfig {
         true
     }
 
-    /// Effective pigment mixing strength (`0..=1`) honoring both `perceptual_mixing` and `natural_paint.pigment_mixing_strength`.
+    /// Pigment mixing strength (`0..=1`): 0 when Color Blending is "Regular" (`perceptual_mixing`
+    /// off), else the brush's Pigment Strength, also for brushes without the bristle engine.
     #[inline]
     pub fn effective_pigment_strength(&self) -> f32 {
-        if let Some(ref np) = self.natural_paint {
-            if np.enabled {
-                return if self.perceptual_mixing || np.pigment_mixing_strength > 0.0 {
-                    np.pigment_mixing_strength.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-            }
+        if !self.perceptual_mixing {
+            return 0.0;
         }
-        if self.perceptual_mixing {
-            0.85
-        } else {
-            0.0
+        self.natural_paint
+            .as_ref()
+            .map_or(0.85, |np| np.pigment_mixing_strength.clamp(0.0, 1.0))
+    }
+
+    /// Pigment strength for merging an ordinary (stamp or ribbon) stroke into its layer: 0 when it
+    /// erases or uses a blend mode, which is not paint on paint. Bristle and Color Mixing brushes
+    /// mix while painting and never reach this merge.
+    pub fn stroke_pigment_strength(&self) -> f32 {
+        let lays_paint = matches!(
+            self.brush_combine_mode,
+            CspBrushCombineMode::Normal
+                | CspBrushCombineMode::Behind
+                | CspBrushCombineMode::CompareDensity
+        );
+        if !lays_paint || self.is_eraser || self.is_transparent_ink || self.is_bg_eraser {
+            return 0.0;
         }
+        self.effective_pigment_strength()
     }
 
     /// Resolves the secondary brush configuration for Dual Brush rendering (exact parity with `DualBrushEngine.ts`).
@@ -1382,6 +1614,7 @@ impl NativeBrushConfig {
             dyn_cfg.scatter = dual.scatter;
         }
         let has_own_size_sensor = dual.size_sensor.is_some();
+        let paper = dual.paper.clone().unwrap_or_default();
         Some(NativeBrushConfig {
             // Preserve primary foreground/background RGB so Screen/Lighten/Normal additive dual
             // modes paint with the active brush color instead of a pure-white halo!
@@ -1394,8 +1627,9 @@ impl NativeBrushConfig {
             brush_density: dual.density.clamp(0.01, 1.0),
             adjust_density_by_gap: dual.adjust_density_by_gap,
             hardness: dual.hardness.clamp(0.0, 1.0),
-            anti_alias: self.anti_alias,
-            spacing: dual.spacing.clamp(0.02, 4.0),
+            csp_rules: self.csp_rules,
+            anti_alias: dual.anti_alias.unwrap_or(self.anti_alias),
+            spacing: dual.spacing,
             stabilization: self.stabilization,
             stabilizer_mode: self.stabilizer_mode,
             pull_string_radius: self.pull_string_radius,
@@ -1418,8 +1652,8 @@ impl NativeBrushConfig {
             tip_key: dual.tip_key.clone(),
             sub_tip_keys: dual.sub_tip_keys.clone(),
             sub_tip_order: dual.sub_tip_order,
-            is_color_tip: false,
-            is_dual_tone_tip: false,
+            is_color_tip: dual.is_color_tip,
+            is_dual_tone_tip: dual.is_dual_tone_tip,
             thickness: dual.thickness.clamp(0.05, 20.0),
             thickness_vertical: dual.thickness_vertical,
             custom_tip_angle: dual.angle,
@@ -1427,12 +1661,23 @@ impl NativeBrushConfig {
             custom_tip_rotation_random_scale: dual.rotation_random_scale,
             flip_h: dual.flip_h,
             flip_v: dual.flip_v,
-            blend_tips_mode: CspBlendTipsMode::Normal,
+            blend_tips_mode: dual.blend_tips_mode,
             brush_combine_mode: CspBrushCombineMode::Normal,
-            paper_texture_key: None,
+            texture_density: if paper.texture_key.is_some() { paper.density } else { 0.0 },
+            paper_texture_key: paper.texture_key,
             surface_texture_id: None,
             grain: 0.0,
-            texture_density: 0.0,
+            paper_texture_mode: paper.mode,
+            grain_mapping_mode: paper.mapping_mode,
+            paper_texture_scale: paper.scale,
+            paper_texture_rotate: paper.rotate,
+            paper_texture_brightness: paper.brightness,
+            paper_texture_contrast: paper.contrast,
+            paper_texture_invert: paper.invert,
+            // The color-mixing pass reads the second brush per dab and has no per-stroke step.
+            paper_texture_apply_each_plot: paper.apply_each_plot
+                || self.is_color_mixing_stamp_brush(),
+            emphasize_density: paper.emphasize_density,
             wet_edge: 0.0,
             size_sensor: dual.size_sensor.clone().or_else(|| self.size_sensor.clone()),
             opacity_sensor: dual.opacity_sensor.clone(),
@@ -1440,7 +1685,7 @@ impl NativeBrushConfig {
             thickness_sensor: dual.thickness_sensor.clone(),
             interval_sensor: dual.interval_sensor.clone(),
             angle_sensor: dual.angle_sensor.clone(),
-            texture_density_sensor: None,
+            texture_density_sensor: paper.density_sensor,
             dynamics: dyn_cfg,
             spray: dual.spray.clone(),
             taper: self.taper.clone(),
@@ -1474,6 +1719,7 @@ impl NativeBrushConfig {
     /// Ending taper or speed flick taper keep those instead; paint simulations are left alone.
     pub fn natural_pressure_tips(&self) -> bool {
         self.primary_size_pressure_enabled()
+            && !self.csp_rules
             && self.min_size_factor <= 0.25
             && !self.enable_flick_taper
             && !self.taper.as_ref().is_some_and(|t| t.is_active())
@@ -1549,5 +1795,154 @@ mod impasto_light_adoption_tests {
         none.impasto = None;
         assert!(!none.adopt_layer_impasto_light(&ImpastoLayerLight::default()));
         assert!(none.impasto.is_none());
+    }
+}
+
+#[cfg(test)]
+mod csp_rules_tests {
+    use super::*;
+
+    #[test]
+    fn csp_brushes_keep_their_own_pressure_switches_and_spacing() {
+        let ink = NativeBrushConfig {
+            use_pressure: false,
+            spacing: 0.01,
+            ..Default::default()
+        };
+        let csp = NativeBrushConfig {
+            csp_rules: true,
+            ..ink.clone()
+        };
+        // The brush switch is the size's own switch in CSP, so opacity and density still react.
+        assert!(ink.sensors_skip_pressure());
+        assert!(!csp.sensors_skip_pressure());
+        assert_eq!(ink.effective_spacing(), 0.02);
+        assert_eq!(csp.effective_spacing(), 0.01);
+    }
+}
+
+#[cfg(test)]
+mod pigment_strength_tests {
+    use super::*;
+
+    fn brush(perceptual_mixing: bool, slider: Option<f32>, bristles: bool) -> NativeBrushConfig {
+        NativeBrushConfig {
+            perceptual_mixing,
+            natural_paint: slider.map(|pigment_mixing_strength| NaturalPaintSettings {
+                enabled: bristles,
+                pigment_mixing_strength,
+                ..NaturalPaintSettings::default()
+            }),
+            ..NativeBrushConfig::default()
+        }
+    }
+
+    #[test]
+    fn regular_blending_turns_pigment_off_for_every_brush() {
+        assert_eq!(brush(false, None, false).effective_pigment_strength(), 0.0);
+        assert_eq!(brush(false, Some(0.9), true).effective_pigment_strength(), 0.0);
+    }
+
+    #[test]
+    fn the_strength_slider_works_without_bristles() {
+        assert_eq!(brush(true, Some(0.4), true).effective_pigment_strength(), 0.4);
+        assert_eq!(brush(true, Some(0.4), false).effective_pigment_strength(), 0.4);
+        assert!(brush(true, None, false).effective_pigment_strength() > 0.5);
+    }
+
+    #[test]
+    fn erasers_and_blend_modes_do_not_merge_as_pigment() {
+        let mut b = brush(true, None, false);
+        assert!(b.stroke_pigment_strength() > 0.5);
+        b.brush_combine_mode = CspBrushCombineMode::Multiply;
+        assert_eq!(b.stroke_pigment_strength(), 0.0);
+        b.brush_combine_mode = CspBrushCombineMode::Normal;
+        b.is_eraser = true;
+        assert_eq!(b.stroke_pigment_strength(), 0.0);
+    }
+}
+
+/// Moko watercolor: a wash that evens out, darkens toward its rim and settles in the paper.
+/// All values are `0..=1`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WatercolorSettings {
+    pub enabled: bool,
+    /// More water thins the paint.
+    pub water: f32,
+    pub pigment: f32,
+    /// How much uneven dabs blend into one wash.
+    pub spread: f32,
+    /// How much paint gathers at the rim; `pull` strengthens it.
+    pub edge: f32,
+    pub pull: f32,
+    pub granulation: f32,
+    pub paper_scale: f32,
+}
+
+impl Default for WatercolorSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            water: 0.5,
+            pigment: 1.0,
+            spread: 0.5,
+            edge: 0.5,
+            pull: 0.35,
+            granulation: 0.3,
+            paper_scale: 0.5,
+        }
+    }
+}
+
+/// A dab of a wash leaves this share of its alpha, so that many dabs still add up instead of
+/// ending in solid color. The wash pass undoes it.
+pub const WASH_DAB_SCALE: f32 = 1.0 / 8.0;
+
+impl WatercolorSettings {
+    /// `[strength, edge, spread, granulation]` for the wash shader. The factors are fitted to
+    /// strokes painted in Moko. A brush with its own paper texture shows less of the wash's grain.
+    pub fn shader_params(&self, has_texture: bool) -> [f32; 4] {
+        let unit = |v: f32| v.clamp(0.0, 1.0);
+        [
+            0.24 * unit(self.pigment).powf(1.15) * (1.5 - unit(self.water) / 1.5),
+            unit(self.edge) * 14.0 * unit(self.pull),
+            (unit(self.spread) * 1.2).min(0.9),
+            unit(self.granulation) * if has_texture { 0.4 } else { 0.65 },
+        ]
+    }
+
+    pub fn paper_scale_px(&self) -> f32 {
+        (self.paper_scale * 2.0).clamp(0.2, 2.0)
+    }
+}
+
+#[cfg(test)]
+mod color_streak_tests {
+    use super::*;
+    use crate::brush::dynamics::is_pen_upright;
+
+    #[test]
+    fn only_a_leaning_pen_counts_as_tilted() {
+        assert!(is_pen_upright(0.0, 0.0));
+        assert!(!is_pen_upright(0.0, 20.0));
+    }
+
+    #[test]
+    fn color_streaks_pack_into_normal_floats_and_stay_off_by_default() {
+        assert_eq!(BrushDynamics::default().packed_color_streaks(), [0, 0]);
+        let mut dynamics = BrushDynamics {
+            color_jitter_enabled: true,
+            luminance_jitter: 0.03,
+            ..Default::default()
+        };
+        assert_eq!(dynamics.packed_color_streaks(), [0, 0], "plain jitter has no streaks");
+        dynamics.color_streak_detail = 40.0;
+        dynamics.color_streak_angle = -85.0;
+        let [amounts, pattern] = dynamics.packed_color_streaks();
+        assert_eq!(amounts & 511, 15);
+        assert_eq!((pattern >> 9) & 127, 40);
+        assert_eq!(pattern & 511, 275);
+        assert!(f32::from_bits(amounts).is_normal() && f32::from_bits(pattern).is_normal());
     }
 }

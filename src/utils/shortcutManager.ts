@@ -1,4 +1,4 @@
-import { BrushPresetId, CspBrush, ToolType } from '../types/editor';
+import { BrushPresetId, CspBrush, ToolType, isBrushLikeTool } from '../types/editor';
 import {
   DEFAULT_MODIFIER_KEY_SETTINGS,
   ModifierAction,
@@ -7,9 +7,17 @@ import {
   ShortcutCategory,
   ShortcutOverrides,
 } from '../types/settings';
-import { ALL_BUILTIN_BRUSHES, ALL_BUILTIN_BRUSH_SECTIONS } from './presetBrushes';
+import {
+  ALL_BUILTIN_BRUSHES,
+  ALL_BUILTIN_BRUSH_SECTIONS,
+  BUILTIN_BRUSH_SECTIONS,
+} from './presetBrushes';
 import { isBuiltinBrushDeleted } from './brushStorage';
+import { HeldCanvasAction, getHeldCanvasAction } from './heldCanvasAction';
+import { isWebKitGtkRuntime } from './interfaceScale';
+import { isPenNearby } from './penActivity';
 import { CustomSubToolGroup, buildBrushToCustomGroupMap } from './subToolGroups';
+import { TOOL_MODE_COMMANDS, TOOL_MODE_DESCRIPTIONS } from './toolModes';
 import { t, td } from '../i18n';
 import { ALL_DOCK_PANEL_IDS, DOCK_PANEL_META, DockPanelId } from '../types/workspace';
 
@@ -17,6 +25,10 @@ export const SPRING_LOADED_HOLD_MS = 250;
 
 export const SUBTOOL_COMMAND_PREFIX = 'subtool:';
 export const SUBTOOL_GROUP_COMMAND_PREFIX = 'subtool-group:';
+
+/** Commands of menu items and Auto Actions, see extraShortcutCommands.ts */
+export const MENU_COMMAND_PREFIX = 'menu:';
+export const AUTO_ACTION_COMMAND_PREFIX = 'auto-action:';
 
 export function getSubToolCommandId(presetId: BrushPresetId): string {
   return `${SUBTOOL_COMMAND_PREFIX}${presetId}`;
@@ -84,6 +96,8 @@ export interface CommandDefinition {
   groupBadge?: string;
   /** Whether holding the key (> 250ms or used while held) reverts on keyup */
   springLoaded?: boolean;
+  /** What dragging on the canvas does while the key is held. Tapping the key does nothing. */
+  holdAction?: Exclude<HeldCanvasAction, 'none'>;
   /** Runtime handler */
   handler?: () => void;
 }
@@ -120,6 +134,7 @@ export const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
   'Layer',
   'Edit',
   'Panels',
+  'Auto Actions',
 ];
 
 /** Command id prefix for the per-dock-panel show/hide shortcuts (no default keys). */
@@ -194,6 +209,15 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     springLoaded: true,
   },
   {
+    id: 'tool.move',
+    label: 'Move Tool',
+    description: 'Drag the layer or the selected pixels to another place',
+    category: 'Tools',
+    defaultShortcut: 'V',
+    toolId: 'move',
+    springLoaded: true,
+  },
+  {
     id: 'tool.selectRect',
     label: 'Rectangle Selection',
     description: 'Rectangular marquee selection',
@@ -227,6 +251,15 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     category: 'Tools',
     defaultShortcut: 'G',
     toolId: 'fill',
+    springLoaded: true,
+  },
+  {
+    id: 'tool.easyFill',
+    label: 'Easy Fill Brush',
+    description: 'Brush over lineart to fill every area the stroke crosses',
+    category: 'Tools',
+    defaultShortcut: '',
+    toolId: 'easy-fill',
     springLoaded: true,
   },
   {
@@ -317,6 +350,15 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     toolId: 'object',
     springLoaded: true,
   },
+  ...TOOL_MODE_COMMANDS.map(
+    (mode): CommandDefinition => ({
+      id: mode.id,
+      label: mode.label,
+      description: TOOL_MODE_DESCRIPTIONS[mode.target.tool],
+      category: 'Tools',
+      defaultShortcut: '',
+    })
+  ),
   {
     id: 'tool.prevSubTool',
     label: 'Previous Sub Tool',
@@ -511,6 +553,38 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
 
   // --- Canvas View ---
   {
+    id: 'view.holdPan',
+    label: 'Pan Canvas',
+    description: 'Hold the key and drag to move the canvas',
+    category: 'Canvas View',
+    defaultShortcut: '',
+    holdAction: 'pan',
+  },
+  {
+    id: 'view.holdRotate',
+    label: 'Rotate Canvas',
+    description: 'Hold the key and drag to rotate the canvas',
+    category: 'Canvas View',
+    defaultShortcut: '',
+    holdAction: 'rotate',
+  },
+  {
+    id: 'view.holdZoom',
+    label: 'Zoom Canvas',
+    description: 'Hold the key and drag to zoom in or out. A click zooms in one step, with Alt it zooms out',
+    category: 'Canvas View',
+    defaultShortcut: '',
+    holdAction: 'zoom-drag',
+  },
+  {
+    id: 'view.holdBrushSize',
+    label: 'Resize Brush',
+    description: 'Hold the key and drag to change the size and hardness of the brush',
+    category: 'Canvas View',
+    defaultShortcut: '',
+    holdAction: 'brush-size',
+  },
+  {
     id: 'view.zoomIn',
     label: 'Zoom In',
     description: 'Increase canvas magnification',
@@ -595,11 +669,46 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     defaultShortcut: 'Ctrl+Shift+P',
   },
   {
+    id: 'view.compositionGuides',
+    label: 'Toggle Composition Guides',
+    description: 'Toggle the non-destructive composition guides',
+    category: 'Canvas View',
+    defaultShortcut: 'Ctrl+;',
+  },
+  {
+    id: 'view.selectionOutline',
+    label: 'Show Selection Outline',
+    description: 'Show or hide the outline around the selection',
+    category: 'Canvas View',
+    defaultShortcut: 'Ctrl+H',
+  },
+  {
     id: 'view.grid',
     label: 'Show Grid',
     description: 'Toggle the non-destructive canvas grid guide',
     category: 'Canvas View',
     defaultShortcut: "Ctrl+'",
+  },
+  {
+    id: 'page.previous',
+    label: 'Previous Page',
+    description: 'Open the previous page of the comic project',
+    category: 'Canvas View',
+    defaultShortcut: 'Ctrl+PageUp',
+  },
+  {
+    id: 'page.next',
+    label: 'Next Page',
+    description: 'Open the next page of the comic project',
+    category: 'Canvas View',
+    defaultShortcut: 'Ctrl+PageDown',
+  },
+  {
+    id: 'page.read',
+    label: 'Read Comic',
+    description: 'Show the comic project on the whole screen, as its readers see it',
+    category: 'Canvas View',
+    defaultShortcut: 'Ctrl+Shift+B',
   },
   {
     id: 'view.rotateLeft',
@@ -641,7 +750,7 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
   {
     id: 'layer.mergeDown',
     label: 'Merge with Layer Below',
-    description: 'Merge the active layer into the raster layer below it',
+    description: 'Merge the selected layers, or the active layer into the raster layer below it',
     category: 'Layer',
     defaultShortcut: 'Ctrl+E',
   },
@@ -709,11 +818,32 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     defaultShortcut: '',
   },
   {
+    id: 'layer.solo',
+    label: 'Solo / Isolate Layer',
+    description: 'Show only the active layer, press again to bring the other layers back',
+    category: 'Layer',
+    defaultShortcut: '',
+  },
+  {
     id: 'layer.selectPixels',
     label: 'Select Layer Pixels',
     description: 'Create a selection from the opaque pixels of the active layer',
     category: 'Layer',
     defaultShortcut: '',
+  },
+  {
+    id: 'layer.clear',
+    label: 'Clear Active Layer',
+    description: 'Clear everything on the active layer, even with a selection',
+    category: 'Layer',
+    defaultShortcut: '',
+  },
+  {
+    id: 'layer.delete',
+    label: 'Delete Layer',
+    description: 'Delete the active or selected unlocked layers',
+    category: 'Layer',
+    defaultShortcut: 'Shift+Delete',
   },
 
   // --- Edit ---
@@ -905,6 +1035,7 @@ const SPECIAL_KEY_SPECS: readonly KeyCodeSpec[] = [
   { key: 'ArrowDown', code: 'ArrowDown', aliases: ['arrowdown', 'down'] },
   { key: 'ArrowLeft', code: 'ArrowLeft', aliases: ['arrowleft', 'left'] },
   { key: 'ArrowRight', code: 'ArrowRight', aliases: ['arrowright', 'right'] },
+  { key: 'Insert', code: 'Insert', aliases: ['insert', 'ins'] },
   { key: 'Home', code: 'Home', aliases: ['home'] },
   { key: 'End', code: 'End', aliases: ['end'] },
   { key: 'PageUp', code: 'PageUp', aliases: ['pageup'] },
@@ -1482,7 +1613,7 @@ export class SpringLoadedSubToolController {
     currentPresetId: BrushPresetId
   ): boolean {
     if (
-      (currentTool === 'brush' || currentTool === 'decoration') &&
+      isBrushLikeTool(currentTool) &&
       currentPresetId === targetPresetId
     ) {
       return false;
@@ -1516,7 +1647,7 @@ export class SpringLoadedSubToolController {
     const heldMs = this.nowFn() - hold.downAt;
     if (
       (heldMs >= this.thresholdMs || hold.usedWhileHeld) &&
-      (currentTool === 'brush' || currentTool === 'decoration') &&
+      isBrushLikeTool(currentTool) &&
       currentPresetId === hold.targetPresetId
     ) {
       return { tool: hold.prevTool, presetId: hold.prevPresetId };
@@ -1534,7 +1665,7 @@ export class SpringLoadedSubToolController {
     const heldMs = this.nowFn() - hold.downAt;
     if (
       (heldMs >= this.thresholdMs || hold.usedWhileHeld) &&
-      (currentTool === 'brush' || currentTool === 'decoration') &&
+      isBrushLikeTool(currentTool) &&
       currentPresetId === hold.targetPresetId
     ) {
       return { tool: hold.prevTool, presetId: hold.prevPresetId };
@@ -1544,7 +1675,18 @@ export class SpringLoadedSubToolController {
 }
 
 /**
- * Builds dynamic CommandDefinitions for all Custom SubTool Groups, Custom/Imported Brushes,
+ * Built-in groups that can have a shortcut. Imported is listed once there is an imported brush.
+ */
+export function getBuiltinSubToolGroups(
+  customBrushes: readonly CspBrush[]
+): { id: string; label: string }[] {
+  return customBrushes.length > 0
+    ? [...BUILTIN_BRUSH_SECTIONS, { id: 'custom', label: 'Imported' }]
+    : BUILTIN_BRUSH_SECTIONS;
+}
+
+/**
+ * Builds dynamic CommandDefinitions for all SubTool Groups, Custom/Imported Brushes,
  * and Built-in SubTools (Brush + Decoration) so users can bind direct keyboard shortcuts to any of them.
  */
 export function buildSubToolShortcutCommands(
@@ -1581,7 +1723,21 @@ export function buildSubToolShortcutCommands(
     });
   }
 
-  // 2. Custom / Imported User Brushes
+  // 2. Built-in SubTool Groups
+  for (const group of getBuiltinSubToolGroups(customBrushes)) {
+    const name = td(group.label);
+    result.push({
+      id: getSubToolGroupCommandId(group.id),
+      label: t('Group: {name}', { name }),
+      description: t('Open the "{name}" sub tool group with its last used brush', { name }),
+      category: 'Sub Tools',
+      defaultShortcut: '',
+      subToolGroupId: group.id,
+      isCustomSubTool: false,
+    });
+  }
+
+  // 3. Custom / Imported User Brushes
   for (const brush of customBrushes) {
     const owner = ownerMap.get(brush.id);
     result.push({
@@ -1600,7 +1756,7 @@ export function buildSubToolShortcutCommands(
     });
   }
 
-  // 3. Built-in Sub Tools (Brush + Decoration), excluding user-deleted defaults
+  // 4. Built-in Sub Tools (Brush + Decoration), excluding user-deleted defaults
   for (const builtin of ALL_BUILTIN_BRUSHES) {
     if (isBuiltinBrushDeleted(builtin.id)) continue;
     const owner = ownerMap.get(builtin.id);
@@ -1708,7 +1864,11 @@ export class ShortcutManager {
     platform: ShortcutPlatform = detectShortcutPlatform()
   ): CommandDefinition[] {
     const activeOverrides = overridesOverride ?? this.overrides;
-    const allCommands = this.getCommands();
+    // Keys set by the user win over default keys, also those of commands added later
+    const isSet = (cmd: CommandDefinition) =>
+      Object.prototype.hasOwnProperty.call(activeOverrides, cmd.id);
+    const commands = this.getCommands();
+    const allCommands = [...commands.filter(isSet), ...commands.filter((cmd) => !isSet(cmd))];
 
     const tryMatchAll = (ev: KeyboardEventLike): CommandDefinition[] => {
       // Pass 1: exact physical key match (so explicit Num+, Num-, Num0..9, NumEnter bindings
@@ -1787,6 +1947,47 @@ export const shortcutManager = new ShortcutManager(DEFAULT_COMMANDS);
 // Modifier Key Settings Helpers (shared by CanvasArea, GlobalShortcutListener, Navigation)
 // ---------------------------------------------------------------------------
 
+/**
+ * Selection tools that inherently consume bare `Shift` (Add), bare `Alt` (Subtract),
+ * and `Shift + Alt` (Intersect) via `getCombineMode` in `useSelectionTools.ts`.
+ */
+export function isSelectionCombineTool(tool?: ToolType | null): boolean {
+  return tool === 'select-rect' || tool === 'select-lasso' || tool === 'select-wand';
+}
+
+/**
+ * Returns `true` when `slot` is inherently reserved by `tool` and must take precedence
+ * over global Modifier Key settings while `tool` is active.
+ */
+export function isModifierSlotReservedByTool(
+  slot: ModifierKeySlot,
+  tool?: ToolType | null
+): boolean {
+  if (isSelectionCombineTool(tool)) {
+    return slot === 'shift' || slot === 'alt' || slot === 'shiftAlt';
+  }
+  return false;
+}
+
+/**
+ * Returns a `ModifierKeySettings` view with any slots inherently reserved by `tool` masked to `'none'`.
+ * Non-conflicting slots (`space`, `ctrl*`, `rightClick`, `middleClick`, stylus barrel buttons) are preserved.
+ */
+export function getEffectiveModifierKeysForTool(
+  settings: ModifierKeySettings = DEFAULT_MODIFIER_KEY_SETTINGS,
+  tool?: ToolType | null
+): ModifierKeySettings {
+  if (!isSelectionCombineTool(tool)) {
+    return settings;
+  }
+  return {
+    ...settings,
+    shift: 'none',
+    alt: 'none',
+    shiftAlt: 'none',
+  };
+}
+
 export interface PointerModifierContext {
   button: number;
   pointerType: string;
@@ -1798,17 +1999,40 @@ export interface PointerModifierContext {
 }
 
 export interface ResolvedPointerModifier {
-  slot: ModifierKeySlot;
+  /** 'heldKey' is a key from the shortcut list, see heldCanvasAction.ts */
+  slot: ModifierKeySlot | 'heldKey';
   action: ModifierAction;
 }
 
 /**
+ * Tablet drivers often send the side buttons of the pen as right and middle clicks of a mouse.
+ * Such a click follows the setting of the pen button once that was changed from its default, and
+ * the setting of the mouse button until then.
+ */
+function resolvePenSideButtonSentAsMouse(
+  button: number,
+  settings: ModifierKeySettings
+): ResolvedPointerModifier | null {
+  if ((button !== 1 && button !== 2) || !isPenNearby()) return null;
+  // GDK numbers the lower button 2 (middle), Windows drivers use the right click for it.
+  const lowerButton = isWebKitGtkRuntime() ? 1 : 2;
+  const slot = button === lowerButton ? 'stylusButton1' : 'stylusButton2';
+  const action = settings[slot];
+  return action !== DEFAULT_MODIFIER_KEY_SETTINGS[slot] ? { slot, action } : null;
+}
+
+/**
  * Resolves the highest-specificity modifier action for a pointerdown event on the canvas.
+ * When `activeTool` is provided, slots inherently reserved by that tool take priority over global settings.
  */
 export function resolvePointerModifierAction(
   ctx: PointerModifierContext,
-  settings: ModifierKeySettings = DEFAULT_MODIFIER_KEY_SETTINGS
+  settings: ModifierKeySettings = DEFAULT_MODIFIER_KEY_SETTINGS,
+  activeTool?: ToolType | null
 ): ResolvedPointerModifier | null {
+  const effectiveSettings = activeTool
+    ? getEffectiveModifierKeysForTool(settings, activeTool)
+    : settings;
   const isPen = ctx.pointerType === 'pen';
   const ctrl =
     detectShortcutPlatform() === 'mac' ? ctx.ctrlKey || ctx.metaKey : ctx.ctrlKey;
@@ -1816,68 +2040,92 @@ export function resolvePointerModifierAction(
   // 1. Non-primary buttons (Stylus barrel buttons, Right click, Middle click)
   if (isPen) {
     if (ctx.button === 2 || ctx.button === 3) {
-      const action = settings.stylusButton1;
+      const action = effectiveSettings.stylusButton1;
       return action !== 'none' ? { slot: 'stylusButton1', action } : null;
     }
     // Per W3C Pointer Events Level 2/3, button === 5 on `pointerType === 'pen'` is the
     // Pen Eraser (PEN_FLAG_ERASER), NOT Stylus Barrel Button 2 — never map it to 'pan'.
     if (ctx.button === 4) {
-      const action = settings.stylusButton2;
+      const action = effectiveSettings.stylusButton2;
       return action !== 'none' ? { slot: 'stylusButton2', action } : null;
     }
   } else {
+    const penButton =
+      ctx.pointerType === 'mouse'
+        ? resolvePenSideButtonSentAsMouse(ctx.button, effectiveSettings)
+        : null;
+    if (penButton) return penButton.action !== 'none' ? penButton : null;
     if (ctx.button === 2) {
-      const action = settings.rightClick;
+      const action = effectiveSettings.rightClick;
       return action !== 'none' ? { slot: 'rightClick', action } : null;
     }
     if (ctx.button === 1) {
-      const action = settings.middleClick;
+      const action = effectiveSettings.middleClick;
       return action !== 'none' ? { slot: 'middleClick', action } : null;
     }
     if (ctx.button === 3) {
-      const action = settings.stylusButton1;
+      const action = effectiveSettings.stylusButton1;
       return action !== 'none' ? { slot: 'stylusButton1', action } : null;
     }
     if (ctx.button === 4) {
-      const action = settings.stylusButton2;
+      const action = effectiveSettings.stylusButton2;
       return action !== 'none' ? { slot: 'stylusButton2', action } : null;
     }
   }
 
   // 2. Primary button (button 0) combined with held keyboard modifiers (2-key combos first)
   if (ctx.button === 0) {
+    const heldAction = getHeldCanvasAction();
+    if (heldAction !== 'none') return { slot: 'heldKey', action: heldAction };
     if (ctrl && ctx.altKey && !ctx.isSpaceDown) {
-      return settings.ctrlAlt !== 'none' ? { slot: 'ctrlAlt', action: settings.ctrlAlt } : null;
+      return effectiveSettings.ctrlAlt !== 'none'
+        ? { slot: 'ctrlAlt', action: effectiveSettings.ctrlAlt }
+        : null;
     }
     if (ctx.shiftKey && ctx.altKey && !ctrl && !ctx.isSpaceDown) {
-      return settings.shiftAlt !== 'none' ? { slot: 'shiftAlt', action: settings.shiftAlt } : null;
+      return effectiveSettings.shiftAlt !== 'none'
+        ? { slot: 'shiftAlt', action: effectiveSettings.shiftAlt }
+        : null;
     }
-    if (ctrl && ctx.isSpaceDown && !ctx.altKey) {
-      return settings.ctrlSpace !== 'none'
-        ? { slot: 'ctrlSpace', action: settings.ctrlSpace }
+    // With Alt a zoom click goes out, so it does not end the zoom
+    if (
+      ctrl &&
+      ctx.isSpaceDown &&
+      (!ctx.altKey || effectiveSettings.ctrlSpace === 'zoom-drag')
+    ) {
+      return effectiveSettings.ctrlSpace !== 'none'
+        ? { slot: 'ctrlSpace', action: effectiveSettings.ctrlSpace }
         : null;
     }
     if (ctx.shiftKey && ctx.isSpaceDown && !ctrl && !ctx.altKey) {
-      return settings.shiftSpace !== 'none'
-        ? { slot: 'shiftSpace', action: settings.shiftSpace }
+      return effectiveSettings.shiftSpace !== 'none'
+        ? { slot: 'shiftSpace', action: effectiveSettings.shiftSpace }
         : null;
     }
     if (ctx.altKey && ctx.isSpaceDown && !ctrl && !ctx.shiftKey) {
-      return settings.altSpace !== 'none'
-        ? { slot: 'altSpace', action: settings.altSpace }
+      return effectiveSettings.altSpace !== 'none'
+        ? { slot: 'altSpace', action: effectiveSettings.altSpace }
         : null;
     }
     if (ctx.isSpaceDown && !ctrl && !ctx.altKey && !ctx.shiftKey) {
-      return settings.space !== 'none' ? { slot: 'space', action: settings.space } : null;
+      return effectiveSettings.space !== 'none'
+        ? { slot: 'space', action: effectiveSettings.space }
+        : null;
     }
     if (ctx.altKey && !ctrl && !ctx.shiftKey && !ctx.isSpaceDown) {
-      return settings.alt !== 'none' ? { slot: 'alt', action: settings.alt } : null;
+      return effectiveSettings.alt !== 'none'
+        ? { slot: 'alt', action: effectiveSettings.alt }
+        : null;
     }
     if (ctrl && !ctx.altKey && !ctx.shiftKey && !ctx.isSpaceDown) {
-      return settings.ctrl !== 'none' ? { slot: 'ctrl', action: settings.ctrl } : null;
+      return effectiveSettings.ctrl !== 'none'
+        ? { slot: 'ctrl', action: effectiveSettings.ctrl }
+        : null;
     }
     if (ctx.shiftKey && !ctrl && !ctx.altKey && !ctx.isSpaceDown) {
-      return settings.shift !== 'none' ? { slot: 'shift', action: settings.shift } : null;
+      return effectiveSettings.shift !== 'none'
+        ? { slot: 'shift', action: effectiveSettings.shift }
+        : null;
     }
   }
 
@@ -1886,19 +2134,28 @@ export function resolvePointerModifierAction(
 
 /**
  * Resolves the active cursor/hover action for currently held keyboard modifiers (without clicking).
+ * When `activeTool` is provided, slots inherently reserved by that tool resolve to `'none'`.
  */
 export function resolveHeldKeyModifierAction(
   state: { ctrl: boolean; shift: boolean; alt: boolean; space: boolean },
-  settings: ModifierKeySettings = DEFAULT_MODIFIER_KEY_SETTINGS
+  settings: ModifierKeySettings = DEFAULT_MODIFIER_KEY_SETTINGS,
+  activeTool?: ToolType | null
 ): ModifierAction {
-  if (state.ctrl && state.alt && !state.space) return settings.ctrlAlt;
-  if (state.shift && state.alt && !state.ctrl && !state.space) return settings.shiftAlt;
-  if (state.ctrl && state.space && !state.alt) return settings.ctrlSpace;
-  if (state.shift && state.space && !state.ctrl && !state.alt) return settings.shiftSpace;
-  if (state.alt && state.space && !state.ctrl && !state.shift) return settings.altSpace;
-  if (state.space && !state.ctrl && !state.alt && !state.shift) return settings.space;
-  if (state.alt && !state.ctrl && !state.shift && !state.space) return settings.alt;
-  if (state.ctrl && !state.alt && !state.shift && !state.space) return settings.ctrl;
-  if (state.shift && !state.ctrl && !state.alt && !state.space) return settings.shift;
+  const heldAction = getHeldCanvasAction();
+  if (heldAction !== 'none') return heldAction;
+  const effectiveSettings = activeTool
+    ? getEffectiveModifierKeysForTool(settings, activeTool)
+    : settings;
+  if (state.ctrl && state.alt && !state.space) return effectiveSettings.ctrlAlt;
+  if (state.shift && state.alt && !state.ctrl && !state.space) return effectiveSettings.shiftAlt;
+  if (state.ctrl && state.space && (!state.alt || effectiveSettings.ctrlSpace === 'zoom-drag')) {
+    return effectiveSettings.ctrlSpace;
+  }
+  if (state.shift && state.space && !state.ctrl && !state.alt) return effectiveSettings.shiftSpace;
+  if (state.alt && state.space && !state.ctrl && !state.shift) return effectiveSettings.altSpace;
+  if (state.space && !state.ctrl && !state.alt && !state.shift) return effectiveSettings.space;
+  if (state.alt && !state.ctrl && !state.shift && !state.space) return effectiveSettings.alt;
+  if (state.ctrl && !state.alt && !state.shift && !state.space) return effectiveSettings.ctrl;
+  if (state.shift && !state.ctrl && !state.alt && !state.space) return effectiveSettings.shift;
   return 'none';
 }

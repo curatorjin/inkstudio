@@ -6,7 +6,7 @@ import {
   Settings,
   BookOpen,
   Blend,
-} from 'lucide-react';
+} from '../icons';
 import { ToolType, BrushSettings } from '../types/editor';
 import { useI18n } from '../i18n';
 

@@ -5,9 +5,11 @@ use super::types::{
     BlendMode, CanvasColorMode, CanvasDimensions, CanvasTextureConfig, DocumentId,
     DocumentMetaSnapshot, ExpressionColor, LayerId, LayerNodeMeta, LayerPropsPatch, LayerType,
 };
+use crate::collab::raster_digests;
 use crate::history::{
     format_time_hms, next_history_id, unix_now_ms, AppliedHistoryChange, CanvasResizeDelta,
     HistoryEntry, HistoryItemMeta, HistoryStack, LayerTreeMutation, SelectiveUndoOutcome,
+    ContentDelta, LayerContent, ResizedContent, ResizedContentDelta, StrokeListDelta,
 };
 use crate::io::compositor_cpu;
 use crate::io::png_codec;
@@ -33,6 +35,36 @@ impl LayerNode {
         Self { meta, grid }
     }
 
+    /// Gives an empty vector layer its stroke list. Older files and recovery logs leave the list
+    /// out, which otherwise marks a layer that has only pixels and takes no strokes.
+    pub(crate) fn restore_stroke_list(&mut self) {
+        if self.meta.layer_type == LayerType::Vector
+            && self.meta.vector_strokes.is_none()
+            && self.grid.tiles.is_empty()
+        {
+            self.meta.vector_strokes = Some(serde_json::Value::Array(Vec::new()));
+        }
+    }
+
+    fn content(&self) -> LayerContent {
+        LayerContent {
+            name: self.meta.name.clone(),
+            layer_type: self.meta.layer_type,
+            text_data: self.meta.text_data.clone(),
+            vector_strokes: self.meta.vector_strokes.clone(),
+        }
+    }
+
+    /// Sets the content and returns the one from before.
+    fn set_content(&mut self, content: LayerContent) -> LayerContent {
+        LayerContent {
+            name: std::mem::replace(&mut self.meta.name, content.name),
+            layer_type: std::mem::replace(&mut self.meta.layer_type, content.layer_type),
+            text_data: std::mem::replace(&mut self.meta.text_data, content.text_data),
+            vector_strokes: std::mem::replace(&mut self.meta.vector_strokes, content.vector_strokes),
+        }
+    }
+
     /// O(1) Copy-on-Write clone (duplicates metadata + shares `Arc<TileData>` tile refs).
     pub fn clone_cow(&self, new_id: impl Into<String>, new_name: impl Into<String>) -> Self {
         let mut meta = self.meta.clone();
@@ -42,6 +74,23 @@ impl LayerNode {
             meta,
             grid: self.grid.clone_cow(),
         }
+    }
+}
+
+/// Equal JSON, where 50.0 and 50 are the same number: the app turns one into the other. Reading
+/// a number from JSON can also change its last bit, so a tiny difference counts as equal.
+fn same_json(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Number, Object};
+    match (a, b) {
+        (Number(a), Number(b)) => match (a.as_f64(), b.as_f64()) {
+            (Some(a), Some(b)) => (a - b).abs() <= 1e-12 * a.abs().max(b.abs()),
+            _ => a == b,
+        },
+        (Array(a), Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_json(a, b)),
+        (Object(a), Object(b)) => {
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same_json(v, w)))
+        }
+        _ => a == b,
     }
 }
 
@@ -69,6 +118,11 @@ pub struct Document {
     pub selection: Option<crate::selection::SparseSelectionMask>,
     pub dirty_for_render: bool,
     pub last_accessed_ms: u64,
+    /// Layers the canvas does not show although they are visible: cels of other animation frames.
+    /// Follows the display configuration, is never saved.
+    pub hidden_on_canvas: Arc<HashSet<LayerId>>,
+    /// Set only inside [`Self::ignoring_locks`].
+    ignores_locks: bool,
 }
 
 impl Document {
@@ -169,6 +223,8 @@ impl Document {
             selection: None,
             dirty_for_render: true,
             last_accessed_ms: now,
+            hidden_on_canvas: Arc::default(),
+            ignores_locks: false,
         };
 
         // Generate tiny 64×64 PNG thumbnail for the background layer immediately
@@ -222,6 +278,8 @@ impl Document {
             selection: None,
             dirty_for_render: true,
             last_accessed_ms: now,
+            hidden_on_canvas: Arc::default(),
+            ignores_locks: false,
         }
     }
 
@@ -281,6 +339,9 @@ impl Document {
                 layer_tree_delta: None,
                 canvas_resize_delta: None,
                 document_state_delta: Some(delta_val),
+                selection_delta: None,
+                stroke_list_delta: None,
+                content_delta: None,
                 peer_id: None,
                 stroke_id: None,
                 is_mask_edit: false,
@@ -332,6 +393,26 @@ impl Document {
                 return false;
             }
             cur_id = node.meta.parent_id.as_deref();
+        }
+        true
+    }
+
+    /// Whether the canvas shows the layer: visible, and neither it nor a folder around it is a cel
+    /// of another animation frame. For tools that work with what the user sees.
+    pub fn is_layer_shown(&self, layer_id: &str) -> bool {
+        if !self.is_layer_effectively_visible(layer_id) {
+            return false;
+        }
+        if self.hidden_on_canvas.is_empty() {
+            return true;
+        }
+        let mut cur_id = Some(layer_id);
+        for _ in 0..=64 {
+            let Some(id) = cur_id else { break };
+            if self.hidden_on_canvas.contains(id) {
+                return false;
+            }
+            cur_id = self.layer(id).and_then(|l| l.meta.parent_id.as_deref());
         }
         true
     }
@@ -434,6 +515,9 @@ impl Document {
             }),
             canvas_resize_delta: None,
             document_state_delta: None,
+            selection_delta: None,
+            stroke_list_delta: None,
+            content_delta: None,
             peer_id: None,
             stroke_id: None,
             is_mask_edit: false,
@@ -493,12 +577,167 @@ impl Document {
         layer_meta
     }
 
+    /// Returns true if any strict ancestor folder of `layer_id` is locked.
+    pub fn has_locked_ancestor(&self, layer_id: &str) -> bool {
+        let mut cur_id = self
+            .layer(layer_id)
+            .and_then(|l| l.meta.parent_id.as_deref());
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                return true;
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+        false
+    }
+
+    /// Runs `op` as if no layer was locked. Locks stop the user's own edits; a change that a
+    /// collaborator has made already, or a redraw from layer data, must land on locked layers too.
+    pub fn ignoring_locks<R>(&mut self, op: impl FnOnce(&mut Self) -> R) -> R {
+        let before = std::mem::replace(&mut self.ignores_locks, true);
+        let result = op(self);
+        self.ignores_locks = before;
+        result
+    }
+
+    /// Returns true if the layer itself or any ancestor folder is locked.
+    pub fn is_layer_effectively_locked(&self, layer_id: &str) -> bool {
+        if self.ignores_locks {
+            return false;
+        }
+        let mut cur_id: Option<&str> = Some(layer_id);
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                return true;
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+        false
+    }
+
+    /// If `layer_id` has any locked strict ancestor folder, returns `(parent_id, insert_idx)`
+    /// placing a new item directly above the topmost locked ancestor folder.
+    pub fn resolve_unlocked_ancestor_escape(
+        &self,
+        layer_id: &str,
+    ) -> Option<(Option<LayerId>, usize)> {
+        let mut cur_id = self
+            .layer(layer_id)
+            .and_then(|l| l.meta.parent_id.as_deref());
+        let mut topmost_locked: Option<&str> = None;
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                topmost_locked = Some(id);
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+        let top_id = topmost_locked?;
+        let top_idx = self.layer_index(top_id)?;
+        let parent_id = self.layers[top_idx].meta.parent_id.clone();
+        Some((parent_id, top_idx))
+    }
+
+    /// Resolves `(parent_id, insert_idx)` for inserting or pasting a new layer relative to
+    /// `anchor_id`, escaping directly above the topmost locked ancestor folder so the new layer
+    /// is immediately editable and never trapped inside a locked group.
+    pub fn resolve_unlocked_insertion_target(
+        &self,
+        anchor_id: Option<&str>,
+    ) -> (Option<LayerId>, usize) {
+        let Some(aid) = anchor_id else {
+            return (None, 0);
+        };
+        let Some(anchor_idx) = self.layer_index(aid) else {
+            return (None, 0);
+        };
+        let anchor = &self.layers[anchor_idx];
+        let anchor_is_folder = matches!(
+            anchor.meta.layer_type,
+            LayerType::Folder | LayerType::FrameFolder
+        );
+
+        let mut topmost_locked: Option<&str> = if anchor_is_folder && anchor.meta.locked {
+            Some(aid)
+        } else {
+            None
+        };
+        let mut cur_id = anchor.meta.parent_id.as_deref();
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                topmost_locked = Some(id);
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+
+        if let Some(top_id) = topmost_locked {
+            if let Some(top_idx) = self.layer_index(top_id) {
+                return (self.layers[top_idx].meta.parent_id.clone(), top_idx);
+            }
+        }
+
+        if anchor_is_folder {
+            (Some(anchor.meta.id.clone()), anchor_idx + 1)
+        } else {
+            (anchor.meta.parent_id.clone(), anchor_idx)
+        }
+    }
+
+    /// Returns true if the layer cannot be deleted because it, any ancestor folder,
+    /// or any descendant inside it is locked.
+    pub fn is_layer_protected_from_delete(&self, layer_id: &str) -> bool {
+        if self.ignores_locks {
+            return false;
+        }
+        if self.is_layer_effectively_locked(layer_id) {
+            return true;
+        }
+        let subtree = self.collect_subtree_ids(layer_id);
+        subtree
+            .iter()
+            .any(|id| self.layer(id).is_some_and(|l| l.meta.locked))
+    }
+
     /// Deletes a layer (and any descendant layers if it is a folder), retaining O(1) CoW grid
     /// snapshots in history so Undo restores every pixel instantaneously.
     pub fn delete_layer(&mut self, layer_id: &str, record_history: bool) -> Result<Vec<LayerId>, String> {
         let Some(_) = self.layer_index(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
         };
+        if self.is_layer_protected_from_delete(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let before_layers: Vec<LayerNodeMeta> =
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
@@ -565,11 +804,18 @@ impl Document {
 
         let new_id = new_layer_id.into();
         let new_name = format!("{} Copy", self.layers[idx].meta.name);
-        let cloned = self.layers[idx].clone_cow(new_id.clone(), new_name);
+        let escape = self.resolve_unlocked_ancestor_escape(src_layer_id);
+        let mut cloned = self.layers[idx].clone_cow(new_id.clone(), new_name);
+        let insert_idx = if let Some((escaped_parent, top_idx)) = escape {
+            cloned.meta.parent_id = escaped_parent;
+            top_idx
+        } else {
+            idx
+        };
         let after_grid = (new_id.clone(), cloned.grid.clone_cow());
         let cloned_meta = cloned.meta.clone();
 
-        self.layers.insert(idx, cloned);
+        self.layers.insert(insert_idx, cloned);
         self.active_layer_id = Some(new_id.clone());
         self.dirty_for_render = true;
 
@@ -600,6 +846,51 @@ impl Document {
         let before_layers: Vec<LayerNodeMeta> =
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
+
+        let edits_protected_fields = patch.name.is_some()
+            || patch.opacity.is_some()
+            || patch.blend_mode.is_some()
+            || patch.alpha_locked.is_some()
+            || patch.clipped.is_some()
+            || patch.is_reference.is_some()
+            || patch.color_label.is_some()
+            || patch.is_tone_layer.is_some()
+            || patch.tone_enabled.is_some()
+            || patch.tone_frequency.is_some()
+            || patch.tone_angle.is_some()
+            || patch.tone_dot_shape.is_some()
+            || patch.tone_density.is_some()
+            || patch.tone_density_type.is_some()
+            || patch.tone_noise_size.is_some()
+            || patch.tone_noise_factor.is_some()
+            || patch.tone_offset_x.is_some()
+            || patch.tone_offset_y.is_some()
+            || patch.tone_texture_id.is_some()
+            || patch.tone_texture_scale.is_some()
+            || patch.tone_texture_mix.is_some()
+            || patch.tone_texture_invert.is_some()
+            || patch.tone_reflect_opacity.is_some()
+            || patch.tone_posterize.is_some()
+            || patch.tone_white.is_some()
+            || patch.layer_color_enabled.is_some()
+            || patch.layer_color.is_some()
+            || patch.layer_sub_color.is_some()
+            || patch.mono_threshold.is_some()
+            || patch.mono_express_black.is_some()
+            || patch.mono_express_white.is_some()
+            || patch.mask_enabled.is_some()
+            || patch.mask_linked.is_some()
+            || patch.adjustment_data.is_some()
+            || patch.styles.is_some()
+            || patch.comic_frames.is_some()
+            || patch.text_data.is_some()
+            || patch.vector_strokes.is_some()
+            || patch.impasto_light.is_some()
+            || patch.expression_color.is_some();
+
+        if edits_protected_fields && self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
 
         let Some(node) = self.layer_mut(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
@@ -708,6 +999,14 @@ impl Document {
         }
         if let Some(v) = patch.tone_reflect_opacity {
             node.meta.tone_reflect_opacity = Some(v);
+            visual_changed = true;
+        }
+        if let Some(v) = patch.tone_posterize {
+            node.meta.tone_posterize = Some(v);
+            visual_changed = true;
+        }
+        if let Some(v) = patch.tone_white {
+            node.meta.tone_white = Some(v);
             visual_changed = true;
         }
         if let Some(v) = patch.layer_color_enabled {
@@ -889,12 +1188,12 @@ impl Document {
     pub fn clear_layer(&mut self, layer_id: &str, record_history: bool) -> Result<(), String> {
         let is_bg = Self::is_background_layer_id(layer_id);
         let dims = self.dimensions;
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let Some(node) = self.layer_mut(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
         };
-        if node.meta.locked {
-            return Err("Target layer is locked".to_string());
-        }
         let before_snap = node.grid.snapshot_all_cow(TileKind::Raster);
         let before_impasto_snap = node.grid.snapshot_all_cow(TileKind::ImpastoHeight);
         if is_bg {
@@ -904,6 +1203,7 @@ impl Document {
         } else {
             node.grid.clear_raster();
         }
+        let has_strokes = node.meta.vector_strokes.is_some();
         let mut deltas = node
             .grid
             .diff_from_full_snapshot(layer_id, TileKind::Raster, &before_snap);
@@ -912,9 +1212,11 @@ impl Document {
             TileKind::ImpastoHeight,
             &before_impasto_snap,
         ));
+        let stroke_list_delta =
+            has_strokes.then(|| self.set_stroke_list(layer_id, Vec::new())).flatten();
         self.dirty_for_render = true;
 
-        if record_history && !deltas.is_empty() {
+        if record_history && (!deltas.is_empty() || stroke_list_delta.is_some()) {
             let now = unix_now_ms();
             self.history.push(HistoryEntry {
                 meta: HistoryItemMeta {
@@ -931,6 +1233,9 @@ impl Document {
                 layer_tree_delta: None,
                 canvas_resize_delta: None,
                 document_state_delta: None,
+                selection_delta: None,
+                stroke_list_delta,
+                content_delta: None,
                 peer_id: None,
                 stroke_id: None,
                 is_mask_edit: false,
@@ -963,13 +1268,15 @@ impl Document {
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
 
+        let bg_blocked = (!is_bg && self.is_layer_effectively_locked(layer_id))
+            || (is_bg && self.has_locked_ancestor(layer_id));
+        if bg_blocked {
+            return Err("Target layer is locked".to_string());
+        }
         let (before_grid, after_grid) = {
             let Some(node) = self.layer_mut(layer_id) else {
                 return Err(format!("Layer not found: {layer_id}"));
             };
-            if !is_bg && node.meta.locked {
-                return Err("Target layer is locked".to_string());
-            }
             if !node.meta.layer_type.has_tiles() {
                 return Err("Target layer does not support solid fill".to_string());
             }
@@ -1022,15 +1329,59 @@ impl Document {
         default_value: u8,
         record_history: bool,
     ) -> Result<LayerNodeMeta, String> {
+        self.add_layer_mask_with(layer_id, default_value, None, record_history, None)
+    }
+
+    /// Attaches a layer mask that reveals the active selection and hides the rest (the other way
+    /// round when `invert`). Without a selection the mask is uniform: reveal all, or hide all
+    /// when `invert`.
+    pub fn add_layer_mask_from_selection(
+        &mut self,
+        layer_id: &str,
+        invert: bool,
+        record_history: bool,
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> Result<LayerNodeMeta, String> {
+        let doc_rect = RectI32::new(0, 0, self.dimensions.width, self.dimensions.height);
+        let content = self.selection.as_ref().and_then(|sel| {
+            let rect = sel.bounds.intersect(doc_rect);
+            if rect.is_empty() {
+                return None;
+            }
+            let mut mask8 = sel.read_rect(rect);
+            if invert {
+                mask8.iter_mut().for_each(|m| *m = 255 - *m);
+            }
+            Some((rect, mask8))
+        });
+        // Outside the selection: hidden, unless inverted. No selection: revealed, unless inverted.
+        let default_value = if content.is_some() == invert { 255 } else { 0 };
+        self.add_layer_mask_with(layer_id, default_value, content, record_history, scratch)
+    }
+
+    fn add_layer_mask_with(
+        &mut self,
+        layer_id: &str,
+        default_value: u8,
+        content: Option<(RectI32, Vec<u8>)>,
+        record_history: bool,
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> Result<LayerNodeMeta, String> {
         let before_layers: Vec<LayerNodeMeta> =
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
 
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let Some(node) = self.layer_mut(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
         };
         let before_grid = (layer_id.to_string(), node.grid.clone_cow());
         node.grid.init_mask(default_value);
+        if let Some((rect, mask8)) = content {
+            node.grid.write_mask8_rect(&mask8, rect, scratch)?;
+        }
         node.meta.has_mask = true;
         node.meta.mask_enabled = Some(true);
         node.meta.mask_linked = Some(true);
@@ -1068,6 +1419,9 @@ impl Document {
         let before_active = self.active_layer_id.clone();
         let dims = self.dimensions;
 
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let Some(node) = self.layer_mut(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
         };
@@ -1184,14 +1538,15 @@ impl Document {
         };
         let src_type = self.layers[src_idx].meta.layer_type;
         if (!matches!(src_type, LayerType::Raster | LayerType::Adjustment))
-            || self.layers[src_idx].meta.locked
+            || self.is_layer_effectively_locked(src_layer_id)
         {
             return Err("Source layer cannot be merged down".to_string());
         }
         let dst_idx = ((src_idx + 1)..self.layers.len())
             .find(|&i| self.layers[i].meta.layer_type == LayerType::Raster)
             .ok_or_else(|| "No raster layer below to merge into".to_string())?;
-        if self.layers[dst_idx].meta.locked {
+        let dst_id_check = self.layers[dst_idx].meta.id.clone();
+        if self.is_layer_effectively_locked(&dst_id_check) {
             return Err("Destination layer is locked".to_string());
         }
 
@@ -1410,6 +1765,9 @@ impl Document {
             LayerType::Folder | LayerType::FrameFolder
         ) {
             return Err(format!("Layer {folder_id} is not a folder"));
+        }
+        if self.is_layer_protected_from_delete(folder_id) {
+            return Err("Target folder is locked".to_string());
         }
 
         let before_layers: Vec<LayerNodeMeta> =
@@ -1835,12 +2193,107 @@ impl Document {
                 layer_tree_delta: None,
                 canvas_resize_delta: None,
                 document_state_delta: None,
+                selection_delta: None,
+                stroke_list_delta: None,
+                content_delta: None,
                 peer_id,
                 stroke_id,
                 is_mask_edit: is_mask,
             });
         }
         Ok(touched)
+    }
+
+    /// Replaces the text and the pixels of a text layer in one undo step. `rects` hold the drawn
+    /// text as RGBA8; everything else on the layer becomes empty.
+    pub fn commit_text_layer(
+        &mut self,
+        layer_id: &str,
+        name: String,
+        text_data: serde_json::Value,
+        rects: &[(RectI32, &[u8])],
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> Result<(), String> {
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
+        let node = self
+            .layer_mut(layer_id)
+            .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
+        if node.meta.layer_type != LayerType::Text {
+            return Err(format!("Not a text layer: {layer_id}"));
+        }
+
+        let mut grid = node.grid.clone_cow();
+        grid.clear_raster();
+        let threshold = node.meta.mono_threshold.unwrap_or(128);
+        for (rect, bytes) in rects {
+            grid.write_rgba8_rect(bytes, *rect, threshold, scratch)?;
+        }
+        let before = node.grid.snapshot_all_cow(TileKind::Raster);
+        let tile_deltas = grid.diff_from_full_snapshot(layer_id, TileKind::Raster, &before);
+        node.grid = grid;
+        let after = LayerContent {
+            name,
+            layer_type: LayerType::Text,
+            text_data: Some(text_data),
+            vector_strokes: node.meta.vector_strokes.clone(),
+        };
+        let content_delta = ContentDelta {
+            layer_id: layer_id.to_string(),
+            rasterized: Vec::new(),
+            before: node.set_content(after.clone()),
+            after,
+        };
+        self.dirty_for_render = true;
+
+        let Self { history, layers, .. } = self;
+        let completed = layers
+            .iter()
+            .find(|l| l.meta.id == layer_id)
+            .is_some_and(|l| history.complete_added_text_layer(&l.meta, &l.grid));
+        if !completed {
+            self.record_layer_step(layer_id, "text", "Edit Text Layer", tile_deltas, None, None, None);
+            if let Some(entry) = self.history.entries_mut().last_mut() {
+                entry.content_delta = Some(content_delta);
+            }
+        }
+        Ok(())
+    }
+
+    /// Turns a text or vector layer into a raster layer with the same pixels, as one undo step.
+    /// Does nothing to other layers.
+    pub fn rasterize_layer(
+        &mut self,
+        layer_id: &str,
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> Result<(), String> {
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
+        let node = self
+            .layer_mut(layer_id)
+            .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
+        if !matches!(node.meta.layer_type, LayerType::Text | LayerType::Vector) {
+            return Ok(());
+        }
+        let after = LayerContent {
+            name: node.meta.name.clone(),
+            layer_type: LayerType::Raster,
+            text_data: None,
+            vector_strokes: None,
+        };
+        let content_delta = ContentDelta {
+            layer_id: layer_id.to_string(),
+            rasterized: raster_digests(&node.grid, scratch),
+            before: node.set_content(after.clone()),
+            after,
+        };
+        self.record_layer_step(layer_id, "layer", "Rasterize Layer", Vec::new(), None, None, None);
+        if let Some(entry) = self.history.entries_mut().last_mut() {
+            entry.content_delta = Some(content_delta);
+        }
+        Ok(())
     }
 
     /// Commits a batch of already-computed CoW tile deltas (e.g. from a live native DX12 brush stroke)
@@ -1856,6 +2309,32 @@ impl Document {
     ) -> Option<String> {
         if tile_deltas.is_empty() {
             return None;
+        }
+        Some(self.record_layer_step(
+            layer_id,
+            action_type,
+            label,
+            tile_deltas,
+            None,
+            peer_id,
+            stroke_id,
+        ))
+    }
+
+    /// Records changed pixels of a layer, together with its changed vector strokes.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_layer_step(
+        &mut self,
+        layer_id: &str,
+        action_type: &str,
+        label: &str,
+        mut tile_deltas: Vec<CowTileDelta>,
+        stroke_list_delta: Option<StrokeListDelta>,
+        peer_id: Option<String>,
+        stroke_id: Option<String>,
+    ) -> String {
+        if let Some(node) = self.layer_mut(layer_id) {
+            node.grid.remove_relief_of_erased_paint(layer_id, &mut tile_deltas, None);
         }
         let now = unix_now_ms();
         let entry_id = next_history_id("hist", now);
@@ -1874,15 +2353,62 @@ impl Document {
             layer_tree_delta: None,
             canvas_resize_delta: None,
             document_state_delta: None,
+            selection_delta: None,
+            stroke_list_delta,
+            content_delta: None,
             peer_id,
             stroke_id,
             is_mask_edit: false,
         });
         self.dirty_for_render = true;
-        Some(entry_id)
+        entry_id
+    }
+
+    /// Adds and removes the strokes of `delta` in the current list. `false` when its layer is gone
+    /// or was rasterized.
+    pub fn apply_stroke_list_delta(&mut self, delta: &StrokeListDelta, is_undo: bool) -> bool {
+        let Some(node) =
+            self.layer_mut(&delta.layer_id).filter(|n| n.meta.layer_type == LayerType::Vector)
+        else {
+            return false;
+        };
+        let mut strokes = match node.meta.vector_strokes.take() {
+            Some(serde_json::Value::Array(strokes)) => strokes,
+            _ => Vec::new(),
+        };
+        delta.apply(&mut strokes, is_undo);
+        node.meta.vector_strokes = Some(serde_json::Value::Array(strokes));
+        true
+    }
+
+    fn apply_stroke_step(
+        &mut self,
+        delta: &StrokeListDelta,
+        is_undo: bool,
+        change: &mut AppliedHistoryChange,
+    ) {
+        if self.apply_stroke_list_delta(delta, is_undo) {
+            change.changed_layer_ids.insert(delta.layer_id.clone());
+            change.stroke_changes.push(if is_undo { delta.inverse() } else { delta.clone() });
+        }
+    }
+
+    /// Replaces the stroke list of a vector layer and returns the difference for the history.
+    pub(crate) fn set_stroke_list(
+        &mut self,
+        layer_id: &str,
+        strokes: Vec<serde_json::Value>,
+    ) -> Option<StrokeListDelta> {
+        let node = self.layer_mut(layer_id)?;
+        let before = node.meta.vector_strokes.take();
+        let before = before.as_ref().and_then(|v| v.as_array()).map_or(&[][..], Vec::as_slice);
+        let delta = StrokeListDelta::between(layer_id, before, &strokes);
+        node.meta.vector_strokes = Some(serde_json::Value::Array(strokes));
+        delta
     }
 
     /// Resizes or crops the entire document across all layers with an atomic CoW undo step.
+    /// `document_state_delta` is what the app has to restore together with the canvas.
     #[allow(clippy::too_many_arguments)]
     pub fn resize_canvas(
         &mut self,
@@ -1892,6 +2418,8 @@ impl Document {
         scale_content: bool,
         bg_hex: &str,
         record_history: bool,
+        document_state_delta: Option<serde_json::Value>,
+        contents: Vec<ResizedContent>,
         scratch: Option<&dyn ScratchBackend>,
     ) -> Result<(), String> {
         if new_dims.width == 0 || new_dims.height == 0 {
@@ -1934,6 +2462,8 @@ impl Document {
             .map(|l| (l.meta.id.clone(), l.grid.clone_cow()))
             .collect();
 
+        let contents = contents.into_iter().filter_map(|c| self.set_resized_content(c)).collect();
+
         self.dimensions = new_dims;
         self.selection = None;
         self.dirty_for_render = true;
@@ -1963,8 +2493,12 @@ impl Document {
                     after_dimensions: new_dims,
                     before_grids,
                     after_grids,
+                    contents,
                 }),
-                document_state_delta: None,
+                document_state_delta,
+                selection_delta: None,
+                stroke_list_delta: None,
+                content_delta: None,
                 peer_id: None,
                 stroke_id: None,
                 is_mask_edit: false,
@@ -1974,6 +2508,33 @@ impl Document {
         Ok(())
     }
 
+    /// Puts content at its new place. `None` when the layer is gone or no longer of that type.
+    fn set_resized_content(&mut self, content: ResizedContent) -> Option<ResizedContentDelta> {
+        let ResizedContent { layer_id, text_data, vector_strokes, comic_frames } = content;
+        let node = self.layer_mut(&layer_id)?;
+        let layer_type = node.meta.layer_type;
+        let text = text_data
+            .filter(|_| layer_type == LayerType::Text && node.meta.text_data.is_some())
+            .and_then(|after| Some((node.meta.text_data.replace(after.clone())?, after)));
+        let frames = comic_frames
+            .filter(|_| node.meta.comic_frames.is_some())
+            .and_then(|after| Some((node.meta.comic_frames.replace(after.clone())?, after)));
+        let strokes = vector_strokes
+            .filter(|_| layer_type == LayerType::Vector)
+            .and_then(|after| self.set_stroke_list(&layer_id, after));
+        (text.is_some() || frames.is_some() || strokes.is_some())
+            .then_some(ResizedContentDelta { layer_id, text, frames, strokes })
+    }
+
+    /// Whether the text layer still has the text that the resize step left, on that side of it.
+    fn has_text_of_resize(&self, delta: &ResizedContentDelta, is_undo: bool) -> bool {
+        let Some((before, after)) = &delta.text else { return false };
+        self.layer(&delta.layer_id)
+            .filter(|n| n.meta.layer_type == LayerType::Text)
+            .and_then(|n| n.meta.text_data.as_ref())
+            .is_some_and(|live| same_json(live, if is_undo { after } else { before }))
+    }
+
     /// Performs linear Undo by 1 step.
     pub fn undo(&mut self) -> AppliedHistoryChange {
         self.undo_with_scratch(None)
@@ -1981,11 +2542,12 @@ impl Document {
 
     /// Linear Undo by 1 step; `scratch` lets contested tiles that are paged to disk be merged.
     pub fn undo_with_scratch(&mut self, scratch: Option<&dyn ScratchBackend>) -> AppliedHistoryChange {
+        let settled = self.settle_floating_selection(scratch);
         let cur = self.history.index();
         if cur <= 0 {
-            return AppliedHistoryChange::default();
+            return settled.finalize();
         }
-        self.jump_to_history_with_scratch((cur - 1) as usize, scratch)
+        self.jump_from_settled(settled, (cur - 1) as usize, scratch)
     }
 
     /// Performs linear Redo by 1 step.
@@ -1995,11 +2557,12 @@ impl Document {
 
     /// Linear Redo by 1 step (see [`Self::undo_with_scratch`]).
     pub fn redo_with_scratch(&mut self, scratch: Option<&dyn ScratchBackend>) -> AppliedHistoryChange {
+        let settled = self.settle_floating_selection(scratch);
         let cur = self.history.index();
         if cur < 0 || ((cur + 1) as usize) >= self.history.len() {
-            return AppliedHistoryChange::default();
+            return settled.finalize();
         }
-        self.jump_to_history_with_scratch((cur + 1) as usize, scratch)
+        self.jump_from_settled(settled, (cur + 1) as usize, scratch)
     }
 
     /// Jumps to an arbitrary history index applying CoW tile & layer tree deltas in O(touched tiles).
@@ -2015,11 +2578,100 @@ impl Document {
         target_index: usize,
         scratch: Option<&dyn ScratchBackend>,
     ) -> AppliedHistoryChange {
+        let settled = self.settle_floating_selection(scratch);
+        self.jump_from_settled(settled, target_index, scratch)
+    }
+
+    /// Ends a floating selection before the history moves. Its pixels are cut out of the layer
+    /// without a history step, so stepping over it would bring the cut pixels back from older
+    /// tiles while the lifted copy still floats on top. A moved one becomes a regular
+    /// "Move Selection" step (undo then returns it, redo moves it again); an unmoved one is
+    /// put back with no step at all.
+    fn settle_floating_selection(&mut self, scratch: Option<&dyn ScratchBackend>) -> AppliedHistoryChange {
+        let (change, result) = self.try_settle_floating_selection(scratch);
+        if let Err(err) = result {
+            eprintln!("[history] floating selection commit failed: {err}");
+        }
+        change
+    }
+
+    /// Puts lifted art back on its layer in a snapshot that is about to be saved or exported: a
+    /// file has no selection, so the lifted pixels would be missing from it. Take the snapshot with
+    /// [`Self::clone_cow_snapshot_for_tool`], which keeps the selection, and call this after the
+    /// document lock is released: a large selection takes a while.
+    pub fn settle_snapshot_for_saving(&mut self, scratch: Option<&dyn ScratchBackend>) -> Result<(), String> {
+        self.try_settle_floating_selection(scratch).1?;
+        self.selection = None;
+        Ok(())
+    }
+
+    /// Like [`Self::settle_snapshot_for_saving`] for crash recovery: lifted art goes back to where
+    /// it was before the lift. The journal adds only what a move changes compared to that, so a
+    /// copy at another place would never be removed.
+    pub fn settle_snapshot_before_lift(&mut self, scratch: Option<&dyn ScratchBackend>) -> Result<(), String> {
+        if let Some(fl) = self.selection.as_mut().and_then(|s| s.floating.as_mut()) {
+            (fl.x, fl.y) = (fl.orig_x, fl.orig_y);
+        }
+        self.settle_snapshot_for_saving(scratch)
+    }
+
+    fn try_settle_floating_selection(
+        &mut self,
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> (AppliedHistoryChange, Result<(), String>) {
+        let Some(fl) = self.selection.as_ref().and_then(|s| s.floating.as_ref()) else {
+            return (AppliedHistoryChange::default(), Ok(()));
+        };
+        // Someone painted on the hole meanwhile: only a commit keeps that.
+        let hole_intact = self.layer(&fl.layer_id).is_some_and(|node| {
+            fl.lift_deltas.iter().all(|d| match (node.grid.tiles.get(&d.coord), &d.after) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            })
+        });
+        let mut change = AppliedHistoryChange { selection_changed: true, ..Default::default() };
+        let mut result = Ok(());
+
+        if (fl.x, fl.y) == (fl.orig_x, fl.orig_y) && hole_intact {
+            let Some(fl) = self.selection.as_mut().and_then(|s| {
+                let fl = s.floating.take()?;
+                s.version = fl.mask_version;
+                Some(fl)
+            }) else {
+                return (change, result);
+            };
+            if let Some(node) = self.layer_mut(&fl.layer_id) {
+                for delta in &fl.lift_deltas {
+                    node.grid.apply_delta(delta, true);
+                    Self::record_delta_change(&mut change, delta);
+                }
+            }
+        } else {
+            let last_id = self.history.entries().last().map(|e| e.meta.id.clone());
+            result = crate::selection::ops::commit_floating_and_report(self, scratch)
+                .and_then(|(_, written)| written);
+            if let Some(entry) = self.history.entries().last().filter(|e| Some(&e.meta.id) != last_id.as_ref()) {
+                for delta in &entry.tile_deltas {
+                    Self::record_delta_change(&mut change, delta);
+                }
+            }
+        }
+        self.dirty_for_render = true;
+        (change, result)
+    }
+
+    fn jump_from_settled(
+        &mut self,
+        settled: AppliedHistoryChange,
+        target_index: usize,
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> AppliedHistoryChange {
         let steps = self.history.plan_jump(target_index);
-        let mut change = AppliedHistoryChange::default();
+        let mut change = settled;
 
         for (entry_idx, is_undo) in steps {
-            let entry = self.history.entries()[entry_idx].clone();
+            let entry = self.history_step(entry_idx, is_undo, scratch);
             let sub = self.apply_history_entry(&entry, is_undo, true, scratch);
             change.merge(sub);
         }
@@ -2047,6 +2699,7 @@ impl Document {
         stroke_id: Option<&str>,
         scratch: Option<&dyn ScratchBackend>,
     ) -> SelectiveUndoOutcome {
+        let mut change = self.settle_floating_selection(scratch);
         let Some(idx) = self.history.find_and_mark_selective_undo(peer_id, stroke_id) else {
             return SelectiveUndoOutcome {
                 applied: false,
@@ -2055,12 +2708,13 @@ impl Document {
                 contested_tile_count: 0,
                 preserved_peer_edits: false,
                 history: self.history.snapshot(),
-                change: AppliedHistoryChange::default(),
+                change: change.finalize(),
             };
         };
 
-        let entry = self.history.entries()[idx].clone();
-        let change = self.apply_history_entry(&entry, true, true, scratch).finalize();
+        let entry = self.history_step(idx, true, scratch);
+        change.merge(self.apply_history_entry(&entry, true, true, scratch));
+        let change = change.finalize();
         self.dirty_for_render = true;
         let contested = change.contested_tile_count;
 
@@ -2086,6 +2740,7 @@ impl Document {
         peer_id: Option<&str>,
         scratch: Option<&dyn ScratchBackend>,
     ) -> SelectiveUndoOutcome {
+        let mut change = self.settle_floating_selection(scratch);
         let Some(idx) = self.history.find_and_unmark_selective_redo(peer_id) else {
             return SelectiveUndoOutcome {
                 applied: false,
@@ -2094,12 +2749,13 @@ impl Document {
                 contested_tile_count: 0,
                 preserved_peer_edits: false,
                 history: self.history.snapshot(),
-                change: AppliedHistoryChange::default(),
+                change: change.finalize(),
             };
         };
 
-        let entry = self.history.entries()[idx].clone();
-        let change = self.apply_history_entry(&entry, false, true, scratch).finalize();
+        let entry = self.history_step(idx, false, scratch);
+        change.merge(self.apply_history_entry(&entry, false, true, scratch));
+        let change = change.finalize();
         self.dirty_for_render = true;
         let contested = change.contested_tile_count;
 
@@ -2112,6 +2768,29 @@ impl Document {
             history: self.history.snapshot(),
             change,
         }
+    }
+
+    /// The step at `idx`. Rasterizing about to be redone first takes the content as it is now:
+    /// a collaborator can have changed the text or strokes since the undo.
+    fn history_step(
+        &mut self,
+        idx: usize,
+        is_undo: bool,
+        scratch: Option<&dyn ScratchBackend>,
+    ) -> HistoryEntry {
+        let Self { history, layers, .. } = self;
+        let entry = &mut history.entries_mut()[idx];
+        if let Some(delta) = entry.content_delta.as_mut().filter(|d| !is_undo && d.is_rasterizing()) {
+            let live = layers
+                .iter()
+                .find(|l| l.meta.id == delta.layer_id && l.meta.layer_type == delta.before.layer_type);
+            if let Some(node) = live {
+                delta.before = node.content();
+                delta.after.name = node.meta.name.clone();
+                delta.rasterized = raster_digests(&node.grid, scratch);
+            }
+        }
+        entry.clone()
     }
 
     /// Raster coords whose tile differs between two grids (pointer inequality or presence).
@@ -2181,9 +2860,19 @@ impl Document {
             } else {
                 &cr.after_grids
             };
+            // A newer text of a collaborator stays as it is, with its drawing
+            let newer_texts: HashSet<&LayerId> = cr
+                .contents
+                .iter()
+                .filter(|c| c.text.is_some() && !self.has_text_of_resize(c, is_undo))
+                .map(|c| &c.layer_id)
+                .collect();
             for (lid, grid_snap) in grids {
                 if let Some(node) = self.layer_mut(lid) {
-                    let restored = grid_snap.clone_cow();
+                    let mut restored = grid_snap.clone_cow();
+                    if node.meta.layer_type == LayerType::Text && newer_texts.contains(lid) {
+                        restored.tiles = node.grid.tiles.clone();
+                    }
                     let coords = Self::diff_raster_coords(&node.grid, &restored);
                     let mask_changed = Self::mask_differs(&node.grid, &restored);
                     node.grid = restored;
@@ -2194,6 +2883,25 @@ impl Document {
                         change.changed_mask_layer_ids.insert(lid.clone());
                     }
                 }
+            }
+            for content in &cr.contents {
+                let is_text = self.has_text_of_resize(content, is_undo);
+                let Some(node) = self.layer_mut(&content.layer_id) else { continue };
+                if let Some((before, after)) = content.text.as_ref().filter(|_| is_text) {
+                    node.meta.text_data = Some(if is_undo { before } else { after }.clone());
+                    change.layers_changed = true;
+                }
+                if let Some((before, after)) = &content.frames {
+                    let (from, to) = if is_undo { (after, before) } else { (before, after) };
+                    if node.meta.comic_frames.as_ref() == Some(from) {
+                        node.meta.comic_frames = Some(to.clone());
+                        change.layers_changed = true;
+                    }
+                }
+                if let Some(delta) = &content.strokes {
+                    self.apply_stroke_step(delta, is_undo, &mut change);
+                }
+                change.changed_layer_ids.insert(content.layer_id.clone());
             }
             change.dimensions_changed = true;
         }
@@ -2254,9 +2962,37 @@ impl Document {
             change.layers_changed = true;
         }
 
+        // Content of a layer goes with its pixels: a newer text of a collaborator keeps both. It is
+        // theirs when the tiles were redrawn too. Other text data alone is no edit: the app
+        // rewrites 50.0 as 50. A rasterized layer whose pixels they changed stays one: drawing its
+        // text or strokes again would wipe theirs.
+        let content_step = entry.content_delta.as_ref().map(|delta| {
+            if is_undo { (delta, &delta.after, &delta.before) } else { (delta, &delta.before, &delta.after) }
+        });
+        let is_content_replaced = content_step.is_some_and(|(delta, from, _)| {
+            let words = |data: &Option<serde_json::Value>| data.as_ref().and_then(|d| d.get("text").cloned());
+            self.layer(&delta.layer_id).is_some_and(|n| {
+                let is_redrawn = || entry.tile_deltas.iter().any(|d| {
+                    let left = if is_undo { &d.after } else { &d.before };
+                    match (n.grid.tile_map(d.kind).get(&d.coord), left) {
+                        (Some(live), Some(left)) => !Arc::ptr_eq(live, left),
+                        (live, left) => live.is_some() != left.is_some(),
+                    }
+                });
+                n.meta.layer_type != from.layer_type
+                    || (conflict_aware
+                        && is_undo
+                        && delta.is_rasterizing()
+                        && raster_digests(&n.grid, scratch) != delta.rasterized)
+                    || (conflict_aware
+                        && n.meta.text_data != from.text_data
+                        && (words(&n.meta.text_data) != words(&from.text_data) || is_redrawn()))
+            })
+        });
+
         // 3. CoW raster & mask tile deltas
         let non_invertible = crate::history::merge::is_non_invertible_action(&entry.meta.action_type);
-        for delta in &entry.tile_deltas {
+        for delta in entry.tile_deltas.iter().filter(|_| !is_content_replaced) {
             let Some(node) = self.layer_mut(&delta.layer_id) else {
                 continue;
             };
@@ -2344,7 +3080,25 @@ impl Document {
             Self::record_delta_change(&mut change, delta);
         }
 
-        // 4. Document-level canvas texture overlay restoration
+        // 4. Vector strokes of the layer, in step with its pixels
+        if let Some(ref delta) = entry.stroke_list_delta {
+            self.apply_stroke_step(delta, is_undo, &mut change);
+        }
+
+        // 5. Content of the layer, in step with its pixels
+        if let Some((delta, from, to)) = content_step.filter(|_| !is_content_replaced) {
+            if let Some(node) = self.layer_mut(&delta.layer_id) {
+                let mut content = to.clone();
+                if conflict_aware && node.meta.name != from.name {
+                    content.name = node.meta.name.clone();
+                }
+                node.set_content(content);
+                change.changed_layer_ids.insert(delta.layer_id.clone());
+                change.layers_changed = true;
+            }
+        }
+
+        // 6. Document-level canvas texture overlay restoration
         if let Some(ref doc_delta) = entry.document_state_delta {
             if let Some(obj) = doc_delta.as_object() {
                 let key = if is_undo {
@@ -2365,10 +3119,29 @@ impl Document {
             }
         }
 
+        // 7. The selection that moved with its pixels. Only while it is still the current one:
+        // selecting is not a history step, so a newer selection belongs to the user.
+        if let Some(ref sd) = entry.selection_delta {
+            let (expected, target) = if is_undo {
+                (&sd.after, &sd.before)
+            } else {
+                (&sd.before, &sd.after)
+            };
+            let version = |s: &Option<crate::selection::SparseSelectionMask>| s.as_ref().map(|m| m.version);
+            let fits = target.as_ref().is_none_or(|m| {
+                (m.doc_width, m.doc_height) == (self.dimensions.width, self.dimensions.height)
+            });
+            if fits && version(&self.selection) == version(expected) {
+                self.selection = target.clone();
+                self.dirty_for_render = true;
+                change.selection_changed = true;
+            }
+        }
+
         change
     }
 
-    fn collect_subtree_ids(&self, root_id: &str) -> Vec<LayerId> {
+    pub(super) fn collect_subtree_ids(&self, root_id: &str) -> Vec<LayerId> {
         let mut out = vec![root_id.to_string()];
         let mut idx = 0;
         while idx < out.len() {
@@ -2473,6 +3246,8 @@ impl Document {
                     layer_version: l.grid.layer_version,
                     mask_version: l.grid.mask_version,
                     remote_epochs: HashMap::new(),
+                    live_clean: HashMap::new(),
+                    live_clean_mask: HashMap::new(),
                 },
             })
             .collect();
@@ -2495,6 +3270,8 @@ impl Document {
             selection: None,
             dirty_for_render: false,
             last_accessed_ms: self.last_accessed_ms,
+            hidden_on_canvas: Arc::clone(&self.hidden_on_canvas),
+            ignores_locks: false,
         }
     }
 
@@ -2618,5 +3395,78 @@ mod background_color_tests {
             .read_rgba8_rect(RectI32::new(0, 0, 1, 1), false, None)
             .unwrap();
         assert_eq!(&px_transp[..4], &[0, 0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod settle_for_saving_tests {
+    use super::*;
+    use crate::memory::{InMemoryScratchBackend, ScratchTileWrite};
+    use crate::selection::ops::{lift_floating_selection, move_floating_selection, select_rect};
+    use crate::selection::SelectionCombineMode;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A scratch disk whose reads fail from the `left`-th one on.
+    struct FailingScratch {
+        disk: InMemoryScratchBackend,
+        left: AtomicUsize,
+    }
+
+    impl ScratchBackend for FailingScratch {
+        fn init_session(&self, id: &str) -> Result<(), String> {
+            self.disk.init_session(id)
+        }
+        fn write_tiles(&self, id: &str, tiles: Vec<ScratchTileWrite>) -> Result<usize, String> {
+            self.disk.write_tiles(id, tiles)
+        }
+        fn read_tile(&self, id: &str, layer: &str, tx: i32, ty: i32) -> Result<Vec<u8>, String> {
+            self.left
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .map_err(|_| "disk error".to_string())?;
+            self.disk.read_tile(id, layer, tx, ty)
+        }
+        fn clear_session(&self, id: &str) -> Result<(), String> {
+            self.disk.clear_session(id)
+        }
+    }
+
+    #[test]
+    fn lifted_art_is_saved_completely_or_the_save_fails() {
+        let red = [230, 30, 40, 255];
+        let dims = CanvasDimensions { width: 600, height: 300, dpi: 300 };
+        let mut doc = Document::new_blank("d", "D", dims, CanvasColorMode::Color, "#ffffff", 60.0, 20);
+        let layer_id = doc.active_layer_id.clone().unwrap();
+        let grid = &mut doc.layer_mut(&layer_id).unwrap().grid;
+        for x in [20, 300] {
+            grid.write_rgba8_rect(&red.repeat(100), RectI32::new(x, 20, 10, 10), 128, None).unwrap();
+        }
+        select_rect(&mut doc, RectI32::new(0, 0, 100, 100), SelectionCombineMode::Replace);
+        lift_floating_selection(&mut doc, &layer_id, None).unwrap();
+        let fl = doc.selection.as_ref().unwrap().floating.as_ref().unwrap();
+        let (x, y) = (fl.x + 300, fl.y + 100);
+        move_floating_selection(&mut doc, x, y);
+
+        // The tile under the lifted art is on the scratch disk
+        let scratch = FailingScratch { disk: InMemoryScratchBackend::new(), left: AtomicUsize::new(100) };
+        let coord = TileCoord::new(1, 0);
+        let grid = &mut doc.layer_mut(&layer_id).unwrap().grid;
+        let tile = grid.tiles[&coord].to_demoted_disk("d", &layer_id, coord, &scratch).unwrap().unwrap().0;
+        grid.tiles.insert(coord, Arc::new(tile));
+
+        let mut failed = 0;
+        for reads in 0..100 {
+            scratch.left.store(reads, Ordering::SeqCst);
+            let mut snapshot = doc.clone_cow_snapshot_for_tool();
+            if snapshot.settle_snapshot_for_saving(Some(&scratch)).is_err() {
+                failed += 1;
+                continue;
+            }
+            scratch.left.store(100, Ordering::SeqCst);
+            let grid = &snapshot.layer(&layer_id).unwrap().grid;
+            assert_eq!(grid.get_pixel_rgba8(325, 125, Some(&scratch)), red, "{reads} reads");
+            assert_eq!(grid.get_pixel_rgba8(305, 25, Some(&scratch)), red, "{reads} reads");
+        }
+        // Reading the tile and writing it back can both fail
+        assert!((2..100).contains(&failed), "{failed}");
     }
 }

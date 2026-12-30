@@ -12,12 +12,14 @@
 //! Simplified compared to the GPU: paper texture / grain, dual brush, wet edge, natural paint,
 //! colour mixing and ribbons are painted as plain stamps.
 
+use crate::brush::mipmap::halve_mip;
 use crate::brush::tip_cache::downscale_tip_rgba8_for_upload;
 use crate::brush::{BrushTextureKind, CspBlendTipsMode, GpuBrushDab, NativeBrushConfig};
 use crate::document::BlendMode;
 use crate::io::compositor_cpu::blend_channel;
 use crate::io::png_codec::decode_png_rgba8;
 use crate::memory::ScratchBackend;
+use crate::natural_paint::merge_pigment_stroke_pixel;
 use crate::selection::SparseSelectionMask;
 use crate::tiles::{TileCoord, TileData, BYTES_32BIT, TILE_SIZE};
 use rayon::prelude::*;
@@ -80,6 +82,25 @@ impl CpuTipSet {
     #[inline]
     pub fn is_r8(&self) -> bool {
         self.mode >= 2
+    }
+
+    /// Average of `taps` bilinear samples spread over one dab pixel along the more minified tip
+    /// axis (`sample_tip_filtered` from `brush::shaders`).
+    #[inline]
+    fn sample_filtered(&self, d: &PreDab, u: f32, v: f32) -> [f32; 4] {
+        if d.taps <= 1 {
+            return self.sample(d.layer, d.level, u, v);
+        }
+        let inv = 1.0 / d.taps as f32;
+        let mut out = [0.0f32; 4];
+        for i in 0..d.taps {
+            let t = (i as f32 + 0.5) * inv - 0.5;
+            let s = self.sample(d.layer, d.level, u + d.step_u * t, v + d.step_v * t);
+            for (o, c) in out.iter_mut().zip(s) {
+                *o += c * inv;
+            }
+        }
+        out
     }
 
     /// Bilinear sample (clamp-to-edge) of `layer` at mip `level`.
@@ -345,32 +366,8 @@ fn build_mips(w: u32, h: u32, data: Vec<u8>, ch: usize) -> Vec<TipMip> {
         last.w > 1 || last.h > 1
     } {
         let last = mips.last().expect("mip");
-        let (sw, sh) = (last.w as usize, last.h as usize);
-        let dw = (sw / 2).max(1);
-        let dh = (sh / 2).max(1);
-        let mut d = vec![0u8; dw * dh * ch];
-        for y in 0..dh {
-            for x in 0..dw {
-                for c in 0..ch {
-                    let mut s = 0u32;
-                    let mut n = 0u32;
-                    for oy in 0..2 {
-                        for ox in 0..2 {
-                            let xx = (x * 2 + ox).min(sw - 1);
-                            let yy = (y * 2 + oy).min(sh - 1);
-                            s += u32::from(last.data[(yy * sw + xx) * ch + c]);
-                            n += 1;
-                        }
-                    }
-                    d[(y * dw + x) * ch + c] = ((s + n / 2) / n) as u8;
-                }
-            }
-        }
-        mips.push(TipMip {
-            w: dw as u32,
-            h: dh as u32,
-            data: d,
-        });
+        let (w, h, data) = halve_mip(&last.data, last.w, last.h, ch);
+        mips.push(TipMip { w, h, data });
     }
     mips
 }
@@ -484,6 +481,18 @@ fn ellipse_shape(ux: f32, uy: f32, hw: f32, hh: f32, hardness: f32, aa: u32, mon
     aa_mask * (1.0 + (bell - 1.0) * hard_blend)
 }
 
+/// `tip_edge_coverage` from `brush::shaders`: exact box coverage of the dab rectangle.
+#[inline(always)]
+fn tip_edge_coverage(ux: f32, uy: f32, hw: f32, hh: f32, crisp: bool) -> f32 {
+    if crisp {
+        return if ux.abs() <= 1.0 && uy.abs() <= 1.0 { 1.0 } else { 0.0 };
+    }
+    let axis = |u: f32, h: f32| {
+        (((1.0 + u) * h).min(0.5) + ((1.0 - u) * h).min(0.5)).clamp(0.0, 1.0)
+    };
+    axis(ux, hw) * axis(uy, hh)
+}
+
 /// Per-dab constants hoisted out of the pixel loop.
 struct PreDab {
     cx: f32,
@@ -497,6 +506,9 @@ struct PreDab {
     ey: f32,
     layer: usize,
     level: usize,
+    taps: u32,
+    step_u: f32,
+    step_v: f32,
     hardness: f32,
     rgb: [f32; 3],
     bg: [f32; 3],
@@ -504,6 +516,87 @@ struct PreDab {
     op_cap: f32,
     flip_x: f32,
     flip_y: f32,
+    /// Position in the color streak pattern: value at the middle, then its change per pixel.
+    streak: Option<[f32; 3]>,
+}
+
+/// Moko color streaks, the same pattern as `COLOR_STREAKS_WGSL`.
+#[derive(Clone, Copy)]
+struct StreakCfg {
+    /// Hue and saturation ranges, and how far the brightness goes up or down.
+    jitter: [f32; 3],
+    density: f32,
+    turn: f32,
+    seed: [f32; 2],
+}
+
+impl StreakCfg {
+    fn new(brush: &NativeBrushConfig) -> Option<Self> {
+        let d = &brush.dynamics;
+        d.has_color_streaks().then(|| Self {
+            jitter: [d.hue_jitter, d.saturation_jitter, d.luminance_jitter].map(|v| v.clamp(0.0, 1.0)),
+            density: 1.0 + d.color_streak_detail.clamp(1.0, 100.0).round() * 0.12,
+            turn: -d.color_streak_angle.to_radians(),
+            seed: [0.0; 2],
+        })
+    }
+
+    fn prepare(&self, d: &GpuBrushDab, radius: f32) -> [f32; 3] {
+        let (sin, cos) = (d.extra[3] + self.turn).sin_cos();
+        let travel = d.extra[1].abs() - 1.0;
+        let per_px = self.density / radius;
+        [travel * self.turn.cos() * self.density + 64.0, cos * per_px, sin * per_px]
+    }
+
+    fn hash(&self, cell: f32) -> [f32; 3] {
+        let fract = |v: f32| v - v.floor();
+        let mut q = [
+            fract(cell * 0.1031 + self.seed[0]),
+            fract(cell * 0.1030 + self.seed[1]),
+            fract(cell * 0.0973 + self.seed[0]),
+        ];
+        let dot = q[0] * (q[1] + 33.33) + q[1] * (q[2] + 33.33) + q[2] * (q[0] + 33.33);
+        q = q.map(|v| v + dot);
+        [(q[0] + q[1]) * q[2], (q[0] + q[2]) * q[1], (q[1] + q[2]) * q[0]]
+            .map(|v| fract(v) * 2.0 - 1.0)
+    }
+
+    fn apply(&self, rgb: [f32; 3], position: f32) -> [f32; 3] {
+        let cell = position.floor();
+        let (a, b) = (self.hash(cell), self.hash(cell + 1.0));
+        let t = smoothstep(0.0, 1.0, position - cell);
+        let shift: [f32; 3] = std::array::from_fn(|i| {
+            (a[i] + (b[i] - a[i]) * t) * self.jitter[i] * [0.5, 0.5, 1.0][i]
+        });
+
+        let [r, g, b] = rgb;
+        let hi = r.max(g).max(b);
+        let lo = r.min(g).min(b);
+        let d = hi - lo;
+        let hue = if d <= 1e-6 {
+            0.0
+        } else if hi == r {
+            (g - b) / d
+        } else if hi == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        let light = (hi + lo) * 0.5;
+        let sat = d / (1.0 - (2.0 * light - 1.0).abs()).max(1e-4);
+        let h = hue / 6.0 + shift[0];
+        let s = (sat + shift[1]).clamp(0.0, 1.0);
+        let shaded = [1.0, 2.0 / 3.0, 1.0 / 3.0].map(|offset: f32| {
+            let ramp = (((h + offset).rem_euclid(1.0) * 6.0 - 3.0).abs() - 1.0).clamp(0.0, 1.0);
+            light + s * (ramp - 0.5) * (1.0 - (2.0 * light - 1.0).abs())
+        });
+        let value = shaded[0].max(shaded[1]).max(shaded[2]);
+        let lit = (value + shift[2]).clamp(0.0, 1.0);
+        if value < 1e-4 {
+            return [lit; 3];
+        }
+        shaded.map(|v| v * (lit / value))
+    }
 }
 
 /// Stroke-wide raster settings (the `DabComputeUniforms` flags).
@@ -517,6 +610,7 @@ struct RasterCfg {
     blend: u32,
     is_color_tip: bool,
     is_dual_tone: bool,
+    streaks: Option<StreakCfg>,
 }
 
 impl RasterCfg {
@@ -533,16 +627,21 @@ impl RasterCfg {
         let s = d.rot_tip[1];
         let ex = hw * c.abs() + hh * s.abs() + self.pad;
         let ey = hw * s.abs() + hh * c.abs() + self.pad;
-        let (layer, level) = match &self.tips {
+        let (layer, level, taps, step_u, step_v) = match &self.tips {
             Some(t) => {
                 let max_layer = t.layers.len().max(1) - 1;
                 let layer = (d.rot_tip[2].round().max(0.0) as usize).min(max_layer);
                 let dw = (hw * 2.0).max(0.5);
                 let dh = (hh * 2.0).max(0.5);
-                let lod = (t.w as f32 / dw).max(t.h as f32 / dh).log2().max(0.0);
-                (layer, lod.round() as usize)
+                let (rx, ry) = (t.w as f32 / dw, t.h as f32 / dh);
+                let major = rx.max(ry);
+                let minor = rx.min(ry).max(1.0);
+                let taps = (major / minor).round().clamp(1.0, 8.0);
+                let lod = (major / taps).max(minor).log2().max(0.0);
+                let (step_u, step_v) = if rx >= ry { (1.0 / dw, 0.0) } else { (0.0, 1.0 / dh) };
+                (layer, lod.round() as usize, taps as u32, step_u, step_v)
             }
-            None => (0, 0),
+            None => (0, 0, 1, 0.0, 0.0),
         };
         PreDab {
             cx: d.pos_size[0],
@@ -556,13 +655,17 @@ impl RasterCfg {
             ey,
             layer,
             level,
+            taps,
+            step_u,
+            step_v,
             hardness: d.rot_tip[3],
             rgb: [d.color_rgba[0], d.color_rgba[1], d.color_rgba[2]],
             bg: [d.bg_grain[0], d.bg_grain[1], d.bg_grain[2]],
             alpha: d.color_rgba[3],
             op_cap: d.extra[0].abs().clamp(0.004, 1.0),
             flip_x: if d.extra[0] >= 0.0 { 1.0 } else { -1.0 },
-            flip_y: d.extra[1],
+            flip_y: if d.extra[1] >= 0.0 { 1.0 } else { -1.0 },
+            streak: self.streaks.map(|cfg| cfg.prepare(d, hw.max(hh))),
         }
     }
 
@@ -583,10 +686,11 @@ impl RasterCfg {
         if let Some(ref tips) = self.tips {
             let u = ux * d.flip_x * 0.5 + 0.5;
             let v = uy * d.flip_y * 0.5 + 0.5;
-            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            let edge_cov = tip_edge_coverage(ux, uy, d.hw, d.hh, self.aa == 0 || self.mono);
+            if edge_cov <= 0.0 {
                 return;
             }
-            let tex = tips.sample(d.layer, d.level, u, v);
+            let tex = tips.sample_filtered(d, u, v);
             let r8 = tips.is_r8();
             shape_a = if r8 { tex[0] } else { tex[3] };
             if self.is_color_tip || self.is_dual_tone {
@@ -619,6 +723,7 @@ impl RasterCfg {
             } else if self.aa == 1 {
                 shape_a = smoothstep(0.28, 0.72, shape_a);
             }
+            shape_a *= edge_cov;
         } else {
             shape_a = ellipse_shape(ux, uy, d.hw, d.hh, d.hardness, self.aa, self.mono);
         }
@@ -631,6 +736,9 @@ impl RasterCfg {
         }
         if alpha <= 0.0005 {
             return;
+        }
+        if let (Some(cfg), Some([middle, per_x, per_y])) = (&self.streaks, d.streak) {
+            rgb = cfg.apply(rgb, middle + dx * per_x + dy * per_y);
         }
         let op_cap = d.op_cap;
         match self.blend {
@@ -716,6 +824,8 @@ struct CommitCfg {
     mono_layer: bool,
     opacity: f32,
     bg: [f32; 3],
+    /// `NativeBrushConfig::stroke_pigment_strength` (0 = plain colour blend).
+    pigment: f32,
 }
 
 /// Accumulated premultiplied stroke pixels of one tile (`u16` per channel, 0..=65535).
@@ -753,8 +863,8 @@ impl CpuStroke {
         doc_w: u32,
         doc_h: u32,
     ) -> Self {
-        let aa = u32::from(brush.anti_alias.min(3));
-        let mono = mono_layer || brush.anti_alias == 0;
+        let aa = u32::from(brush.raster_anti_alias());
+        let mono = mono_layer || brush.raster_anti_alias() == 0;
         let pad = if aa == 0 || mono {
             1.0
         } else if aa >= 3 {
@@ -781,6 +891,7 @@ impl CpuStroke {
                 blend,
                 is_color_tip: brush.is_color_tip,
                 is_dual_tone: brush.is_dual_tone_tip,
+                streaks: StreakCfg::new(brush),
             },
             commit: CommitCfg {
                 combine,
@@ -790,6 +901,7 @@ impl CpuStroke {
                 mono_layer: mono_layer && target == CpuStrokeTarget::Raster,
                 opacity: brush.opacity.clamp(0.0, 1.0),
                 bg: brush.bg_color,
+                pigment: if mono_layer { 0.0 } else { brush.stroke_pigment_strength() },
             },
             doc_w,
             doc_h,
@@ -859,6 +971,16 @@ impl CpuStroke {
     pub fn stamp(&mut self, dabs: &[GpuBrushDab]) -> Vec<TileCoord> {
         if dabs.is_empty() {
             return Vec::new();
+        }
+        if let (Some(cfg), Some(first)) = (self.raster.streaks.as_mut(), dabs.first()) {
+            // Every stroke gets its own streaks; where it starts is random enough.
+            if cfg.seed == [0.0; 2] {
+                let fract = |v: f32| v - v.floor();
+                cfg.seed = [
+                    fract(first.pos_size[0] * 0.7548 + 0.137),
+                    fract(first.pos_size[1] * 0.5698 + 0.291),
+                ];
+            }
         }
         let pre: Vec<PreDab> = dabs.iter().map(|d| self.raster.prepare(d)).collect();
         let doc_w = self.doc_w as f32;
@@ -1169,6 +1291,10 @@ fn commit_tile(cfg: &CommitCfg, acc: Option<&[u16]>, base: Option<&[u8]>, sel: O
                         [0.0; 4]
                     };
                 }
+            } else if cfg.pigment > 0.005 && dst_a > 0.0005 {
+                res = merge_pigment_stroke_pixel(
+                    dst_rgb, dst_a, src_rgb, stroke_a, cfg.combine, cfg.alpha_locked, cfg.pigment,
+                );
             } else if cfg.combine == 29 {
                 if !cfg.alpha_locked {
                     let inv_da = 1.0 - dst_a;
@@ -1307,6 +1433,41 @@ mod tests {
     }
 
     #[test]
+    fn color_streaks_run_along_the_stroke_and_drift_with_their_angle() {
+        let mut brush = round_brush(40.0, [0.69, 0.25, 0.65]);
+        brush.dynamics.color_jitter_enabled = true;
+        brush.dynamics.hue_jitter = 0.2;
+        brush.dynamics.color_streak_detail = 50.0;
+        brush.dynamics.color_streak_angle = -90.0;
+        let at = |cfg: &StreakCfg, travel: f32, y: f32| {
+            let mut d = dab(0.0, 0.0, 20.0, [0.69, 0.25, 0.65, 1.0]);
+            d.extra[1] = -(1.0 + travel);
+            let [middle, _, per_y] = cfg.prepare(&d, 20.0);
+            middle + y * per_y
+        };
+        let square = StreakCfg::new(&brush).unwrap();
+        assert!((at(&square, 0.0, 5.0) - at(&square, 9.0, 5.0)).abs() < 1e-3);
+        let color = |y| square.apply([0.69, 0.25, 0.65], at(&square, 0.0, y));
+        assert_ne!(color(-12.0), color(12.0), "the color changes across the stroke");
+
+        // 4 degrees off: after 10 radii (200 px) the pattern has moved 14 px to the left.
+        brush.dynamics.color_streak_angle = -86.0;
+        let slanted = StreakCfg::new(&brush).unwrap();
+        assert!((at(&slanted, 0.0, 0.0) - at(&slanted, 10.0, -13.985)).abs() < 0.01);
+
+        // Brightness alone darkens pure red but never turns it pink.
+        brush.dynamics.hue_jitter = 0.0;
+        brush.dynamics.luminance_jitter = 0.5;
+        let shade = StreakCfg::new(&brush).unwrap();
+        let reds: Vec<_> = (0..200).map(|i| shade.apply([1.0, 0.0, 0.0], i as f32 * 0.37)).collect();
+        assert!(reds.iter().all(|c| c[0] <= 1.0 && c[1] < 1e-4 && c[2] < 1e-4));
+        assert!(reds.iter().any(|c| c[0] < 0.7) && reds.iter().any(|c| c[0] > 0.999));
+
+        brush.dynamics.color_streak_detail = 0.0;
+        assert!(StreakCfg::new(&brush).is_none());
+    }
+
+    #[test]
     fn eraser_removes_alpha_from_base_pixels() {
         let mut brush = round_brush(40.0, [0.0, 0.0, 0.0]);
         brush.is_eraser = true;
@@ -1323,6 +1484,31 @@ mod tests {
         assert_eq!(tiles[0].1[o + 3], 0, "erased center");
         let o2 = (200 * TS + 200) * 4;
         assert_eq!(&tiles[0].1[o2..o2 + 4], &[0, 0, 255, 255], "untouched pixel keeps base");
+    }
+
+    /// "Pigment" blending works for every brush here too: the CPU renderer has no Color Mixing.
+    #[test]
+    fn translucent_blue_over_yellow_is_green_with_pigment_blending_only() {
+        let paint = |pigment: bool| {
+            let mut brush = round_brush(40.0, [0.0, 0.13, 0.52]);
+            brush.opacity = 0.5;
+            brush.perceptual_mixing = pigment;
+            let mut s = CpuStroke::new(&brush, None, CpuStrokeTarget::Raster, false, false, None, 0, 256, 256);
+            let base = Arc::new(TileData::new_solid(
+                crate::tiles::TileFormat::Color32Bit,
+                crate::tiles::TileKind::Raster,
+                [252, 211, 0, 255],
+            ));
+            s.stamp(&[dab(64.0, 64.0, 20.0, [0.0, 0.13, 0.52, 1.0])]);
+            s.set_base_tile(TileCoord::new(0, 0), Some(&base), None);
+            let o = (64 * TS + 64) * 4;
+            let px = &s.take_live_tiles()[0].1[o..o + 4];
+            [px[0], px[1], px[2], px[3]]
+        };
+        let [r, g, b, a] = paint(true);
+        assert!(g > r.saturating_add(20) && g > b.saturating_add(20) && a == 255, "pigment: {r} {g} {b}");
+        let [r, g, _, _] = paint(false);
+        assert!(g <= r, "regular blending stays grey: {r} {g}");
     }
 
     #[test]

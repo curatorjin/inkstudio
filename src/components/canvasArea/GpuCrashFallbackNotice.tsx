@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, RotateCw, X } from 'lucide-react';
+import { Cpu, RotateCw, X } from '../../icons';
 import {
   getNativeEngineStatus,
   isTauriDesktopRuntime,

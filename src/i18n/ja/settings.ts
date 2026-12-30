@@ -62,11 +62,17 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Increase Interface Size': 'UIサイズを拡大',
   'Reset Interface Size to 100%': 'UIサイズを100%にリセット',
   'UI Scale': 'UIスケール',
+  'Icon Size': 'アイコンサイズ',
+  'Makes only the icons bigger, text and panels keep their size':
+    'アイコンだけを大きくします。文字とパネルの大きさは変わりません',
   'Viewport Overlays': 'ビューポート表示',
   'Transparency Checkerboard': '透明部分の市松模様',
+  'Canvas Drop Shadow': 'キャンバスの影',
   'Cursor Coordinates': 'カーソル座標',
   'Stylus Pressure Readout': '筆圧インジケーター',
   'Application': 'アプリケーション',
+  'Confirm before deleting brushes': 'ブラシを削除する前に確認する',
+  'Deleting a whole group of brushes always asks': 'グループごと削除するときは常に確認します',
   'Confirm before closing Ink Studio': 'Ink Studio を閉じる前に確認する',
   'Ask for confirmation when closing the application with no unsaved canvases':
     '未保存のキャンバスがない状態でアプリを終了するときに確認メッセージを表示します',
@@ -132,6 +138,7 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Search commands or keys...': 'コマンドやキーを検索...',
   'Click any key badge to rebind. Supports Ctrl, {osKey} (OS), Shift, and Alt — including direct shortcuts for custom sub tools & groups.':
     'キーバッジをクリックして割り当てを変更できます。Ctrl・{osKey} (OS)・Shift・Altに対応し、カスタムサブツールやグループにも直接割り当てられます。',
+  'Show sub tools without a shortcut ({count})': 'ショートカット未設定のサブツールを表示（{count}）',
   'Reset all keybindings to defaults': 'すべてのショートカットを初期設定に戻す',
   'Shortcuts reset to defaults': 'ショートカットを初期設定に戻しました',
   'Recording shortcut — press any key combo with Ctrl, {osKey}, Shift, or Alt (Esc to cancel)':
@@ -164,7 +171,18 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Exported keyboard shortcuts': 'キーボードショートカットを書き出しました',
   'Failed to export keyboard shortcuts': 'キーボードショートカットの書き出しに失敗しました',
   'Invalid shortcuts file': '無効なショートカットファイルです',
-  'Imported keyboard shortcuts': 'キーボードショートカットを読み込みました',
+  'Ink Studio (default)': 'Ink Studio（初期設定）',
+  'Save as preset': 'プリセットとして保存',
+  'Preset name': 'プリセット名',
+  'Delete this preset': 'このプリセットを削除',
+  'Delete the shortcut preset "{name}"?': 'ショートカットプリセット「{name}」を削除しますか？',
+  'Shortcut preset applied: {name}': 'ショートカットプリセットを適用しました: {name}',
+  'Shortcut preset saved: {name}': 'ショートカットプリセットを保存しました: {name}',
+  'Shortcut preset imported: {name}': 'ショートカットプリセットを読み込みました: {name}',
+  'Shortcut preset deleted: {name}': 'ショートカットプリセットを削除しました: {name}',
+  'Failed to save shortcut preset': 'ショートカットプリセットを保存できませんでした',
+  'Shortcut presets': 'ショートカットプリセット',
+  'Presets and exported files also include modifier keys and the mouse wheel.': 'プリセットと書き出したファイルには、修飾キーとマウスホイールの設定も含まれます。',
   'Failed to import keyboard shortcuts': 'キーボードショートカットの読み込みに失敗しました',
   'Keyboard layout': 'キーボード配列',
   'Numpad': 'テンキー',
@@ -266,6 +284,18 @@ export const JA_SETTINGS: TranslationDictionary = {
     'キャンバス上で3Dモデル・光源・カメラ・ポーズを操作',
   'Selection Pen': '選択ペン',
   'Paint freehand selection mask strokes': 'ブラシのように描いて選択範囲を作成',
+  'Pan Canvas': 'キャンバス移動',
+  'Hold the key and drag to move the canvas': 'キーを押しながらドラッグしてキャンバスを移動',
+  'Hold the key and drag to rotate the canvas': 'キーを押しながらドラッグしてキャンバスを回転',
+  'Zoom Canvas': 'キャンバスズーム',
+  'Hold the key and drag to zoom in or out. A click zooms in one step, with Alt it zooms out':
+    'キーを押しながらドラッグして拡大・縮小。クリックで1段階拡大、Altを押しながらクリックで1段階縮小',
+  'Resize Brush': 'ブラシサイズ変更',
+  'Hold the key and drag to change the size and hardness of the brush':
+    'キーを押しながらドラッグしてブラシのサイズと硬さを変更',
+  'Move Tool': '移動ツール',
+  'Drag the layer or the selected pixels to another place':
+    'レイヤーや選択範囲のピクセルをドラッグして移動',
   'Object Tool': 'オブジェクトツール',
   'Select and manipulate vector and frame objects':
     'ベクター線・コマ枠オブジェクトを選択して操作',
@@ -366,6 +396,7 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Toggle interactive straight ruler overlay': '直線定規オーバーレイの表示を切り替え',
   'Toggle Perspective Ruler': 'パース定規の表示切替',
   'Add or toggle 2-point perspective ruler': '2点透視パース定規を追加または表示切替',
+  'Toggle Composition Guides': '構図ガイドの表示切替',
   'Toggle Perspective Snapping': 'パース定規へのスナップ切替',
   'Enable or disable brush snapping to perspective guides':
     'パース定規ガイドへのブラシスナップを有効／無効化',
@@ -375,6 +406,7 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Clone active layer': '現在のレイヤーを複製',
   'Group Selected Layers': '選択レイヤーをフォルダー化',
   'Place selected layers in a folder': '選択中のレイヤーをフォルダーにまとめる',
+  'Delete the active or selected unlocked layers': 'ロックされていない選択中のレイヤーを削除',
   'Undo': '元に戻す',
   'Undo last canvas action': '直前の操作を取り消す',
   'Redo': 'やり直す',
@@ -409,6 +441,8 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Hue / Saturation': '色相・彩度・明度',
   'Open Hue & Saturation tonal correction': '色相・彩度・明度の色調補正を開く',
   'Group: {name}': 'グループ: {name}',
+  'Open the "{name}" sub tool group with its last used brush':
+    'サブツールグループ「{name}」を最後に使ったブラシで開く',
   'Open custom sub tool group "{name}" ({count} sub tool)':
     'カスタムサブツールグループ「{name}」を開く（{count}個のサブツール）',
   'Open custom sub tool group "{name}" ({count} sub tools)':
@@ -487,7 +521,7 @@ export const JA_SETTINGS: TranslationDictionary = {
   'View Update': '詳細を表示',
   'A new version of Ink Studio is available': 'Ink Studio の新しいバージョンがあります',
   'Open GitHub Releases': 'GitHub Releases を開く',
-  'This copy of Ink Studio is managed by your package manager. Download the new version from GitHub Releases.': 'この Ink Studio はパッケージマネージャーで管理されています。新しいバージョンは GitHub Releases からダウンロードしてください。',
+  'This copy of Ink Studio does not update itself. Download the new version from GitHub Releases.': 'この Ink Studio は自動では更新されません。新しいバージョンは GitHub Releases からダウンロードしてください。',
   'View Progress': '進捗を表示',
   'Automatically check for updates on startup': '起動時にアップデートを自動確認する',
   'What\'s New in v{version}': 'v{version} の新機能',
@@ -517,6 +551,9 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Workspace & Bars': 'ワークスペース・バー',
 
   // Look Presets & Descriptions
+  'Studio Grey': 'スタジオグレー',
+  'Medium grey panels with clear edges, visible fields and solid blue-grey selections':
+    '輪郭のはっきりした中間グレーのパネル、見やすい入力欄、青みグレーの選択表示',
   'Graphite Atelier': 'グラファイト・アトリエ',
   'Neutral charcoal dark studio calibrated for color-accurate painting':
     '正確な色判断のために調整されたニュートラルなチャコールダークテーマ',
@@ -644,6 +681,8 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Section titles': 'セクション見出し',
   'Hints and captions': 'ヒントと補足',
   'Toolbar and panel icons': 'ツールバーとパネルのアイコン',
+  'Dialog Icons': 'ダイアログのアイコン',
+  'Icons in dialogs and prompts': 'ダイアログと確認画面のアイコン',
   'Selection and highlights': '選択とハイライト',
   'Panel and control outlines': 'パネルとコントロールの枠線',
   'Keyboard focus outline': 'キーボードフォーカスの枠線',
@@ -767,6 +806,36 @@ export const JA_SETTINGS: TranslationDictionary = {
     'テーマプリセットには空でない "name" 文字列が必要です。',
   'Theme preset must include an "appearance" configuration object.':
     'テーマプリセットには "appearance" 設定オブジェクトが必要です。',
+  'Design': 'デザイン',
+  'design::Modern': 'モダン',
+  'design::Old': 'レトロ',
+  'iconPack::Line': 'ライン',
+  'iconPack::Solid': '塗りつぶし',
+  'iconPack::Old Color': 'レトロ（カラー）',
+  'iconPack::Old Gray': 'レトロ（グレー）',
+  'Flat panels and thin line icons': 'フラットなパネルと細い線のアイコン',
+  'Raised buttons, title bars and color icons, like programs of the 2000s': '2000年代のソフトのような立体的なボタン、タイトルバー、カラーアイコン',
+  'Old': 'レトロ',
+  'Old Beige': 'レトロベージュ',
+  'Old Silver': 'レトロシルバー',
+  'design::Simplified': 'シンプル',
+  'Simple Dark': 'シンプルダーク',
+  'Simple Gray': 'シンプルグレー',
+  'Simple Light': 'シンプルライト',
+  'Larger text and rows, almost no borders, brush groups in a menu': '文字と行が大きく、枠線がほとんどなく、ブラシグループはメニューに',
+  'Neutral dark panels with fields and rows set apart by tone instead of lines': '線ではなく明るさの差で欄と行を区切る、ニュートラルな暗いパネル',
+  'Neutral mid-gray panels with darker fields, easy on the eyes in a lit room': '暗めの欄を持つニュートラルな中間グレーのパネル。明るい部屋でも目にやさしい',
+  'Neutral near-white panels around a gray desk': 'グレーの作業台を囲む、ほぼ白のニュートラルなパネル',
+  'Show around the canvas': 'キャンバスの周りに表示',
+  'Size and opacity strip': 'サイズと不透明度のバー',
+  'Brush size grid': 'ブラシサイズ一覧',
+  'Brush groups and actions': 'ブラシグループと操作',
+  'Scroll groups left': 'グループを左へスクロール',
+  'Scroll groups right': 'グループを右へスクロール',
+  'Sandy beige panels and a grey desk, like desktop programs of the early 2000s': '2000年代前半のデスクトップソフトのような砂色のパネルとグレーの作業台',
+  'Cool silver panels, like drawing programs of the late 2000s': '2000年代後半のお絵かきソフトのような涼しげなシルバーのパネル',
+  'Invalid design "{value}".': '無効な design です: "{value}"。',
+  'Invalid iconPack "{value}".': '無効な iconPack です: "{value}"。',
   'Invalid lookPreset "{value}".': '無効な lookPreset です: "{value}"。',
   'Invalid baseLookPreset "{value}".': '無効な baseLookPreset です: "{value}"。',
   'Invalid canvasMatteMode "{value}".': '無効な canvasMatteMode です: "{value}"。',
@@ -820,8 +889,8 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Slim left tool rail, right Color/Brushes/Layers stack & top Options Bar':
     '左にスリムなツールバー、右にカラー・ブラシ・レイヤー、上部にオプションバーを配置',
   'Clip Studio': 'CLIP STUDIO 風',
-  'Classic CSP SubTool / Property / Size left + Navigator / Color / Layers right':
-    '左にサブツール・プロパティ・サイズ、右にナビゲーター・カラー・レイヤーを配置した定番構成',
+  'Classic CSP SubTool / Property / Color left + Navigator / Layers right':
+    '左にサブツール・プロパティ・カラー、右にナビゲーター・レイヤーを配置した定番構成',
   'Manga Studio': '漫画制作',
   'Inking-first panels with dedicated Quick Access & Brush Size stack':
     'クイックアクセスとブラシサイズを常設したペン入れ重視の漫画向けレイアウト',
@@ -1184,6 +1253,7 @@ export const JA_SETTINGS: TranslationDictionary = {
   'INK-7429-K8P2M9 or invite link (ws://, wss://, trycloudflare.com)':
     'INK-7429-K8P2M9 または招待リンク (ws://, wss://, trycloudflare.com)',
   'Room Passcode (if separate)': 'ルームパスコード（別入力の場合）',
+  'Enter the Room Passcode to join this room': 'このルームに参加するにはルームパスコードを入力してください',
   'Optional': '任意',
   'e.g. K8P2M9': '例: K8P2M9',
   'WebRTC P2P Room detected ({code})': 'WebRTC P2Pルームを検出しました ({code})',
@@ -1250,9 +1320,8 @@ export const JA_SETTINGS: TranslationDictionary = {
     'ペンタブレット・筆圧感知・リアルタイム同期に対応しています。',
 
   // Multiplayer & Collab Sync Hook Toasts & Messages
-  'Host disconnected — the P2P room has ended. Your canvas remains open locally.':
-    'ホストが切断されたためP2Pルームは終了しました。キャンバスはローカルに保持されています。',
-  'Unable to reconnect to collaborative session': '共同制作セッションに再接続できませんでした',
+  'Still no connection to the room. You can keep drawing: reconnection continues until you leave.':
+    'まだルームに接続できません。描画は続けられます。退出するまで再接続を試みます。',
   'Reconnected to collaborative session': '共同制作セッションに再接続しました',
   'Access denied': 'アクセスが拒否されました',
   'Your role was changed to Viewer (read-only)': '権限が「閲覧者（閲覧のみ）」に変更されました',
@@ -1461,8 +1530,8 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Soft Peach': 'ソフトピーチ',
   'Soft Lavender': 'ソフトラベンダー',
   'Edit Quick Palette': 'クイックパレットを編集',
-  'Customize the colors, sliders, and quick action buttons shown in the floating Quick Palette popover':
-    'フローティングのクイックパレットに表示する色・スライダー・アクションボタンをカスタマイズします',
+  'Customize the brushes, colors, sliders, and quick action buttons shown in the floating Quick Palette popover':
+    'フローティングのクイックパレットに表示するブラシ・色・スライダー・アクションボタンをカスタマイズします',
   'Recent': '履歴',
   'Add colors below': '下から色を追加してください',
   'Pick Color': '色を選択',
@@ -1471,6 +1540,42 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Add Action': 'アクションを追加',
   'Reset Defaults': '初期値に戻す',
   'No colors — click Edit to add': '色がありません —「編集」から追加',
+
+  // Shapes and modes of tools, solo mode, Auto Action steps
+  'Line Shape': '図形: 直線',
+  'Rectangle / Square Shape': '図形: 長方形・正方形',
+  'Rounded Rectangle Shape': '図形: 角丸長方形',
+  'Ellipse / Circle Shape': '図形: 楕円・円',
+  'Triangle Shape': '図形: 三角形',
+  'Polygon Shape': '図形: 多角形',
+  'Star Shape': '図形: 星形',
+  'Arrow Shape': '図形: 矢印',
+  'Bucket: All Visible Layers': '塗りつぶし: 他レイヤーを参照',
+  'Bucket: Active Layer': '塗りつぶし: 編集レイヤーのみ参照',
+  'Bucket: Reference Layer': '塗りつぶし: 参照レイヤー',
+  'Conical Gradient': '円錐グラデーション',
+  'Diamond Gradient': 'ひし形グラデーション',
+  'Liquify: Push': 'ゆがみ: 押し出し',
+  'Liquify: Expand': 'ゆがみ: 膨張',
+  'Liquify: Pinch': 'ゆがみ: 収縮',
+  'Liquify: Push Left': 'ゆがみ: 左へ押し出し',
+  'Liquify: Push Right': 'ゆがみ: 右へ押し出し',
+  'Liquify: Twirl Clockwise': 'ゆがみ: 時計回りに回転',
+  'Liquify: Twirl Counterclockwise': 'ゆがみ: 反時計回りに回転',
+  'Liquify: Reconstruct': 'ゆがみ: 復元',
+  'Switch to the shape tool with this shape': 'この図形で図形ツールに切り替え',
+  'Switch to the fill tool in this mode': 'このモードで塗りつぶしツールに切り替え',
+  'Switch to the gradient tool with this type': 'この種類でグラデーションツールに切り替え',
+  'Switch to the retouch tool in this mode': 'このモードでレタッチツールに切り替え',
+  'Switch to the liquify tool in this mode': 'このモードでゆがみツールに切り替え',
+  'Show only the active layer, press again to bring the other layers back': '現在のレイヤーだけを表示し、もう一度押すと他のレイヤーを戻す',
+  'Auto Actions': 'オートアクション',
+  'Rename Layer: {name}': 'レイヤー名を変更: {name}',
+  'Layer Tint: ON': 'レイヤーカラー: オン',
+  'Layer Tint: OFF': 'レイヤーカラー: オフ',
+  'Screentone: ON': 'トーン: オン',
+  'Screentone: OFF': 'トーン: オフ',
+  'Fill: {color}': '塗りつぶし: {color}',
 
   // Contextual homonym disambiguations
   'appearanceTab::Chrome': 'UIスタイル',

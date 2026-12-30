@@ -226,6 +226,14 @@ fn sample_smooth_h(uv: vec2<f32>, doc_step: vec2<f32>, min_uv: vec2<f32>, max_uv
     return (a + b + c + d) * 0.25;
 }
 
+// Only paint casts a shadow: where it was erased, height can still be left behind.
+fn paint_cover(uv: vec2<f32>) -> f32 {
+    let dims = vec2<i32>(textureDimensions(color_tex));
+    let px = vec2<i32>(floor(uv * vec2<f32>(textureDimensions(height_tex))));
+    let a = textureLoad(color_tex, clamp(px, vec2<i32>(0), dims - vec2<i32>(1)), 0).a;
+    return clamp(a * 8.0, 0.0, 1.0);
+}
+
 // Soft heightfield shadow: marches toward the light and measures how far nearby paint rises above
 // the light ray (in document px of paint thickness). Returns occlusion in [0, 1].
 fn eval_shadow(
@@ -241,7 +249,8 @@ fn eval_shadow(
     var occ = 0.0;
     var d = 1.0;
     for (var i: i32 = 0; i < 7; i = i + 1) {
-        let h_s = sample_smooth_h(uv + dl_uv * d, doc_step, min_uv, max_uv) * depth_px;
+        let at = clamp(uv + dl_uv * d, min_uv, max_uv);
+        let h_s = sample_smooth_h(at, doc_step, min_uv, max_uv) * depth_px * paint_cover(at);
         let above = h_s - (h0_px + d * tan_elev);
         // Penumbra widens with distance -> soft, physically plausible contact shadows
         let pen = 0.22 + d * 0.11;
@@ -375,14 +384,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let lift = max(shade - 1.0, 0.0);
     let warm_tint = vec3<f32>(1.0, 0.985, 0.955);
     let spec_tint = mix(rgb, warm_tint, 0.84);
-    let diffuse = rgb * shade + (warm_tint - rgb) * clamp(lift * 0.38, 0.0, 0.35);
+    // Paint in its own shade lets light through: it turns deeper and more saturated, not blacker.
+    let glaze = pow(max(rgb, vec3<f32>(1e-4)), vec3<f32>(1.0 / min(shade, 1.0)));
+    let shaded = mix(rgb * shade, glaze * mix(1.0, shade, 0.35), 0.6);
+    let diffuse = shaded + (warm_tint - rgb) * clamp(lift * 0.38, 0.0, 0.35);
     var lit = clamp(diffuse + spec_tint * spec, vec3<f32>(0.0), vec3<f32>(1.0));
     var out_a = alpha_in;
 
     // Drop shadow under thin / semi-transparent paint edges next to thick ridges
     if (out_a < 0.98 && imp_depth > 0.2) {
-        let s_under = eval_shadow(uv, 0.0, dl_uv, tan_elev, depth_px, doc_step, min_uv, max_uv);
-        let under_a = s_under * (0.08 + imp_contrast * 0.10) * min(1.0, imp_depth);
+        // Only the edge of the paint: inside a translucent stroke this would leave gray stains.
+        let edge = 1.0 - smoothstep(0.25, 0.85, out_a);
+        let under_a = shadow * edge * (0.08 + imp_contrast * 0.10) * min(1.0, imp_depth);
         if (under_a > 0.004) {
             let comb_a = out_a + under_a * (1.0 - out_a);
             let bg_w = under_a * (1.0 - out_a);

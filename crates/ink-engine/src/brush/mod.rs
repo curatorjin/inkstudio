@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod dynamics;
+pub(crate) mod mipmap;
 pub mod prng;
 pub mod procedural_tips;
 pub mod shaders;
@@ -17,7 +18,7 @@ pub use config::{
     CspBlendTipsMode, CspBrushCombineMode, CspDualBrushConfig, CspPaperTextureMode,
     CspSensorConfig, CspSpraySettings, CspSubTipOrder, CspTipFlipMode, DualBrushCompositeMode,
     GrainMappingMode, ImpastoSettings, NativeBrushConfig, NaturalMixingMode, NaturalPaintSettings,
-    RibbonRepeatMode,
+    RibbonRepeatMode, WatercolorSettings,
 };
 pub(crate) use dynamics::evaluate_csp_sensor_channels;
 pub use dynamics::{

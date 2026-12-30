@@ -1,11 +1,17 @@
 export type BuiltInLookPresetId =
   | 'ink-noir'
+  | 'studio-grey'
   | 'graphite-atelier'
   | 'obsidian-oled'
   | 'studio-neutral-18'
   | 'warm-paper-light'
   | 'daylight-crisp'
-  | 'sumi-sepia';
+  | 'sumi-sepia'
+  | 'old-beige'
+  | 'old-silver'
+  | 'simple-dark'
+  | 'simple-gray'
+  | 'simple-light';
 
 export type LookPresetId = BuiltInLookPresetId | 'custom';
 
@@ -35,7 +41,15 @@ export type ChromeStyle = 'flat' | 'hairline' | 'islands';
 
 export type DensityPreset = 'compact' | 'balanced' | 'comfortable';
 
-export type FontProfile = 'system' | 'humanist' | 'technical';
+export type FontProfile = 'system' | 'humanist' | 'technical' | 'old';
+
+/**
+ * How the whole interface is drawn: flat, raised and sunken like programs of the 2000s, or with
+ * larger rows and text and almost no borders.
+ */
+export type DesignId = 'modern' | 'old' | 'simplified';
+
+export type IconPackId = 'line' | 'solid' | 'old' | 'old-gray';
 
 export type IconStrokeWidth = 1.25 | 1.5 | 1.85;
 
@@ -84,6 +98,9 @@ export type OverridableTokenKey = (typeof OVERRIDABLE_TOKEN_KEYS)[number];
 export type AppearanceTokenOverrides = Partial<Record<OverridableTokenKey, string>>;
 
 export interface AppearanceConfig {
+  design: DesignId;
+  iconPack: IconPackId;
+
   lookPreset: LookPresetId;
   /** Anchor preset used when `lookPreset` is `'custom'`. */
   baseLookPreset?: BuiltInLookPresetId;
@@ -156,6 +173,17 @@ export interface LookPresetDefinition {
    * warmth is positive; `chromaScale` multiplies the surface chroma for text/icon tones.
    */
   textTint?: { h: number; chromaScale: number };
+  /**
+   * Solid fill of selected and active items instead of a tint of the accent, `step` lighter than
+   * the panel. Text, icons and the accent are kept readable on it. For dark looks only.
+   */
+  selection?: { step: number; c: number; h: number };
+  /** Multiplies the lightness steps to the darker and to the lighter surfaces, 1 when missing. */
+  surfaceSpread?: { darker: number; lighter: number };
+  /** Panel lightness at full brightness. The brightness dial is scaled to end there. */
+  maxPanelL?: number;
+  /** Keeps the canvas surround gray while the panels are tinted. */
+  neutralMatte?: boolean;
 }
 
 export interface AccentPigmentDefinition {
@@ -169,12 +197,18 @@ export interface AccentPigmentDefinition {
 /** Every look the engine can render (includes retired looks so saved themes keep working). */
 export const BUILT_IN_LOOK_PRESET_IDS: readonly BuiltInLookPresetId[] = [
   'ink-noir',
+  'studio-grey',
   'graphite-atelier',
   'obsidian-oled',
   'studio-neutral-18',
   'warm-paper-light',
   'daylight-crisp',
   'sumi-sepia',
+  'old-beige',
+  'old-silver',
+  'simple-dark',
+  'simple-gray',
+  'simple-light',
 ] as const;
 
 /**
@@ -183,11 +217,17 @@ export const BUILT_IN_LOOK_PRESET_IDS: readonly BuiltInLookPresetId[] = [
  */
 export const PICKER_LOOK_PRESET_IDS: readonly BuiltInLookPresetId[] = [
   'ink-noir',
+  'studio-grey',
   'graphite-atelier',
   'obsidian-oled',
   'studio-neutral-18',
   'warm-paper-light',
   'daylight-crisp',
+  'old-beige',
+  'old-silver',
+  'simple-dark',
+  'simple-gray',
+  'simple-light',
 ] as const;
 
 export const LOOK_PRESETS: Record<BuiltInLookPresetId, LookPresetDefinition> = {
@@ -206,6 +246,22 @@ export const LOOK_PRESETS: Record<BuiltInLookPresetId, LookPresetDefinition> = {
     coolHue: 250,
     // Cream text like the splash wordmark (#f1eee6)
     textTint: { h: 90, chromaScale: 0.85 },
+  },
+  'studio-grey': {
+    id: 'studio-grey',
+    label: 'Studio Grey',
+    description: 'Medium grey panels with clear edges, visible fields and solid blue-grey selections',
+    colorScheme: 'dark',
+    panelL: 0.367,
+    canvasMatteL: 0.295,
+    defaultWarmth: 0,
+    defaultContrast: 1.0,
+    defaultBorderCrispness: 80,
+    warmHue: 68,
+    coolHue: 250,
+    selection: { step: 0.125, c: 0.055, h: 264 },
+    surfaceSpread: { darker: 2, lighter: 1.4 },
+    maxPanelL: 0.42,
   },
   'graphite-atelier': {
     id: 'graphite-atelier',
@@ -284,6 +340,77 @@ export const LOOK_PRESETS: Record<BuiltInLookPresetId, LookPresetDefinition> = {
     defaultBorderCrispness: 55,
     warmHue: 62,
     coolHue: 250,
+  },
+  'old-beige': {
+    id: 'old-beige',
+    label: 'Old Beige',
+    description: 'Sandy beige panels and a grey desk, like desktop programs of the early 2000s',
+    colorScheme: 'light',
+    panelL: 0.926,
+    canvasMatteL: 0.6,
+    neutralMatte: true,
+    defaultWarmth: 100,
+    defaultContrast: 1.0,
+    defaultBorderCrispness: 80,
+    warmHue: 98,
+    coolHue: 250,
+  },
+  'old-silver': {
+    id: 'old-silver',
+    label: 'Old Silver',
+    description: 'Cool silver panels, like drawing programs of the late 2000s',
+    colorScheme: 'light',
+    panelL: 0.905,
+    canvasMatteL: 0.76,
+    neutralMatte: true,
+    defaultWarmth: -30,
+    defaultContrast: 1.05,
+    defaultBorderCrispness: 80,
+    warmHue: 76,
+    coolHue: 262,
+  },
+  'simple-dark': {
+    id: 'simple-dark',
+    label: 'Simple Dark',
+    description: 'Neutral dark panels with fields and rows set apart by tone instead of lines',
+    colorScheme: 'dark',
+    panelL: 0.2687,
+    canvasMatteL: 0.2176,
+    defaultWarmth: 0,
+    defaultContrast: 1.0,
+    defaultBorderCrispness: 15,
+    warmHue: 68,
+    coolHue: 250,
+    surfaceSpread: { darker: 1, lighter: 1.65 },
+  },
+  'simple-gray': {
+    id: 'simple-gray',
+    label: 'Simple Gray',
+    description: 'Neutral mid-gray panels with darker fields, easy on the eyes in a lit room',
+    colorScheme: 'dark',
+    panelL: 0.4712,
+    canvasMatteL: 0.4092,
+    defaultWarmth: 0,
+    defaultContrast: 1.0,
+    defaultBorderCrispness: 15,
+    warmHue: 68,
+    coolHue: 250,
+    surfaceSpread: { darker: 1.5, lighter: 1.35 },
+    maxPanelL: 0.485,
+  },
+  'simple-light': {
+    id: 'simple-light',
+    label: 'Simple Light',
+    description: 'Neutral near-white panels around a gray desk',
+    colorScheme: 'light',
+    panelL: 0.9581,
+    canvasMatteL: 0.8265,
+    defaultWarmth: 0,
+    defaultContrast: 1.0,
+    defaultBorderCrispness: 15,
+    warmHue: 76,
+    coolHue: 250,
+    surfaceSpread: { darker: 1.4, lighter: 1 },
   },
 };
 
@@ -379,6 +506,8 @@ export const DEFAULT_CUSTOM_ACCENT_HEX = '#e5e5e5';
 
 /** Ink Studio 2.0 default: the splash-screen look (Ink Noir + Jade Mist). */
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
+  design: 'modern',
+  iconPack: 'line',
   lookPreset: 'ink-noir',
   baseLookPreset: 'ink-noir',
   surfaceBrightness: 0,
@@ -442,7 +571,14 @@ export const VALID_DENSITY_PRESETS = new Set<DensityPreset>([
   'balanced',
   'comfortable',
 ]);
-export const VALID_FONT_PROFILES = new Set<FontProfile>(['system', 'humanist', 'technical']);
+export const VALID_FONT_PROFILES = new Set<FontProfile>([
+  'system',
+  'humanist',
+  'technical',
+  'old',
+]);
+export const VALID_DESIGNS = new Set<DesignId>(['modern', 'old', 'simplified']);
+export const VALID_ICON_PACKS = new Set<IconPackId>(['line', 'solid', 'old', 'old-gray']);
 export const VALID_ICON_STROKE_WIDTHS = new Set<IconStrokeWidth>([1.25, 1.5, 1.85]);
 export const VALID_SLIDER_STYLES = new Set<SliderStyle>(['scrubber', 'track']);
 export const VALID_BRUSH_LIST_STYLES = new Set<BrushListStyle>(['stroke', 'compact', 'grid', 'tips']);
@@ -500,6 +636,72 @@ export function createAppearanceFromPreset(
     ...overrides,
   };
   return sanitizeAppearanceConfig(base);
+}
+
+/** Blue of the old design, on light and on dark panels. */
+const OLD_ACCENT: Record<ColorScheme, string> = { light: '#2f62b5', dark: '#6c9dea' };
+
+/** The old design as a whole: colors, icons, font, corners and sliders. */
+export function createOldDesign(current: AppearanceConfig): AppearanceConfig {
+  return createAppearanceFromPreset('old-beige', {
+    design: 'old',
+    iconPack: 'old',
+    accent: 'custom',
+    customAccentHex: OLD_ACCENT.light,
+    cornerRadius: 'sharp',
+    fontProfile: 'old',
+    sliderStyle: 'track',
+    floatingOpacity: 1,
+    density: current.density,
+    iconStrokeWidth: current.iconStrokeWidth,
+    brushListStyle: current.brushListStyle,
+    layerThumbSize: current.layerThumbSize,
+    scrollbarSize: current.scrollbarSize === 'slim' ? 'standard' : current.scrollbarSize,
+  });
+}
+
+/** The simplified design as a whole: neutral colors, solid icons and soft corners. */
+export function createSimplifiedDesign(current: AppearanceConfig): AppearanceConfig {
+  return createAppearanceFromPreset('simple-dark', {
+    design: 'simplified',
+    iconPack: 'solid',
+    accent: 'neutral',
+    cornerRadius: 'soft',
+    chromeStyle: 'flat',
+    density: current.density,
+    iconStrokeWidth: current.iconStrokeWidth,
+    brushListStyle: current.brushListStyle,
+    layerThumbSize: current.layerThumbSize,
+    scrollbarSize: current.scrollbarSize,
+  });
+}
+
+/** Another color look for the same interface: everything but the surface colors is kept. */
+export function switchLookPreset(
+  current: AppearanceConfig,
+  presetId: BuiltInLookPresetId
+): AppearanceConfig {
+  const { design, iconPack, accent, customAccentHex, cornerRadius, chromeStyle } = current;
+  const { floatingOpacity, density, fontProfile, iconStrokeWidth, sliderStyle } = current;
+  const { brushListStyle, layerThumbSize, scrollbarSize } = current;
+  return createAppearanceFromPreset(presetId, {
+    design,
+    iconPack,
+    accent,
+    customAccentHex: Object.values(OLD_ACCENT).includes(customAccentHex)
+      ? OLD_ACCENT[LOOK_PRESETS[presetId].colorScheme]
+      : customAccentHex,
+    cornerRadius,
+    chromeStyle,
+    floatingOpacity,
+    density,
+    fontProfile,
+    iconStrokeWidth,
+    sliderStyle,
+    brushListStyle,
+    layerThumbSize,
+    scrollbarSize,
+  });
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -583,6 +785,14 @@ export function sanitizeAppearanceConfig(
       customAccentHex: migratedCustomAccent,
     };
   }
+
+  const design: DesignId = VALID_DESIGNS.has(obj.design as DesignId)
+    ? (obj.design as DesignId)
+    : DEFAULT_APPEARANCE_CONFIG.design;
+
+  const iconPack: IconPackId = VALID_ICON_PACKS.has(obj.iconPack as IconPackId)
+    ? (obj.iconPack as IconPackId)
+    : DEFAULT_APPEARANCE_CONFIG.iconPack;
 
   const rawLookPreset = obj.lookPreset;
   const lookPreset: LookPresetId =
@@ -722,6 +932,8 @@ export function sanitizeAppearanceConfig(
   const tokenOverrides = sanitizeTokenOverrides(obj.tokenOverrides);
 
   const sanitized: AppearanceConfig = {
+    design,
+    iconPack,
     lookPreset,
     baseLookPreset,
     surfaceBrightness,

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, Check } from 'lucide-react';
+import { ChevronRight, Check } from '../icons';
 import { MenuSection, MenuItem } from '../types/editor';
 import { useI18n } from '../i18n';
 

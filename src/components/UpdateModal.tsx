@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Save,
   X,
-} from 'lucide-react';
+} from '../icons';
 import { isTauriEnvironment } from '../hooks/useMultiplayer';
 import { updaterService } from '../services/updaterService';
 import { useDocumentStore } from '../stores/useDocumentStore';
@@ -134,7 +134,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         className="bg-ui-panel rounded-ui-lg shadow-ui-popover w-full max-w-lg flex flex-col overflow-hidden text-xs text-ui-primary border border-ui-default"
       >
         {/* Header */}
-        <div className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
+        <div data-title-bar="true" className="h-10 px-4 flex items-center justify-between bg-ui-header border-b border-ui-subtle shrink-0">
           <div className="flex items-center gap-2">
             <ArrowDownToLine className="w-3.5 h-3.5 text-ui-accent" />
             <span id="update-modal-title" className="text-xs font-medium text-ui-primary">
@@ -296,7 +296,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
               {status === 'available' && !canSelfUpdate && (
                 <p className="text-[11px] text-ui-secondary leading-relaxed">
                   {t(
-                    'This copy of Ink Studio is managed by your package manager. Download the new version from GitHub Releases.'
+                    'This copy of Ink Studio does not update itself. Download the new version from GitHub Releases.'
                   )}
                 </p>
               )}

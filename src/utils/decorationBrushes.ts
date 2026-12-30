@@ -1,4 +1,5 @@
 import type { BrushPresetId, DecorationCategory } from '../types/editor';
+import { PACK_DECORATION_BRUSHES } from './decorationPack';
 import type { BuiltinBrushDefinition, BuiltinBrushSection } from './presetBrushes';
 
 export const DECORATION_BRUSH_SECTIONS: BuiltinBrushSection[] = [
@@ -11,7 +12,7 @@ export const DECORATION_CATEGORY_SET = new Set<string>(
   DECORATION_BRUSH_SECTIONS.map((s) => s.id)
 );
 
-export const DEFAULT_DECORATION_PRESET_ID: BrushPresetId = '';
+export const DEFAULT_DECORATION_PRESET_ID: BrushPresetId = 'deco-grass';
 
 export function isDecorationCategory(category: string | undefined): category is DecorationCategory {
   return Boolean(category && DECORATION_CATEGORY_SET.has(category));
@@ -38,13 +39,10 @@ export function resolveStaticBrushAssetUrl(assetPath: string): string {
   return `${cleanBase}${cleanPath}`;
 }
 
-/**
- * Temporarily hide the Decoration tool entry in the left tool strip while
- * built-in decoration brushes are empty. Flip back to `true` to restore it.
- */
-export const SHOW_DECORATION_TOOL = false;
+/** Shows the Decoration tool in the tool strips. */
+export const SHOW_DECORATION_TOOL = true;
 
-export const DECORATION_BRUSHES: BuiltinBrushDefinition[] = [];
+export const DECORATION_BRUSHES: BuiltinBrushDefinition[] = PACK_DECORATION_BRUSHES;
 
 const DECORATION_PRESET_ID_SET = new Set<string>(DECORATION_BRUSHES.map((b) => b.id));
 
