@@ -1,3 +1,4 @@
+import { isSamePaint, type ModelPaint } from './paint3D/paintState';
 import { ToolType } from '../types/editor';
 import type { Camera3DView } from './camera3D';
 import { areMannequinStatesEqual, type MannequinState } from './mannequinBody';
@@ -310,6 +311,8 @@ export interface Object3DSnapshot {
   scale: [number, number, number];
   bones?: Record<string, BonePoseSnapshot>;
   mannequin?: MannequinState;
+  /** Paint on the model. Its pixels and strands are kept by the painter. */
+  paint?: ModelPaint;
 }
 
 export interface Scene3DSnapshot {
@@ -346,7 +349,8 @@ function areObjectSnapshotsEqual(a: Object3DSnapshot, b: Object3DSnapshot): bool
     !approxArrEqual(a.position, b.position) ||
     !approxArrEqual(a.quaternion, b.quaternion) ||
     !approxArrEqual(a.scale, b.scale) ||
-    !areMannequinStatesEqual(a.mannequin, b.mannequin)
+    !areMannequinStatesEqual(a.mannequin, b.mannequin) ||
+    !isSamePaint(a.paint, b.paint)
   ) {
     return false;
   }
@@ -464,6 +468,19 @@ export class Scene3DHistoryStack {
   /** Every model some undo or redo step still needs */
   objectIds(): Set<string> {
     return new Set(this.entries.flatMap((e) => e.objects.map((o) => o.id)));
+  }
+
+  /** Paint that some undo or redo step still needs */
+  paints(): ModelPaint[] {
+    return this.entries.flatMap((e) => e.objects.flatMap((o) => (o.paint ? [o.paint] : [])));
+  }
+
+  /** Forgets the oldest step. False if only the last ones are left. */
+  dropOldest(): boolean {
+    if (this.index < 2) return false;
+    this.entries.shift();
+    this.index -= 1;
+    return true;
   }
 
   get length(): number {

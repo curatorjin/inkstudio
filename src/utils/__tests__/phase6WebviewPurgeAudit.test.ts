@@ -105,7 +105,6 @@ describe('Phase 6 WebView2 Purge, Zero Full-Canvas Allocation & Engine Decouplin
       'src/hooks/drawing/useShapeAndFillTools.ts',
       'src/hooks/drawing/useGradientTool.ts',
       'src/hooks/drawing/useRetouchTool.ts',
-      'src/hooks/drawing/useVectorDrawing.ts',
       'src/hooks/drawing/usePenTool.ts',
       'src/utils/documentStore.ts',
       'src/utils/selectionUtils.ts',

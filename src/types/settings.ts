@@ -277,6 +277,9 @@ export const DEFAULT_QUICK_PALETTE_CONFIG: QuickPaletteConfig = {
   actionIds: ['undo', 'redo', 'flip-h'],
 };
 
+/** Unit in which sizes on the canvas are shown and typed. */
+export type LengthUnit = 'px' | 'mm';
+
 export interface AppSettings {
   // User Profile & Language
   userName: string;
@@ -302,6 +305,7 @@ export interface AppSettings {
   showPressureInStatusBar: boolean;
   confirmBeforeCloseApp: boolean;
   confirmBrushDeletion: boolean;
+  lengthUnit: LengthUnit;
   startupMode: StartupMode;
 
   // Canvas Defaults
@@ -384,6 +388,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   showPressureInStatusBar: true,
   confirmBeforeCloseApp: true,
   confirmBrushDeletion: true,
+  lengthUnit: 'px',
   startupMode: 'home',
 
   defaultWidth: 1920,
@@ -915,6 +920,7 @@ export function loadAppSettings(): AppSettings {
         autoCheckUpdates: validAutoCheckUpdates,
         confirmBeforeCloseApp: validConfirmBeforeCloseApp,
         confirmBrushDeletion: validConfirmBrushDeletion,
+        lengthUnit: parsed.lengthUnit === 'mm' ? 'mm' : 'px',
         startupMode: validStartupMode,
         skippedUpdateVersion: validSkippedUpdateVersion,
         shortcuts: sanitizeShortcuts(parsed.shortcuts),

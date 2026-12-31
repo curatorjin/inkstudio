@@ -139,6 +139,10 @@ export const Header: React.FC<HeaderProps> = React.memo(({
 }) => {
   const { t } = useI18n();
   const useNativeMacMenuBar = isMacWkWebViewRuntime();
+  // The status bar has the zoom as well
+  const isZoomHidden = useWorkspaceStore(
+    (s) => s.quietPanels && s.showStatusBar && s.statusBarModules.rotationZoom && !s.palettesHidden
+  );
   const headerButtonIds = useWorkspaceStore((s) => s.headerButtonIds);
   // A button the user left off still shows while its mode is on, so it can be turned off.
   const showValueCheckBtn = Boolean(onToggleValueCheck) && headerButtonIds.includes('value-check');
@@ -376,6 +380,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         )}
 
         {/* Compact Zoom Control */}
+        {!isZoomHidden && (
         <div
           className={`h-6 flex items-center rounded-ui-sm px-0.5 bg-ui-input ${
             !hasOpenDocument ? 'opacity-40 pointer-events-none' : ''
@@ -408,6 +413,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             <Plus className="w-3 h-3" />
           </button>
         </div>
+        )}
 
         {/* Non-Destructive View Flip & 1-Click Value Check Controls */}
         {(showFlipHBtn || showFlipVBtn || showValueCheckBtn) && (

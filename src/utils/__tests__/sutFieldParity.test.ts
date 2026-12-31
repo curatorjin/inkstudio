@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseSutExtractedData, ribbonRepeatModeFromOrder } from '../sutParser';
+import { parseSutExtractedData, parseSutgExtractedData, ribbonRepeatModeFromOrder } from '../sutParser';
 import { buildNativeBrushConfigPayload } from '../nativeEngineBridge';
 import type { BrushSettings, CspBrush } from '../../types/editor';
 
@@ -256,5 +256,24 @@ describe('.sut fields reach the native engine payload', () => {
     expect(spray.deviation).toBe(-0.5);
     expect(spray.directionRandom).toBeNull();
     expect(spray.directionSensor).toBeNull();
+  });
+});
+
+describe('.sut and .sutg category from the native reader', () => {
+  // The Rust side classifies the file; only an eraser sends a category
+  it.each([
+    ['eraser', 'eraser'],
+    ['painting brush', undefined],
+  ] as const)('%s', async (nodeName, category) => {
+    const extract = {
+      nodeName,
+      variantId: 1,
+      variantValues: new Map<string, unknown>(Object.entries({ brushsize: 20 })),
+      materials: [],
+      ...(category ? { category } : {}),
+    };
+    expect((await parseSutExtractedData(extract)).category).toBe(category);
+    const group = await parseSutgExtractedData({ groupName: 'Pack', brushes: [extract] });
+    expect(group.brushes.map((b) => b.category)).toEqual([category]);
   });
 });

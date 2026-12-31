@@ -8,8 +8,8 @@ import { unwrapLegacySoraBytes } from './legacySoraMigrator';
 
 /**
  * Universal zero-canvas file opener delegating `.ink`, legacy `.sora` v2, `.psd`/`.psb`,
- * `.clip`/`.csp`/`.lip`, and standard raster images (`.png`, `.jpg`, `.jpeg`, `.webp`,
- * `.bmp`, `.gif`, `.ico`, `.tif`, `.tiff`) directly into Rust `crates/ink-engine`.
+ * `.clip`/`.csp`/`.lip`, the documents of Krita, Procreate, SAI, GIMP and OpenRaster, and images (`.png`, `.jpg`, `.jpeg`, `.webp`,
+ * `.bmp`, `.gif`, `.ico`, `.tif`, `.heic`, `.avif`) directly into Rust `crates/ink-engine`.
  */
 export async function openFile(file: File, docId?: string): Promise<LoadedDocument> {
   const dot = file.name.lastIndexOf('.');
@@ -36,5 +36,6 @@ export async function openFile(file: File, docId?: string): Promise<LoadedDocume
     timelapse: (nativeRes.doc.timelapse as LoadedDocument['timelapse']) ?? null,
     workTimeMs: nativeRes.doc.workTimeMs,
     skippedCorrectionLayers: nativeRes.skippedCorrectionLayers,
+    importNotes: nativeRes.importNotes,
   };
 }

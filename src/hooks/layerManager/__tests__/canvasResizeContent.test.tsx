@@ -10,12 +10,14 @@ const native = vi.hoisted(() => ({
   /** A layer that refuses to be drawn */
   locked: '',
 }));
+const layerOf = (args: Record<string, unknown>) => (args.edit as { layerId: string }).layerId;
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (cmd: string, args: Record<string, unknown>) => {
     if (cmd.endsWith('is_active')) return true;
+    if (cmd.endsWith('brush_missing')) return [];
     native.calls.push({ cmd: cmd.replace(/^native_(engine_)?/, ''), args });
-    if (/rasterize_vector_layer|image_op|fill_color|undo|duplicate_layer|resize_canvas/.test(cmd)) await native.gate;
-    if (native.locked && cmd.endsWith('rasterize_vector_layer') && args.layerId === native.locked) {
+    if (/vector_edit|image_op|fill_color|undo|duplicate_layer|resize_canvas/.test(cmd)) await native.gate;
+    if (native.locked && cmd.endsWith('vector_edit') && layerOf(args) === native.locked) {
       throw new Error('Target layer is locked');
     }
     return cmd.endsWith('_undo') ? native.undoResult : null;
@@ -30,7 +32,7 @@ import { registerLayerTreeFlusher } from '../../../utils/collabLayerTreeFlush';
 import { serializeLayerForWire } from '../../../utils/collabSyncUtils';
 import {
   initNativeEngineBridge,
-  nativeRasterizeVectorLayer,
+  nativeEditVectorLayer,
   runSerializedNativeCollabOp,
   syncNativeLayers,
 } from '../../../utils/nativeEngineBridge';
@@ -171,7 +173,7 @@ it('moves text, strokes and frames with a crop, in the app and in the engine ste
   expect(layersRef.current[3]).toBe(art);
   expect(setLayers).toHaveBeenCalledWith(layersRef.current);
   // No second step and nothing drawn again
-  expect(native.calls.filter((c) => /sync_layers|rasterize|commit|ingest|clear/.test(c.cmd))).toEqual([]);
+  expect(native.calls.filter((c) => /sync_layers|vector_edit|commit|ingest|clear/.test(c.cmd))).toEqual([]);
 });
 
 it('scales font size, line width and frames with the content', async () => {
@@ -199,15 +201,15 @@ it('resizes after the strokes before it and before the layer list after it', asy
   const open = holdEngine();
   const { api, layersRef } = mount();
   const drawn = [stroke('a', 10), stroke('b', 30)];
-  void nativeRasterizeVectorLayer('lines', [], true, 'doc', { before: drawn.slice(0, 1), after: drawn });
+  void nativeEditVectorLayer({ docId: 'doc', layerId: 'lines', before: drawn.slice(0, 1), after: drawn });
   layersRef.current[1].vectorStrokes = drawn;
   api.handleResizeCanvas({ width: 1200, height: 1000, offsetX: 100, offsetY: 0 });
   void syncNativeLayers('doc', layersRef.current);
   await settle();
-  const sent = () => native.calls.map((c) => c.cmd).filter((c) => /resize|sync_layers|rasterize/.test(c));
-  expect(sent()).toEqual(['rasterize_vector_layer']);
+  const sent = () => native.calls.map((c) => c.cmd).filter((c) => /resize|sync_layers|vector_edit/.test(c));
+  expect(sent()).toEqual(['vector_edit']);
   open();
-  await vi.waitFor(() => expect(sent()).toEqual(['rasterize_vector_layer', 'resize_canvas', 'sync_layers']));
+  await vi.waitFor(() => expect(sent()).toEqual(['vector_edit', 'resize_canvas', 'sync_layers']));
   const contents = resizeCall().args.contents as Partial<LayerItem>[];
   expect(contents[1].vectorStrokes!.map((s) => s.knots[0].x)).toEqual([110, 130]);
 });
@@ -332,7 +334,7 @@ it('draws the strokes where an own resize during that of a collaborator puts the
   await settle();
   api.handleResizeCanvas({ ...first, width: 1300 });
   open();
-  const drawn = () => native.calls.find((c) => c.cmd === 'rasterize_vector_layer');
+  const drawn = () => native.calls.find((c) => c.cmd === 'vector_edit');
   await vi.waitFor(() => expect(drawn()).toBeDefined());
   const sync = native.calls.find((c) => c.cmd === 'sync_layers')!;
   expect(places(sync.args.layers as LayerItem[])).toMatchObject({ text: { x: 210 }, knot: { x: 210 } });
@@ -384,8 +386,8 @@ it('draws the other layers of a collaborator when one is locked', async () => {
     layersRef.current.map((l) => serializeLayerForWire({ ...l, vectorStrokes: [stroke('c', 40)] }))
   );
   await settle();
-  const drawn = native.calls.filter((c) => c.cmd === 'rasterize_vector_layer');
-  expect(drawn.map((c) => c.args.layerId)).toEqual(['locked', 'open']);
+  const drawn = native.calls.filter((c) => c.cmd === 'vector_edit');
+  expect(drawn.map((c) => layerOf(c.args))).toEqual(['locked', 'open']);
   expect(warn).toHaveBeenCalledTimes(1);
   warn.mockRestore();
 });

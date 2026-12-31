@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { CanvasColorMode, CanvasDimensions, LayerItem } from '../../types/editor';
+import { CanvasColorMode, CanvasDimensions, LayerItem, VectorStroke } from '../../types/editor';
 import {
   LayerClearableField,
   LayerMaskDataMessage,
@@ -13,6 +13,8 @@ import {
   mergeRemoteWireLayerIntoLocal,
 } from '../../utils/collabSyncUtils';
 import { documentStore } from '../../utils/documentStore';
+import { applyStrokeListChange, type StrokeListChange } from '../../utils/vectorEngine';
+import { notifyLinesChanged } from '../../utils/vectorLineSync';
 import {
   addNativeLayer,
   addNativeLayerMask,
@@ -165,18 +167,23 @@ export function useLayerCollabSync(
       layerId: string,
       patch: Partial<WireLayerItem>,
       clearedFields?: LayerClearableField[],
-      onCommitted?: (nextLayers: LayerItem[]) => void
+      onCommitted?: (nextLayers: LayerItem[]) => void,
+      strokeChange?: StrokeListChange
     ) => {
       const dims = dimensionsRef.current;
       const docId = activeSessionIdRef.current;
       const prev = layersRef.current;
       let found = false;
       let needsRender = false;
+      let strokesBefore: VectorStroke[] | undefined;
 
       const next = prev.map((l) => {
         if (l.id !== layerId) return l;
         found = true;
         const updated = applyRemoteLayerPatch(l, patch, clearedFields, dims);
+        if (strokeChange && updated.type === 'vector') {
+          updated.vectorStrokes = applyStrokeListChange(l.vectorStrokes ?? [], strokeChange);
+        }
         if (
           updated.type === 'text' &&
           updated.textData &&
@@ -186,10 +193,12 @@ export function useLayerCollabSync(
         }
         if (
           updated.type === 'vector' &&
-          patch.vectorStrokes !== undefined &&
-          !areVectorStrokesEqual(l.vectorStrokes, updated.vectorStrokes)
+          (strokeChange ||
+            (patch.vectorStrokes !== undefined &&
+              !areVectorStrokesEqual(l.vectorStrokes, updated.vectorStrokes)))
         ) {
           needsRender = true;
+          strokesBefore = l.vectorStrokes;
         }
         return updated;
       });
@@ -202,12 +211,15 @@ export function useLayerCollabSync(
       layersRef.current = next;
       setLayers(next);
       onCommitted?.(next);
+      if (needsRender) notifyLinesChanged();
 
       if (docId) {
         void runSerializedNativeCollabOp(async () => {
-          await syncPeerLayers(docId, prev, next);
+          if (Object.keys(patch).length > 0 || clearedFields?.length) {
+            await syncPeerLayers(docId, prev, next);
+          }
           if (!needsRender) return;
-          await drawLiveLayer(docId, layerId);
+          await drawLiveLayer(docId, layerId, strokesBefore);
           updateLayerThumbnail?.(layerId, true);
         }).catch(() => {});
       }
@@ -248,6 +260,7 @@ export function useLayerCollabSync(
 
       layersRef.current = next;
       setLayers(next);
+      if (mergeResult.toRenderVector.length > 0) notifyLinesChanged();
 
       if (!mergedIds.has(activeLayerIdRef.current)) {
         const fallback =
@@ -268,7 +281,7 @@ export function useLayerCollabSync(
         void runSerializedNativeCollabOp(async () => {
           await syncPeerLayers(docId, prev, next);
           for (const { id } of toRender) {
-            await drawLiveLayer(docId, id);
+            await drawLiveLayer(docId, id, prev.find((l) => l.id === id)?.vectorStrokes);
             updateLayerThumbnail?.(id, true);
           }
         }).catch(() => {});

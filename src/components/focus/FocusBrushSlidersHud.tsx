@@ -33,6 +33,7 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
     const fillSettings = useToolStore((s) => s.fillSettings);
     const liquifySettings = useToolStore((s) => s.liquifySettings);
     const retouchSettings = useToolStore((s) => s.retouchSettings);
+    const lineToolSettings = useToolStore((s) => s.lineToolSettings);
 
     const [collapsed, setCollapsed] = useState(false);
     const cardRef = useRef<HTMLDivElement>(null);
@@ -52,14 +53,17 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
     const isLiquify = tool === 'liquify';
     const isRetouch = tool === 'retouch';
     const isFillBrush = usesFillBrush(tool, fillSettings);
-    const usesStrength = isLiquify || isRetouch;
+    const isLines = tool === 'edit-lines';
+    const usesStrength = isLiquify || isRetouch || isLines;
 
-    const minSize = isLiquify ? 5 : isRetouch || isFillBrush ? 2 : 0.5;
-    const maxSize = isLiquify ? 500 : isRetouch || isFillBrush ? 300 : 1000;
-    const defaultSize = isLiquify ? 80 : isRetouch ? 40 : isFillBrush ? 24 : 12;
+    const minSize = isLiquify || isLines ? 5 : isRetouch || isFillBrush ? 2 : 0.5;
+    const maxSize = isLiquify || isLines ? 500 : isRetouch || isFillBrush ? 300 : 1000;
+    const defaultSize = isLiquify || isLines ? 80 : isRetouch ? 40 : isFillBrush ? 24 : 12;
 
     const currentSize = isLiquify
       ? (liquifySettings.size ?? 80)
+      : isLines
+        ? lineToolSettings.size
       : isRetouch
         ? (retouchSettings.size ?? 40)
         : isFillBrush
@@ -68,6 +72,8 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
 
     const currentOpacityPct = isLiquify
       ? Math.round(liquifySettings.strength ?? 50)
+      : isLines
+        ? lineToolSettings.strength
       : isRetouch
         ? Math.round(retouchSettings.strength ?? 50)
         : isFillBrush
@@ -81,6 +87,7 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
     const activeLabel = useMemo(() => {
       if (isLiquify) return t('Liquify');
       if (isRetouch) return t('Retouch');
+      if (isLines) return t('Edit Lines');
       if (tool === 'easy-fill') return t('Easy Fill Brush');
       if (brushSettings.brushName?.trim()) return td(brushSettings.brushName.trim());
       const normalized = migrateLegacyPresetId(
@@ -95,6 +102,7 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
       isEraser,
       isLiquify,
       isRetouch,
+      isLines,
       tool,
       t,
       td,
@@ -102,11 +110,13 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
 
     const handleSizeChange = (nextSize: number) => {
       if (isLiquify) {
-        toolStoreActions.updateLiquifySettings({ size: Math.round(nextSize) });
+        toolStoreActions.updateLiquifySettings({ size: nextSize });
       } else if (isRetouch) {
-        toolStoreActions.updateRetouchSettings({ size: Math.round(nextSize) });
+        toolStoreActions.updateRetouchSettings({ size: nextSize });
+      } else if (isLines) {
+        toolStoreActions.updateLineToolSettings({ size: nextSize });
       } else if (isFillBrush) {
-        toolStoreActions.updateFillSettings({ brushSize: Math.round(nextSize) });
+        toolStoreActions.updateFillSettings({ brushSize: nextSize });
       } else {
         toolStoreActions.updateBrushSettings({ size: nextSize });
       }
@@ -117,6 +127,8 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
         toolStoreActions.updateLiquifySettings({ strength: Math.round(nextPct) });
       } else if (isRetouch) {
         toolStoreActions.updateRetouchSettings({ strength: Math.round(nextPct) });
+      } else if (isLines) {
+        toolStoreActions.updateLineToolSettings({ strength: Math.round(nextPct) });
       } else if (isFillBrush) {
         toolStoreActions.updateFillSettings({ opacity: Math.round(nextPct) / 100 });
       } else {
@@ -217,6 +229,7 @@ export const FocusBrushSlidersHud: React.FC<FocusBrushSlidersHudProps> = React.m
               step={minSize < 1 ? 0.5 : 1}
               defaultValue={defaultSize}
               unit="px"
+              isLength
               formatValue={(v) => `${v < 10 ? v.toFixed(1) : Math.round(v)}px`}
               value={currentSize}
               onChange={handleSizeChange}

@@ -6,6 +6,7 @@
 
 use crate::brush::procedural_tips::{cached_builtin_paper_mip_pyramid_r8, canonical_paper_id};
 use crate::compositor::frame_geometry::{build_frame_border_triangles, triangulate_polygon};
+use crate::compositor::shaders::clip_color_cpu;
 use crate::compositor::lut::{
     build_adjustment_lut_rgba8, evaluate_black_and_white_pixel, evaluate_color_balance_pixel,
     evaluate_hue_saturation_pixel, parse_adjustment_data, ParsedAdjustment,
@@ -268,6 +269,29 @@ pub(crate) fn blend_channel(mode: BlendMode, cb: f32, cs: f32) -> f32 {
     }
 }
 
+/// Blends whole colors, the same as `evaluate_blend_mode` of the GPU: some modes need all three
+/// channels at once.
+#[inline]
+pub(crate) fn blend_color(mode: BlendMode, cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] {
+    let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    let min = |c: [f32; 3]| c[0].min(c[1]).min(c[2]);
+    let sat = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - min(c);
+    let set_lum = |c: [f32; 3], l: f32| clip_color_cpu(c.map(|v| v + l - lum(c)));
+    let set_sat = |c: [f32; 3], s: f32| {
+        let range = sat(c);
+        if range <= 0.0001 { [0.0; 3] } else { c.map(|v| (v - min(c)) * s / range) }
+    };
+    match mode {
+        BlendMode::DarkerColor => if lum(cs) < lum(cb) { cs } else { cb },
+        BlendMode::LighterColor => if lum(cs) > lum(cb) { cs } else { cb },
+        BlendMode::Hue => set_lum(set_sat(cs, sat(cb)), lum(cb)),
+        BlendMode::Saturation => set_lum(set_sat(cb, sat(cs)), lum(cb)),
+        BlendMode::Color => set_lum(cs, lum(cb)),
+        BlendMode::Luminosity => set_lum(cb, lum(cs)),
+        _ => [0, 1, 2].map(|c| blend_channel(mode, cb[c], cs[c])),
+    }
+}
+
 /// Composites straight-alpha `src` over straight-alpha `dst` using `opacity` and `blend_mode`.
 pub fn blend_rgba8_over(dst: &mut [u8], src: &[u8], opacity: f32, mode: BlendMode) {
     let op = opacity.clamp(0.0, 1.0);
@@ -296,9 +320,7 @@ pub fn blend_rgba8_over(dst: &mut [u8], src: &[u8], opacity: f32, mode: BlendMod
         let dg = d[1] as f32 / 255.0;
         let db = d[2] as f32 / 255.0;
 
-        let br = blend_channel(mode, dr, sr);
-        let bg = blend_channel(mode, dg, sg);
-        let bb = blend_channel(mode, db, sb);
+        let [br, bg, bb] = blend_color(mode, [dr, dg, db], [sr, sg, sb]);
 
         let out_a = sa + da * (1.0 - sa);
         if out_a <= 1e-5 {
@@ -409,9 +431,7 @@ pub fn blend_rgba8_atop(dst: &mut [u8], src: &[u8], opacity: f32, mode: BlendMod
         let sg = s[1] as f32 / 255.0;
         let sb = s[2] as f32 / 255.0;
 
-        let br = blend_channel(mode, dr, sr);
-        let bg = blend_channel(mode, dg, sg);
-        let bb = blend_channel(mode, db, sb);
+        let [br, bg, bb] = blend_color(mode, [dr, dg, db], [sr, sg, sb]);
 
         let inv = 1.0 - sa;
         d[0] = ((inv * dr + sa * br) * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
@@ -1161,7 +1181,7 @@ impl CompiledAdjustment {
             ParsedAdjustment::Binarization { threshold } => Some(Self::Binarization { threshold }),
             other => {
                 let (mode, lut) = build_adjustment_lut_rgba8(&other);
-                if mode == 1 {
+                if matches!(mode, 1 | 6) {
                     Some(Self::GradientMapLut(lut))
                 } else {
                     Some(Self::PerChannelLut(lut))
@@ -1273,14 +1293,11 @@ impl CompiledAdjustment {
                 Self::Binarization { threshold } => binarize_pixel([r, g, b], *threshold),
             };
 
-            let (tr, tg, tb) = if is_normal {
-                (ar as f32 / 255.0, ag as f32 / 255.0, ab as f32 / 255.0)
+            let target = [ar, ag, ab].map(|v| v as f32 / 255.0);
+            let [tr, tg, tb] = if is_normal {
+                target
             } else {
-                (
-                    blend_channel(blend_mode, r as f32 / 255.0, ar as f32 / 255.0),
-                    blend_channel(blend_mode, g as f32 / 255.0, ag as f32 / 255.0),
-                    blend_channel(blend_mode, b as f32 / 255.0, ab as f32 / 255.0),
-                )
+                blend_color(blend_mode, [r, g, b].map(|v| v as f32 / 255.0), target)
             };
 
             let inv = 1.0 - strength;
@@ -1328,6 +1345,18 @@ mod thumbnail_tests {
         let (w, _, rgba) = composite_document_downscaled_rgba(doc, 100, true, None).unwrap();
         let i = (y * w as usize + x) * 4;
         rgba[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn color_modes_mix_all_three_channels() {
+        let (red, gray) = ([1.0, 0.0, 0.0], [0.5; 3]);
+        // Gray has no hue to give, and red gives none of its brightness.
+        assert_eq!(blend_color(BlendMode::Saturation, red, gray), [0.3; 3]);
+        assert_eq!(blend_color(BlendMode::Luminosity, gray, red), [0.3; 3]);
+        assert_eq!(blend_color(BlendMode::DarkerColor, red, gray), red);
+        assert_eq!(blend_color(BlendMode::LighterColor, red, gray), gray);
+        let c = blend_color(BlendMode::Color, gray, red);
+        assert!(c[0] > 0.9 && (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2] - 0.5).abs() < 1e-3, "{c:?}");
     }
 
     #[test]

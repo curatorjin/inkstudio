@@ -46,7 +46,10 @@ use std::time::Duration;
 
 mod brush_prep;
 mod collab_live;
+mod krita_stroke;
 mod quick_shape;
+mod vector_lines;
+pub use vector_lines::{VectorEdit, VectorEditMode, VectorEditResult};
 mod cpu_mode;
 
 #[cfg(not(target_os = "linux"))]
@@ -543,6 +546,14 @@ impl EngineHandle {
 
     // --- Phase 6 Synchronous GPU Command Helpers ---
 
+    /// Changes the lines of a vector layer, see [`VectorEdit`].
+    pub fn vector_edit(&self, edit: VectorEdit) -> Result<VectorEditResult, String> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.send_command(EngineCommand::VectorEdit { edit, reply: tx });
+        rx.recv_timeout(Duration::from_secs(60))
+            .map_err(|_| "Timed out waiting for VectorEdit".to_string())?
+    }
+
     pub fn liquify_begin(
         &self,
         multi_layer: bool,
@@ -900,6 +911,8 @@ enum ActiveStrokeKind {
     },
     /// Phase 5 GPU compute 16×16 SpatialTipMixer color-mixing stamp engine.
     ColorMixingStamp,
+    /// Imported Krita brush, painted on the CPU.
+    Krita(krita_stroke::KritaPen),
 }
 
 struct ActiveGpuStroke {
@@ -1307,6 +1320,9 @@ struct EngineThreadState {
     quick_shape: Option<quick_shape::QuickShapeStroke>,
     quick_shape_style: NativeInputSample,
     quick_shape_replay: Option<quick_shape::QuickShapeReplay>,
+    /// Unfinished change of vector lines that is shown on the canvas.
+    vector_session: Option<vector_lines::VectorSession>,
+    vector_eraser_mode: crate::tools::vector_lines::VectorEraserMode,
 
     navigator: NativeCameraNavigator,
     stylus_nav_backend: u8,
@@ -1314,6 +1330,8 @@ struct EngineThreadState {
     // Phase 4 full native stroke & GPU brush state
     stroke_pipeline: NativeStrokePipeline,
     active_gpu_stroke: Option<ActiveGpuStroke>,
+    /// Paint of the active stroke when it uses an imported Krita brush.
+    krita_stroke: Option<Box<krita_stroke::PortStroke>>,
     frame_dirty_doc_bounds: Option<DocBounds>,
     last_stroke_end_point: Option<StrokePoint>,
     stroke_id_counter: u64,
@@ -1502,10 +1520,13 @@ impl EngineThreadState {
             quick_shape: None,
             quick_shape_style: NativeInputSample::default(),
             quick_shape_replay: None,
+            vector_session: None,
+            vector_eraser_mode: Default::default(),
             navigator: NativeCameraNavigator::default(),
             stylus_nav_backend: 0,
             stroke_pipeline: NativeStrokePipeline::new(),
             active_gpu_stroke: None,
+            krita_stroke: None,
             frame_dirty_doc_bounds: None,
             last_stroke_end_point: None,
             stroke_id_counter: 1,
@@ -2098,11 +2119,10 @@ impl EngineThreadState {
                     .as_ref()
                     .is_some_and(|(_, l)| l.grid.has_mask);
             let hidden_by_cel_override = active_layer_opt.as_ref().is_some_and(|(id, _)| {
-                self.display_config
-                    .cel_visibility_overrides
-                    .get(id)
-                    .copied()
-                    == Some(false)
+                // The cel can also be a folder around the layer
+                std::iter::successors(Some(id), |id| doc.layer(id)?.meta.parent_id.as_ref())
+                    .take(64)
+                    .any(|id| self.display_config.cel_visibility_overrides.get(id) == Some(&false))
             });
             let should_auto_create_cel = !is_selection_stroke
                 && !is_mask_stroke
@@ -2147,7 +2167,7 @@ impl EngineThreadState {
                 new_meta.mono_express_black = Some(true);
                 new_meta.mono_express_white = Some(true);
 
-                let added_meta = {
+                let (added_meta, layer_rulers) = {
                     let mut mgr_w = self.documents.write();
                     let Some(doc_mut) = mgr_w.get_document_mut(&doc_id_owned) else {
                         return;
@@ -2156,7 +2176,9 @@ impl EngineThreadState {
                     if let Some(renderer) = self.renderer.0.as_mut() {
                         renderer.sync_document_lazy(doc_mut);
                     }
-                    meta
+                    let layer_rulers = doc_mut
+                        .rulers_for_layer(&meta.id, &self.display_config.cel_visibility_overrides);
+                    (meta, layer_rulers)
                 };
                 self.display_config
                     .cel_visibility_overrides
@@ -2170,7 +2192,7 @@ impl EngineThreadState {
                     folder,
                 });
                 let is_mono = color_mode == CanvasColorMode::Monochrome;
-                (doc_id_owned, added_meta.id, doc_w, doc_h, is_mono, false, false, None)
+                (doc_id_owned, added_meta.id, doc_w, doc_h, is_mono, false, None, layer_rulers)
             } else {
                 let Some((layer_id, layer)) = active_layer_opt else {
                     return;
@@ -2195,6 +2217,8 @@ impl EngineThreadState {
                 } else {
                     None
                 };
+                let layer_rulers = doc
+                    .rulers_for_layer(&layer_id, &self.display_config.cel_visibility_overrides);
                 (
                     doc.id.clone(),
                     layer_id,
@@ -2202,8 +2226,8 @@ impl EngineThreadState {
                     doc.dimensions.height.max(1),
                     is_mono,
                     is_mask_stroke,
-                    layer.meta.layer_type == crate::document::LayerType::Vector,
                     layer_impasto_light,
+                    layer_rulers,
                 )
             }
         };
@@ -2215,8 +2239,8 @@ impl EngineThreadState {
             doc_h,
             mono_layer,
             is_mask_stroke,
-            is_vector_layer,
             layer_impasto_light,
+            layer_rulers,
         ) = target_info;
 
         let mut stroke_brush = self.full_brush.clone();
@@ -2231,6 +2255,9 @@ impl EngineThreadState {
                 [0.18, 0.78, 0.45]
             };
             stroke_brush.opacity = 0.55;
+            stroke_brush.krita = None;
+            stroke_brush.procreate = None;
+            stroke_brush.mypaint = None;
             stroke_brush.is_eraser = false;
             stroke_brush.is_transparent_ink = false;
             stroke_brush.is_bg_eraser = false;
@@ -2260,14 +2287,7 @@ impl EngineThreadState {
             stroke_brush.brush_combine_mode = crate::brush::CspBrushCombineMode::Normal;
         }
 
-        // Only paint on a raster layer mixes as pigment: the strokes of a vector layer are drawn again
-        // from their paths, each on its own.
-        if is_selection_stroke
-            || is_mask_stroke
-            || (is_vector_layer
-                && !stroke_brush.is_natural_paint_brush()
-                && !stroke_brush.color_mixing)
-        {
+        if is_selection_stroke || is_mask_stroke {
             stroke_brush.perceptual_mixing = false;
         }
 
@@ -2298,6 +2318,30 @@ impl EngineThreadState {
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ (sample.timestamp_ms.to_bits());
         let stroke_seed = replay.as_ref().and_then(|r| r.seed).unwrap_or(stroke_seed);
+
+        // The ruler of a layer is more specific than the one for the whole canvas
+        let symmetry = {
+            let mgr = self.documents.read();
+            let doc = mgr.active_document().filter(|_| !layer_rulers.is_empty());
+            doc.and_then(|doc| doc.symmetry_for_layer(&layer_id, &layer_rulers))
+        }
+        .or(self.symmetry_ruler)
+        .filter(SymmetryRulerConfig::is_active);
+        let symmetry_branches =
+            symmetry.as_ref().map(SymmetryRulerConfig::mirrored_branches).unwrap_or_default();
+        // Without its pictures an imported brush paints with its plain round tip.
+        let is_krita = (stroke_brush.krita.is_some() || stroke_brush.procreate.is_some() || stroke_brush.mypaint.is_some())
+            && self.krita_begin_stroke(
+                &doc_id,
+                &layer_id,
+                doc_w,
+                doc_h,
+                mono_layer,
+                is_mask_stroke,
+                &stroke_brush,
+                &symmetry_branches,
+                stroke_seed,
+            );
 
         let primary_metrics = self.brush_tip_metrics(&stroke_brush);
         let mut primary_emitter = StrokeDabEmitter::new(
@@ -2330,7 +2374,9 @@ impl EngineThreadState {
             };
 
         let grain_offset = primary_emitter.stroke_grain_offset;
-        let kind = if cpu_mode {
+        let kind = if is_krita {
+            ActiveStrokeKind::Krita(krita_stroke::KritaPen::new(sample.timestamp_ms))
+        } else if cpu_mode {
             self.cpu_begin_stroke(
                 &doc_id,
                 &layer_id,
@@ -2441,6 +2487,7 @@ impl EngineThreadState {
             zoom: self.camera.zoom.max(0.05) as f64,
             straight_ruler: self.straight_ruler.clone().filter(|_| replay.is_none()),
             perspective_ruler: self.perspective_ruler.clone().filter(|_| replay.is_none()),
+            layer_rulers: if replay.is_none() { layer_rulers } else { Vec::new() },
         };
 
         let shift_anchor = if straight_line_anchor {
@@ -2470,13 +2517,6 @@ impl EngineThreadState {
             Some(r) => self.stroke_pipeline.replace_with_path(&r.points, &r.corners),
             None => step,
         };
-
-        let symmetry_branches = self
-            .symmetry_ruler
-            .as_ref()
-            .filter(|cfg| cfg.is_active())
-            .map(SymmetryRulerConfig::mirrored_branches)
-            .unwrap_or_default();
 
         let mut active = ActiveGpuStroke {
             doc_id,
@@ -2511,6 +2551,7 @@ impl EngineThreadState {
                 active.brush.size,
                 active.is_mask_stroke,
                 active.is_selection_stroke,
+                symmetry,
                 step.initial_point.as_ref(),
                 &step.sealed_segments,
             );
@@ -2519,6 +2560,13 @@ impl EngineThreadState {
         self.active_gpu_stroke = Some(active);
         self.sync_stroke_active_flag();
         self.dirty = true;
+    }
+
+    /// A stroke that ends before its direction picked a ruler is a dot.
+    fn draw_held_stroke_start(&mut self, active: &mut ActiveGpuStroke) {
+        let step = self.stroke_pipeline.release_held_start();
+        self.capture_collab_live_points(step.initial_point.as_ref(), &step.sealed_segments);
+        self.accumulate_stroke_step(active, step.initial_point, &step.sealed_segments);
     }
 
     /// Accumulates stabilized points/segments into per-frame scratch buffers WITHOUT submitting
@@ -2608,6 +2656,7 @@ impl EngineThreadState {
                     }
                 }
             }
+            ActiveStrokeKind::Krita(pen) => pen.push(initial_point, sealed_segments),
         }
     }
 
@@ -2619,7 +2668,12 @@ impl EngineThreadState {
         active: &mut ActiveGpuStroke,
         finish_ribbon: bool,
     ) {
+        if matches!(active.kind, ActiveStrokeKind::Krita(_)) {
+            self.krita_flush(active, finish_ribbon);
+            return;
+        }
         match &mut active.kind {
+            ActiveStrokeKind::Krita(_) => {}
             ActiveStrokeKind::Stamp => {
                 if finish_ribbon {
                     active.primary_emitter.flush_pending_initial_point(
@@ -2966,7 +3020,9 @@ impl EngineThreadState {
     /// + `SparseLayerGrid` + CoW Undo/Redo (raster + impasto `R16F` + mask) + `StrokeCommitted`!
     fn finish_and_commit_gpu_stroke(&mut self, lift_timestamp_ms: f64) {
         let t0 = std::time::Instant::now();
-        self.finish_and_commit_gpu_stroke_inner(lift_timestamp_ms);
+        if !self.finish_vector_stroke(lift_timestamp_ms) {
+            self.finish_and_commit_gpu_stroke_inner(lift_timestamp_ms);
+        }
         self.sync_stroke_active_flag();
         self.apply_pending_vram_budget_if_idle();
         add_elapsed_ns(&self.perf_counters.ns_commit, t0);
@@ -2976,7 +3032,7 @@ impl EngineThreadState {
     }
 
     fn finish_and_commit_gpu_stroke_inner(&mut self, lift_timestamp_ms: f64) {
-        if self.is_cpu_mode() {
+        if self.is_cpu_mode() || self.krita_stroke.is_some() {
             self.cpu_finish_and_commit_stroke(lift_timestamp_ms);
             return;
         }
@@ -2991,6 +3047,7 @@ impl EngineThreadState {
             return;
         };
 
+        self.draw_held_stroke_start(&mut active);
         let step = self.stroke_pipeline.end(lift_timestamp_ms);
         self.capture_collab_live_points(None, &step.sealed_segments);
         self.flush_collab_live_stroke();
@@ -3019,6 +3076,7 @@ impl EngineThreadState {
             let grain_offset = active.primary_emitter.stroke_grain_offset;
 
             match &active.kind {
+                ActiveStrokeKind::Krita(_) => {}
                 ActiveStrokeKind::Stamp | ActiveStrokeKind::ColorMixingStamp => {
                     let mut p_emitter = StrokeDabEmitter::new(
                         active.brush.clone(),
@@ -3895,7 +3953,9 @@ impl EngineThreadState {
         };
         if matches!(
             active.kind,
-            ActiveStrokeKind::NaturalPaint { .. } | ActiveStrokeKind::Ribbon { .. }
+            ActiveStrokeKind::NaturalPaint { .. }
+                | ActiveStrokeKind::Ribbon { .. }
+                | ActiveStrokeKind::Krita(_)
         ) {
             return Vec::new();
         }
@@ -4473,7 +4533,14 @@ impl EngineThreadState {
                     self.renderer.set_cursor_pro_options(opts);
                     self.dirty = true;
                 }
+                EngineCommand::VectorEdit { edit, reply } => {
+                    let _ = reply.send(self.vector_edit(edit));
+                }
+                EngineCommand::SetVectorEraserMode(mode) => {
+                    self.vector_eraser_mode = mode;
+                }
                 EngineCommand::BarrierFlushOrCancelStroke { commit, reply } => {
+                    self.cancel_vector_preview();
                     if commit {
                         self.drain_active_stroke_tail_samples();
                         if let Some(ts) = self.pending_post_present_commit_ms.take() {
@@ -4768,6 +4835,7 @@ impl EngineThreadState {
                     let _ = reply.send(res);
                 }
                 EngineCommand::TransformCommit { reply } => {
+                    let moved = self.lines_of_transform();
                     let res = {
                         let mut mgr = self.documents.write();
                         let scratch = Arc::clone(mgr.scratch_backend());
@@ -4782,6 +4850,9 @@ impl EngineThreadState {
                             None => Err("No active document".to_string()),
                         }
                     };
+                    if res.as_ref().is_ok_and(|r| r.modified) {
+                        self.move_lines_with_transform(moved);
+                    }
                     self.dirty = true;
                     let _ = reply.send(res);
                 }
@@ -5669,6 +5740,9 @@ impl EngineThreadState {
             self.flush_pending_stroke_batch();
             self.sync_active_document_if_needed();
         }
+        if self.krita_stroke.is_some() {
+            self.cpu_apply_live_stroke_tiles();
+        }
 
         let is_navigating = self.navigator.is_active();
         if let Some(renderer) = self.renderer.0.as_mut() {
@@ -5698,6 +5772,7 @@ impl EngineThreadState {
         // Wire Wave 2A's Pull-String ("Lazy Mouse") cursor tether line during active PullString strokes!
         if self.active_gpu_stroke.is_some()
             && self.pending_post_present_commit_ms.is_none()
+            && !self.stroke_pipeline.is_start_held()
             && self.stroke_pipeline.stabilizer().mode() == StabilizerMode::PullString
         {
             let (doc_w, doc_h) = self.renderer.doc_size();

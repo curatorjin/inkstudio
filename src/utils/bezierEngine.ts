@@ -6,7 +6,7 @@
  * closest-point projection, adaptive tessellation, and handle constraint math.
  */
 
-import type { BezierHandleType, Point2D, VectorKnot, VectorStroke } from '../types/editor';
+import type { BezierHandleType, Point2D, VectorKnot } from '../types/editor';
 
 export interface CubicSegment {
   p0: Point2D;
@@ -231,70 +231,6 @@ export function computeBezierPathBounds(
   }
 
   return { minX, minY, maxX, maxY };
-}
-
-/**
- * Tessellates a single cubic Bézier segment based on control polygon length and curvature.
- */
-export function tessellateCubicBezierSegment(
-  k1: VectorKnot,
-  k2: VectorKnot,
-  minSteps = 6,
-  maxSteps = 48
-): VectorKnot[] {
-  const { p0, c1, c2, p3 } = getSegmentControlPoints(k1, k2);
-  const polyLen =
-    Math.hypot(c1.x - p0.x, c1.y - p0.y) +
-    Math.hypot(c2.x - c1.x, c2.y - c1.y) +
-    Math.hypot(p3.x - c2.x, p3.y - c2.y);
-
-  const isStraight =
-    Math.hypot(c1.x - p0.x, c1.y - p0.y) < 1e-4 &&
-    Math.hypot(c2.x - p3.x, c2.y - p3.y) < 1e-4;
-
-  const steps = isStraight
-    ? Math.max(1, Math.min(8, Math.ceil(polyLen / 40)))
-    : Math.max(minSteps, Math.min(maxSteps, Math.ceil(polyLen / 4)));
-
-  const out: VectorKnot[] = [];
-  for (let s = 0; s < steps; s++) {
-    const t = s / steps;
-    const pt = evaluateCubicBezier(p0, c1, c2, p3, t, k1.width, k2.width, k1.pressure, k2.pressure);
-    out.push({
-      x: pt.x,
-      y: pt.y,
-      pressure: pt.pressure,
-      width: pt.width,
-      angle: Math.atan2(pt.dy, pt.dx),
-      timestamp: k1.timestamp + (k2.timestamp - k1.timestamp) * t,
-    });
-  }
-  return out;
-}
-
-/**
- * Tessellates an entire cubic Bézier VectorStroke into dense points for variable-width rendering or intersection testing.
- */
-export function tessellateBezierStroke(stroke: VectorStroke, minSteps = 6): VectorKnot[] {
-  const knots = stroke.knots;
-  if (knots.length === 0) return [];
-  if (knots.length === 1) return [knots[0]];
-
-  const closed = Boolean(stroke.closed && knots.length >= 2);
-  const segCount = closed ? knots.length : knots.length - 1;
-  const result: VectorKnot[] = [];
-
-  for (let i = 0; i < segCount; i++) {
-    const k1 = knots[i];
-    const k2 = knots[(i + 1) % knots.length];
-    const segPts = tessellateCubicBezierSegment(k1, k2, minSteps);
-    for (let j = 0; j < segPts.length; j++) {
-      result.push(segPts[j]);
-    }
-  }
-
-  result.push(closed ? knots[0] : knots[knots.length - 1]);
-  return result;
 }
 
 /**
@@ -555,41 +491,4 @@ export function buildBezierSvgPath(knots: VectorKnot[], closed = false): string 
     d += ' Z';
   }
   return d;
-}
-
-/**
- * Traces a cubic Bézier path directly onto a Canvas 2D context using native `bezierCurveTo`.
- */
-export function traceBezierPathOnContext(
-  ctx: CanvasRenderingContext2D,
-  knots: VectorKnot[],
-  closed = false
-): void {
-  if (knots.length === 0) return;
-  ctx.beginPath();
-  ctx.moveTo(knots[0].x, knots[0].y);
-  if (knots.length === 1) return;
-
-  const segCount = closed ? knots.length : knots.length - 1;
-  for (let i = 0; i < segCount; i++) {
-    const k1 = knots[i];
-    const k2 = knots[(i + 1) % knots.length];
-    const { c1, c2, p3 } = getSegmentControlPoints(k1, k2);
-    ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p3.x, p3.y);
-  }
-  if (closed) {
-    ctx.closePath();
-  }
-}
-
-/**
- * Checks whether all knots of a stroke share effectively uniform width (allowing native `bezierCurveTo` stroking).
- */
-export function isUniformWidthBezier(knots: VectorKnot[]): boolean {
-  if (knots.length <= 1) return true;
-  const w0 = knots[0].width;
-  for (let i = 1; i < knots.length; i++) {
-    if (Math.abs(knots[i].width - w0) > 0.05) return false;
-  }
-  return true;
 }

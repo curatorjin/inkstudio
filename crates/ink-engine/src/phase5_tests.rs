@@ -3283,6 +3283,44 @@ fn render_viewport_rgba(
     rgba
 }
 
+/// Integrated GPUs, software adapters and 4K displays use 8-bit targets. The stroke style has to
+/// end at its width there too, instead of filling the view.
+#[test]
+fn test_stroke_style_keeps_its_width_on_8bit_targets() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = make_headless_renderer(512, 512, 512, 512) else {
+        return;
+    };
+    let cam = CameraState { pan_x: 256.0, pan_y: 256.0, zoom: 1.0, ..CameraState::default() };
+    let (white, red, blue) = ([255, 255, 255], [255, 0, 0], [0, 0, 255]);
+    for format in [wgpu::TextureFormat::Rgba16Float, wgpu::TextureFormat::Rgba8Unorm] {
+        renderer.force_compositor_target_format(format);
+        // Colors at 20, 81, 86, 90, 95 and 128: the paint starts at x = 88
+        for (position, expected) in [
+            ("outside", [white, red, red, blue, blue, blue]),
+            ("inside", [white, white, white, red, red, blue]),
+            ("center", [white, white, red, red, blue, blue]),
+        ] {
+            let mut doc = make_paper_doc("stroke-8bit", 512, 512, CanvasColorMode::Color);
+            let mut art = make_doc("art", 512, 512).layers.remove(0);
+            art.meta.styles = Some(serde_json::json!({
+                "stroke": { "enabled": true, "size": 10, "color": "#ff0000", "opacity": 1.0, "position": position }
+            }));
+            let paint = [0, 0, 255, 255].repeat(80 * 80);
+            art.grid.write_rgba8_rect(&paint, RectI32::new(88, 88, 80, 80), 128, None).unwrap();
+            let paper = doc.layers.pop().unwrap();
+            doc.layers = vec![art, paper];
+            let _ = renderer.sync_document(&mut doc, None);
+            let view = render_viewport_rgba(&mut renderer, &doc, &cam, false, None);
+            let row = [20, 81, 86, 90, 95, 128].map(|x| {
+                let o = (128 * 512 + x) * 4;
+                [view[o], view[o + 1], view[o + 2]]
+            });
+            assert_eq!(row, expected, "{format:?} {position}");
+        }
+    }
+}
+
 /// Manga (Monochrome) + Color Mixing brush zoomed out: a touched tile is projected from the
 /// Natural Paint pool, which holds the layer's stored 8-bit pixels. They must be binarized before
 /// filtering like untouched tiles, or 0.7-alpha ink turns grey and hidden 0.3-alpha pixels show up
@@ -3431,6 +3469,77 @@ fn test_ordinary_brush_merges_as_pigment_live_and_committed() {
         eprintln!("{label}: {px:?}, live vs committed {worst}");
         if mode == CspBrushCombineMode::Normal {
             assert_eq!(px[1] > px[0].saturating_add(15), pigment, "{label}: {px:?}");
+        }
+    }
+}
+
+/// While drawing, only the area around the new dabs is redrawn. The strokes of the folders around
+/// the layer reach further, and have to look the same as after a redraw of the whole view.
+#[test]
+fn test_live_stroke_redraws_the_borders_of_the_folders_around_it() {
+    use crate::document::{LayerNode, LayerType};
+    use crate::tiles::{SparseLayerGrid, TileFormat};
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = make_headless_renderer(512, 512, 512, 512) else {
+        return;
+    };
+    let cam = CameraState { pan_x: 256.0, pan_y: 256.0, zoom: 1.0, ..CameraState::default() };
+    let bounds = |min_x, max_x| crate::compositor::stack_cache::DocBounds { min_x, min_y: 220, max_x, max_y: 292 };
+    let border = |size: u32, color: &str| {
+        Some(serde_json::json!({ "stroke": { "enabled": true, "size": size, "color": color, "opacity": 1.0 } }))
+    };
+    for kinds in [[LayerType::Folder, LayerType::Folder], [LayerType::FrameFolder, LayerType::Folder]] {
+        for masked in [false, true] {
+            let mut doc = make_paper_doc("folder-border-live", 512, 512, CanvasColorMode::Color);
+            let paper = doc.layers.pop().unwrap();
+            doc.layers.clear();
+            for (i, (id, kind)) in ["outer", "inner"].into_iter().zip(kinds).enumerate() {
+                let mut meta = LayerNodeMeta::new_folder(id, id);
+                meta.layer_type = kind;
+                meta.styles = border([24, 30][i], ["#ff0000", "#00ff00"][i]);
+                meta.parent_id = (i == 1).then(|| "outer".to_string());
+                let mut grid = SparseLayerGrid::new(TileFormat::Color32Bit);
+                if masked {
+                    let mut mask = vec![255u8; 512 * 512];
+                    mask[256 * 512..].fill(0);
+                    grid.write_mask8_rect(&mask, RectI32::new(0, 0, 512, 512), None).unwrap();
+                }
+                doc.layers.push(LayerNode { meta, grid });
+            }
+            let mut ink = LayerNodeMeta::new_raster("ink", "Ink");
+            ink.parent_id = Some("inner".into());
+            doc.layers.push(LayerNode { meta: ink, grid: SparseLayerGrid::new(TileFormat::Color32Bit) });
+            doc.layers.push(paper);
+            doc.active_layer_id = Some("ink".into());
+            let _ = renderer.sync_document(&mut doc, None);
+
+            let brush = NativeBrushConfig {
+                color_mixing: false,
+                perceptual_mixing: false,
+                ..cmix_stamp_brush([0.0, 0.0, 1.0], 24.0, 0.1)
+            };
+            renderer.begin_gpu_stroke(512, 512, false, brush.clone(), [0.0, 0.0]);
+            let mut dabs = Vec::new();
+            row_dabs(&mut renderer, &brush, 120.0, 256.0, 200.0, 256.0, 7, &mut dabs);
+            let _ = renderer.stamp_gpu_stroke_dabs(&dabs, &[]);
+            let _ = render_viewport_rgba(&mut renderer, &doc, &cam, true, Some(bounds(100, 220)));
+            dabs.clear();
+            row_dabs(&mut renderer, &brush, 200.0, 256.0, 330.0, 256.0, 8, &mut dabs);
+            let _ = renderer.stamp_gpu_stroke_dabs(&dabs, &[]);
+            let partial = render_viewport_rgba(&mut renderer, &doc, &cam, true, Some(bounds(184, 346)));
+            let sc = renderer.last_composite_scissor().unwrap();
+            assert!(sc.width < 512, "the second frame redraws only a part: {sc:?}");
+            let whole = crate::compositor::stack_cache::DocBounds { min_x: 0, min_y: 0, max_x: 512, max_y: 512 };
+            let full = render_viewport_rgba(&mut renderer, &doc, &cam, true, Some(whole));
+            let label = format!("{kinds:?} masked={masked}");
+            // The end of the stroke is at x = 342, with the borders of both folders around it
+            let row = 250 * 512;
+            for (x, color) in [(330, [0, 0, 255]), (356, [0, 255, 0]), (384, [255, 0, 0])] {
+                assert_eq!(full[(row + x) * 4..][..3], color, "{label} at {x}");
+            }
+            let differing = partial.chunks(4).zip(full.chunks(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(differing, 0, "{label}: pixels that differ from a full redraw");
+            renderer.clear_live_stroke();
         }
     }
 }

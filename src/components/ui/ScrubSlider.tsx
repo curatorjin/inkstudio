@@ -19,6 +19,7 @@ import {
   roundToDecimals,
   valueToRatio,
 } from './sliderMath';
+import { useLengthFormat } from '../../utils/lengthUnit';
 import { isImeComposing, useI18n } from '../../i18n';
 
 export type ScrubSliderVariant = 'default' | 'opacity' | 'size' | 'hue';
@@ -44,6 +45,8 @@ export interface ScrubSliderProps {
   defaultValue?: number;
   /** Unit suffix appended to numeric readout (e.g. 'px', '%', '°', 'mm'). */
   unit?: string;
+  /** A size on the canvas in pixels: shown and typed in the length unit of the settings. */
+  isLength?: boolean;
   /** Custom display formatter for the numeric readout. */
   formatValue?: (value: number) => string;
   /** Custom parser when committing an inline edited value. */
@@ -109,6 +112,7 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
   fineStep,
   defaultValue,
   unit = '',
+  isLength = false,
   formatValue,
   parseValue,
   variant = 'default',
@@ -128,6 +132,8 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
   title,
 }) => {
   const { t } = useI18n();
+  const length = useLengthFormat();
+  const isConverted = isLength && length.unit !== 'px';
   const globalSliderStyle = useUiStore((s) => s.appSettings.appearance.sliderStyle);
   const effectiveStyle: SliderStyle = sliderStyleProp ?? globalSliderStyle ?? 'scrubber';
 
@@ -182,8 +188,11 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
   }, []);
 
   const formatDisplay = useCallback(
-    (v: number): string => (formatValue ? formatValue(v) : formatNumericValue(v, step, unit)),
-    [formatValue, step, unit]
+    (v: number): string => {
+      if (isConverted) return length.format(v);
+      return formatValue ? formatValue(v) : formatNumericValue(v, step, unit);
+    },
+    [formatValue, isConverted, length, step, unit]
   );
 
   const formattedValue = formatDisplay(clampedValue);
@@ -253,11 +262,13 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
       e?.stopPropagation();
       editCancelledRef.current = false;
       const decimals = getStepDecimals(fineStep ?? step);
-      const editableNum = roundToDecimals(liveValueRef.current, decimals);
+      const editableNum = isConverted
+        ? length.toUnit(liveValueRef.current)
+        : roundToDecimals(liveValueRef.current, decimals);
       setDraftText(Object.is(editableNum, -0) ? '0' : String(editableNum));
       setIsEditing(true);
     },
-    [allowInlineEdit, disabled, fineStep, step]
+    [allowInlineEdit, disabled, fineStep, isConverted, length, step]
   );
 
   useEffect(() => {
@@ -276,14 +287,20 @@ const ScrubSliderInner: React.FC<ScrubSliderProps> = ({
       editCancelledRef.current = false;
       return;
     }
+    // The shown length is rounded. Reading it back would change a size nobody edited.
+    if (isConverted && draftText === String(length.toUnit(liveValueRef.current))) return;
     const parsed = parseValue ? parseValue(draftText) : parseNumericInput(draftText);
     if (parsed !== null && Number.isFinite(parsed)) {
       const targetStep = fineStep !== undefined ? fineStep : step;
-      const next = quantizeValue(parsed, min, max, targetStep);
+      // A typed length is exact. Rounding it to whole pixels would change the number again.
+      const isTypedInPx = /px\s*$/i.test(draftText);
+      const next = isConverted && !isTypedInPx
+        ? clampNumber(length.toPx(parsed), min, max)
+        : quantizeValue(parsed, min, max, targetStep);
       syncLiveDom(next);
       emitValue(next, true);
     }
-  }, [draftText, emitValue, fineStep, max, min, parseValue, step, syncLiveDom]);
+  }, [draftText, emitValue, fineStep, isConverted, length, max, min, parseValue, step, syncLiveDom]);
 
   const cancelInlineEdit = useCallback(() => {
     editCancelledRef.current = true;

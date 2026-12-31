@@ -897,6 +897,11 @@ impl CpuTransformSession {
         doc.dirty_for_render = true;
     }
 
+    /// The transform for the lines of vector layers, and whether it moves only the selection.
+    pub(crate) fn point_map(&self) -> (crate::tools::transform::PointMap, bool) {
+        (crate::tools::transform::PointMap::new(self.snapshot(), Vec::new()), self.from_selection)
+    }
+
     pub fn snapshot(&self) -> TransformSessionSnapshot {
         let b = self.source_bounds;
         let (x, y, w, h) = (b.x as f64, b.y as f64, b.width as f64, b.height as f64);

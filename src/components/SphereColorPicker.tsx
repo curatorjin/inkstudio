@@ -200,7 +200,7 @@ const MiniBarSlider: React.FC<MiniBarSliderProps> = ({
   const percent = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-x-1.5">
       <span
         className={`${compact ? 'w-7 text-[9.5px]' : 'w-11 text-[10px]'} text-ui-muted shrink-0`}
       >
@@ -249,7 +249,7 @@ const MiniBarSlider: React.FC<MiniBarSliderProps> = ({
             onChange(Math.max(min, value - step), true);
           }
         }}
-        className="flex-1 h-4 flex items-center cursor-pointer touch-none outline-none focus-visible:ring-1 focus-visible:ring-ui-focus rounded-ui-xs px-0.5"
+        className="grow shrink basis-8 h-4 flex items-center cursor-pointer touch-none outline-none focus-visible:ring-1 focus-visible:ring-ui-focus rounded-ui-xs px-0.5"
       >
         <div
           ref={trackRef}
@@ -351,7 +351,7 @@ export const SphereColorPicker: React.FC<SphereColorPickerProps> = ({
 
   const compact = isDocked && measuredWidth < 245;
   const effectiveSphereSize = isDocked
-    ? Math.max(108, Math.min(212, measuredWidth - (compact ? 20 : 32)))
+    ? Math.max(48, Math.min(212, measuredWidth - (compact ? 20 : 32)))
     : sphereSizeProp;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -799,7 +799,7 @@ export const SphereColorPicker: React.FC<SphereColorPickerProps> = ({
       <div className={isCollapsed ? 'hidden' : 'flex flex-col flex-1 min-h-0'}>
       {/* Top Controls Bar: Gear + Light Orbit | Split Preview Bar | Eyedropper (+ Unpin when docked) */}
       <div
-        className={`${compact ? 'px-2 pt-1.5 pb-1 gap-1.5' : 'px-2.5 pt-2 pb-1.5 gap-2'} flex items-center justify-between border-b border-ui-subtle shrink-0`}
+        className={`${compact ? 'px-2 pt-1.5 pb-1 gap-1.5' : 'px-2.5 pt-2 pb-1.5 gap-2'} flex flex-wrap items-center justify-between border-b border-ui-subtle shrink-0`}
       >
         <div className="flex items-center gap-0.5 shrink-0">
           <button
@@ -1138,7 +1138,7 @@ export const SphereColorPicker: React.FC<SphereColorPickerProps> = ({
 
       {/* Lighting Color Slots Panel (Shadow | Base | Light | Rim) */}
       <div
-        className={`${compact ? 'px-2 pb-1.5' : 'px-2.5 pb-1.5'} grid grid-cols-4 gap-1 shrink-0`}
+        className={`${compact ? 'px-2 pb-1.5' : 'px-2.5 pb-1.5'} grid grid-cols-[repeat(auto-fit,minmax(28px,1fr))] gap-1 shrink-0`}
       >
         {(
           [
@@ -1185,7 +1185,7 @@ export const SphereColorPicker: React.FC<SphereColorPickerProps> = ({
       <div
         className={`${compact ? 'mx-2 mb-1.5 p-1.5' : 'mx-2.5 mb-1.5 p-2'} rounded-ui-sm bg-ui-input border border-ui-subtle space-y-1.5 shrink-0`}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div
             role="slider"
             tabIndex={0}
@@ -1199,7 +1199,7 @@ export const SphereColorPicker: React.FC<SphereColorPickerProps> = ({
             onPointerUp={handleHuePointerUp}
             onPointerCancel={handleHuePointerUp}
             onKeyDown={handleHueKeyDown}
-            className={`relative flex-1 h-6 px-3 flex items-center cursor-pointer touch-none outline-none focus-visible:ring-1 focus-visible:ring-ui-focus rounded-ui-xs bg-ui-panel border border-ui-subtle ${isBwMode ? 'opacity-45' : ''}`}
+            className={`relative grow shrink basis-12 h-6 px-3 flex items-center cursor-pointer touch-none outline-none focus-visible:ring-1 focus-visible:ring-ui-focus rounded-ui-xs bg-ui-panel border border-ui-subtle ${isBwMode ? 'opacity-45' : ''}`}
           >
             <div
               ref={hueTrackRef}

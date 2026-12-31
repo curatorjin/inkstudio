@@ -22,6 +22,8 @@ import {
 } from '../utils/fileDropImport';
 import { getEffectivePhysicalDpr } from '../utils/interfaceScale';
 import { t } from '../i18n';
+import { localizeOpenError } from '../utils/importNotes';
+import { isOpenableFileName } from '../utils/openableFiles';
 import { guardCollabEdit } from '../utils/collabEditGuard';
 
 function formatDroppedImportSummary(
@@ -57,6 +59,8 @@ export interface UseExternalFileDropOptions {
     insertTarget?: LayerInsertTarget
   ) => Promise<{ id: string; name: string }>;
   import3DModelFile?: (file: File) => void | Promise<void>;
+  /** Files that can't become a layer but can be opened: documents, brushes, palettes */
+  openPaths?: (paths: string[]) => void | Promise<void>;
   onImageImported?: (layerId: string) => void;
   onMarkDirty: () => void;
   showToast: (message: string) => void;
@@ -95,6 +99,7 @@ export function useExternalFileDrop({
   is3DModeActive = false,
   importImageFileAsLayer,
   import3DModelFile,
+  openPaths,
   onImageImported,
   onMarkDirty,
   showToast,
@@ -139,7 +144,7 @@ export function useExternalFileDrop({
 
       if (dropZone === '3d-stage') {
         if (fileList.length > 0) {
-          showToast(t('Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.'));
+          showToast(t('Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx model, or a .bvh or .jsmp pose.'));
         }
         return 0;
       }
@@ -154,9 +159,9 @@ export function useExternalFileDrop({
           showToast(
             is3DModeActiveRef.current
               ? t(
-                  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.'
+                  'Ink Studio does not support this type of file. Drop a 3D model, a pose, or a picture.'
                 )
-              : t('Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.')
+              : t('Ink Studio does not support this type of file. Drop a picture, or a file of Krita, Procreate, SAI or GIMP.')
           );
         }
         return 0;
@@ -167,6 +172,7 @@ export function useExternalFileDrop({
       const importedNames: string[] = [];
       const docId = useDocumentStore.getState().activeDocumentId;
       let failedCount = 0;
+      let failure = '';
 
       // Import in reverse order so the first dropped file lands at the top and stays active.
       let currentTarget: LayerInsertTarget | undefined = target;
@@ -180,6 +186,7 @@ export function useExternalFileDrop({
           currentTarget = { targetLayerId: created.id, position: 'above' };
         } catch (err) {
           failedCount++;
+          failure = t('Could not import "{name}": {reason}', { name: file.name, reason: localizeOpenError(err) });
           console.warn('Dropped image import failed:', err);
         }
       }
@@ -197,7 +204,7 @@ export function useExternalFileDrop({
       } else if (importedNames.length > 0) {
         showToast(formatDroppedImportSummary(importedNames.length, skippedTotal, truncatedCount));
       } else {
-        showToast(t('Failed to import dropped image.'));
+        showToast(failure || t('Failed to import dropped image.'));
       }
 
       return importedNames.length;
@@ -229,9 +236,18 @@ export function useExternalFileDrop({
 
       if (dropZone === '3d-stage') {
         if (paths.length > 0) {
-          showToast(t('Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.'));
+          showToast(t('Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx model, or a .bvh or .jsmp pose.'));
         }
         return 0;
+      }
+
+      if (openPaths) {
+        const others = paths.filter((p) => !isSupportedImageExtension(p) && isOpenableFileName(p));
+        if (others.length > 0) {
+          await openPaths(others);
+          paths = paths.filter((p) => !others.includes(p));
+          if (paths.length === 0) return 0;
+        }
       }
 
       const { accepted, rejectedCount, truncatedCount } = filterDroppedImagePaths(paths);
@@ -240,9 +256,9 @@ export function useExternalFileDrop({
           showToast(
             is3DModeActiveRef.current
               ? t(
-                  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.'
+                  'Ink Studio does not support this type of file. Drop a 3D model, a pose, or a picture.'
                 )
-              : t('Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.')
+              : t('Ink Studio does not support this type of file. Drop a picture, or a file of Krita, Procreate, SAI or GIMP.')
           );
         }
         return 0;
@@ -272,6 +288,7 @@ export function useExternalFileDrop({
       const importedNames: string[] = [];
       const docId = useDocumentStore.getState().activeDocumentId;
       let decodeFailedCount = 0;
+      let failure = '';
       let currentTarget: LayerInsertTarget | undefined = target;
       let topCreatedId: string | null = null;
       for (let i = files.length - 1; i >= 0; i--) {
@@ -282,6 +299,7 @@ export function useExternalFileDrop({
           currentTarget = { targetLayerId: created.id, position: 'above' };
         } catch (err) {
           decodeFailedCount++;
+          failure = t('Could not import "{name}": {reason}', { name: files[i].name, reason: localizeOpenError(err) });
           console.warn('Failed to decode dropped image:', err);
         }
       }
@@ -299,12 +317,12 @@ export function useExternalFileDrop({
       } else if (importedNames.length > 0) {
         showToast(formatDroppedImportSummary(importedNames.length, skippedTotal, truncatedCount));
       } else {
-        showToast(t('Failed to import dropped image.'));
+        showToast(failure || t('Failed to import dropped image.'));
       }
 
       return importedNames.length;
     },
-    [import3DModelFile, importImageFileAsLayer, onImageImported, onMarkDirty, showToast]
+    [import3DModelFile, importImageFileAsLayer, onImageImported, openPaths, onMarkDirty, showToast]
   );
 
   // Clear highlight whenever feature disables (e.g., switching to Home view or closing doc)
@@ -425,6 +443,8 @@ export function useExternalFileDrop({
             } else if (import3DModelFile && payload.paths.some(isSupported3DModelExtension)) {
               tauriDragPayloadKindRef.current = '3d-model';
             } else if (payload.paths.some(isSupportedImageExtension)) {
+              tauriDragPayloadKindRef.current = 'image';
+            } else if (payload.paths.some(isOpenableFileName)) {
               tauriDragPayloadKindRef.current = 'image';
             } else {
               tauriDragPayloadKindRef.current = null;

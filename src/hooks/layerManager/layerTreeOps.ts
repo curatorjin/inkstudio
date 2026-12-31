@@ -1,3 +1,4 @@
+import { mergedRulers } from '../../utils/layerRulers';
 import {
   ComicFrame,
   LayerItem,
@@ -872,7 +873,9 @@ export function computeMergeFolderLayers(
     blendMode: folder.blendMode === 'pass-through' ? 'normal' : folder.blendMode,
     locked: false,
     clipped: folder.clipped,
+    styles: folder.styles,
     parentId: folder.parentId,
+    rulers: mergedRulers(layers, new Set([folder.id, ...descendantIds]), folder.parentId, folder.id),
     thumbnailUrl: '',
     isReference: folder.isReference,
     expressionColor: folder.expressionColor ?? 'color',

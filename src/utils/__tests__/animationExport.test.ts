@@ -244,7 +244,7 @@ describe('cel helpers', () => {
   });
 
   it('knows when a stroke would land on a cel hidden on this frame', () => {
-    const layers = [{ id: 'a' }, { id: 'b' }, { id: 'line art' }];
+    const layers = ['a', 'b', 'line art'].map((id) => ({ id }) as LayerItem);
     const at = (currentFrame: number) => ({ ...heldTimeline(), currentFrame });
     expect(isActiveLayerHiddenOnEmptyFrame(at(4), 'a', layers)).toBe(true);
     expect(isActiveLayerHiddenOnEmptyFrame(at(4), 'line art', layers)).toBe(false);

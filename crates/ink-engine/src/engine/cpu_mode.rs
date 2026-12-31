@@ -332,6 +332,7 @@ impl EngineThreadState {
                 let _ = reply.send(res);
             }
             EngineCommand::TransformCommit { reply } => {
+                let moved = self.lines_of_transform();
                 let res = {
                     let session = self.cpu.as_mut().and_then(|c| c.transform.take());
                     let mut mgr = self.documents.write();
@@ -344,6 +345,9 @@ impl EngineThreadState {
                 };
                 if res.is_ok() {
                     self.pending_doc_sync = true;
+                }
+                if res.as_ref().is_ok_and(|r| r.modified) {
+                    self.move_lines_with_transform(moved);
                 }
                 self.dirty = true;
                 let _ = reply.send(res);
@@ -728,10 +732,10 @@ impl EngineThreadState {
         if newly.is_empty() {
             return;
         }
-        let Some(stroke) = self.cpu.as_mut().and_then(|c| c.stroke.as_mut()) else {
+        let scratch = Arc::clone(self.documents.read().scratch_backend());
+        let Some(stroke) = self.live_stroke() else {
             return;
         };
-        let scratch = Arc::clone(self.documents.read().scratch_backend());
         let befores = if active.is_mask_stroke {
             &active.before_mask_tiles
         } else {
@@ -746,21 +750,22 @@ impl EngineThreadState {
     /// Writes the tiles the stroke changed since the last frame into the layer, so the CPU
     /// compositor shows the stroke live. History is recorded once, at pen-up.
     pub(super) fn cpu_apply_live_stroke_tiles(&mut self) {
-        let Some(active) = self.active_gpu_stroke.as_ref() else {
-            return;
-        };
-        let Some(stroke) = self.cpu.as_mut().and_then(|c| c.stroke.as_mut()) else {
+        let Some(stroke) = self.live_stroke() else {
             return;
         };
         if !stroke.has_pending() {
             return;
         }
-        if stroke.target == CpuStrokeTarget::Selection {
+        if stroke.target() == CpuStrokeTarget::Selection {
             // Select pen / eraser: applied to the selection at pen-up (no live preview).
             stroke.discard_pending();
             return;
         }
         let tiles = stroke.take_live_tiles();
+        let Some(active) = self.active_gpu_stroke.as_ref() else {
+            return;
+        };
+        let mut cleared = Vec::new();
         let committed: Vec<(TileCoord, Vec<u8>, u64)> = tiles
             .into_iter()
             .map(|(c, px)| (c, px, allocate_tile_version()))
@@ -802,7 +807,8 @@ impl EngineThreadState {
             let written: Vec<TileCoord> = committed.iter().map(|t| t.0).collect();
             let mut moved = super::tiles_changed_under_stroke(layer, active);
             moved.retain(|c, _| written.contains(c));
-            let (mut deltas, mut cleared) = layer.grid.apply_gpu_committed_tiles(
+            let mut deltas;
+            (deltas, cleared) = layer.grid.apply_gpu_committed_tiles(
                 &active.layer_id,
                 committed,
                 &active.before_tiles,
@@ -817,21 +823,21 @@ impl EngineThreadState {
                 Some(scratch.as_ref()),
             );
         }
+        let (doc_id, layer_id, is_mask) = (active.doc_id.clone(), active.layer_id.clone(), active.is_mask_stroke);
+        drop(mgr);
+        self.refresh_gpu_after_cpu_stroke(&doc_id, &layer_id, is_mask, &cleared);
     }
 
     /// Puts the pre-stroke tiles back into the layer when a CPU stroke is cancelled (the live
     /// stroke was written into the layer, unlike the GPU overlay).
     pub(super) fn cpu_revert_live_stroke(&mut self) {
-        let Some(cpu) = self.cpu.as_mut() else {
-            return;
-        };
-        let Some(stroke) = cpu.stroke.take() else {
+        let Some(stroke) = self.take_live_stroke() else {
             return;
         };
         let Some(active) = self.active_gpu_stroke.as_ref() else {
             return;
         };
-        if stroke.target == CpuStrokeTarget::Selection {
+        if stroke.target() == CpuStrokeTarget::Selection {
             return;
         }
         let mut mgr = self.documents.write();
@@ -873,6 +879,11 @@ impl EngineThreadState {
         }
         layer.grid.live_clean_mask.clear();
         layer.grid.live_clean.clear();
+        let gone: Vec<TileCoord> =
+            active.before_tiles.keys().filter(|c| !layer.grid.tiles.contains_key(c)).copied().collect();
+        let (doc_id, layer_id, is_mask) = (active.doc_id.clone(), active.layer_id.clone(), active.is_mask_stroke);
+        drop(mgr);
+        self.refresh_gpu_after_cpu_stroke(&doc_id, &layer_id, is_mask, &gone);
         self.dirty = true;
     }
 
@@ -881,6 +892,9 @@ impl EngineThreadState {
     pub(super) fn cpu_finish_and_commit_stroke(&mut self, lift_timestamp_ms: f64) {
         self.active_stroke_backend = 0;
         self.active_mouse_stroke_start = None;
+        if let Some(r) = self.renderer.0.as_mut() {
+            r.set_cursor_tether(None);
+        }
         let Some(mut active) = self.active_gpu_stroke.take() else {
             if self.legacy_stroke_gen.is_active() {
                 self.legacy_stroke_gen.end();
@@ -889,6 +903,7 @@ impl EngineThreadState {
             return;
         };
 
+        self.draw_held_stroke_start(&mut active);
         let step = self.stroke_pipeline.end(lift_timestamp_ms);
         self.capture_collab_live_points(None, &step.sealed_segments);
         self.flush_collab_live_stroke();
@@ -903,6 +918,9 @@ impl EngineThreadState {
         if active.brush.requires_finalize_reraster() && finalized_points.len() >= 2 {
             self.clear_pending_stroke_batch();
             let segs = polyline_to_bezier_segments(&finalized_points, 0.0);
+            if self.krita_stroke.is_some() {
+                self.krita_repaint(&mut active, &finalized_points, &segs);
+            } else {
             let total_len: f64 = finalized_points
                 .windows(2)
                 .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
@@ -933,6 +951,7 @@ impl EngineThreadState {
             self.perf_counters.stamp_dispatches.fetch_add(1, Ordering::Relaxed);
             self.capture_cow_before_tiles(&mut active, &newly);
             self.cpu_set_stroke_bases(&active, &newly);
+            }
         } else {
             if !step.sealed_segments.is_empty() {
                 self.accumulate_stroke_step(&mut active, None, &step.sealed_segments);
@@ -940,7 +959,7 @@ impl EngineThreadState {
             self.flush_pending_stroke_batch_for(&mut active, true);
         }
 
-        let Some(mut stroke) = self.cpu.as_mut().and_then(|c| c.stroke.take()) else {
+        let Some(mut stroke) = self.take_live_stroke() else {
             self.dirty = true;
             return;
         };
@@ -998,6 +1017,7 @@ impl EngineThreadState {
             collab_capture_id: Option<u64>,
         }
 
+        let mut gone = Vec::new();
         let post: Option<Post> = {
             let mut mgr = self.documents.write();
             let scratch = Arc::clone(mgr.scratch_backend());
@@ -1064,8 +1084,10 @@ impl EngineThreadState {
                     Some(scratch.as_ref()),
                 );
                 layer.grid.live_clean.clear();
-                for set in layer.grid.dirty_lods.iter_mut() {
-                    set.clear();
+                if self.cpu.is_some() {
+                    for set in layer.grid.dirty_lods.iter_mut() {
+                        set.clear();
+                    }
                 }
                 layer.grid.remove_relief_of_erased_paint(
                     &active.layer_id,
@@ -1074,6 +1096,7 @@ impl EngineThreadState {
                 );
                 (d, cleared)
             };
+            gone.clone_from(&cleared);
             if deltas.is_empty() {
                 None
             } else {
@@ -1125,6 +1148,7 @@ impl EngineThreadState {
             }
         };
         add_elapsed_ns(&self.perf_counters.ns_commit_apply, t_apply);
+        self.refresh_gpu_after_cpu_stroke(&active.doc_id, &active.layer_id, active.is_mask_stroke, &gone);
         self.dirty = true;
 
         let Some(work) = post else {
@@ -1397,7 +1421,7 @@ impl EngineThreadState {
 }
 
 /// Document flatten for exports / Navigator / timelapse on the CPU backend.
-fn cpu_flatten_document(
+pub(super) fn cpu_flatten_document(
     doc: &crate::document::Document,
     scratch: Option<&dyn ScratchBackend>,
     options: &FlattenOptions,

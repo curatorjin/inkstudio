@@ -1155,13 +1155,14 @@ impl CompositorTargets {
             .get_or_insert_with(|| SurfaceRgba16F::new_fmt(self.format, device, "ink-comp-style-glow-blur", w, h))
     }
 
+    /// Always 16-bit: these hold distances in pixels, which an 8-bit format cuts off at 1.
     pub fn ensure_style_stroke_surfaces(&mut self, device: &wgpu::Device) {
         let (w, h) = (self.alloc_width, self.alloc_height);
         self.style_stroke_dilate_tmp.get_or_insert_with(|| {
-            SurfaceRgba16F::new_fmt(self.format, device, "ink-comp-style-stroke-dilate-tmp", w, h)
+            SurfaceRgba16F::new(device, "ink-comp-style-stroke-dilate-tmp", w, h)
         });
         self.style_stroke_dilate.get_or_insert_with(|| {
-            SurfaceRgba16F::new_fmt(self.format, device, "ink-comp-style-stroke-dilate", w, h)
+            SurfaceRgba16F::new(device, "ink-comp-style-stroke-dilate", w, h)
         });
     }
 

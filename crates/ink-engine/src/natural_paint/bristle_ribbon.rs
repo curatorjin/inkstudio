@@ -23,7 +23,7 @@ use crate::brush::{
 };
 use crate::natural_paint::pigment::{MAX_BRISTLES, UNDERBED_BANDS, UNDERBED_SLOT_BASE};
 use crate::stroke::{
-    evaluate_csp_taper_factors, CompiledCurveLut, CspTaperFactors, CubicBezierSegment, StrokePoint,
+    evaluate_line_taper, CompiledCurveLut, CspTaperFactors, CubicBezierSegment, StrokePoint,
 };
 use bytemuck::{Pod, Zeroable};
 
@@ -349,9 +349,14 @@ impl BristleRibbonSimulator {
         self.batch_vel_sum += ((pt.velocity as f32) * self.viewport_zoom).clamp(0.0, 20.0);
         self.batch_vel_count = self.batch_vel_count.saturating_add(1);
         self.stroke_distance = state.arc;
-        if let Some(taper) = config.taper.as_ref() {
-            self.last_taper_factors =
-                evaluate_csp_taper_factors(taper, state.arc as f64, total, self.taper_exit_vel_screen);
+        if config.taper.is_some() || config.line_profile.is_some() {
+            self.last_taper_factors = evaluate_line_taper(
+                config.taper.as_ref(),
+                config.line_profile.as_deref(),
+                state.arc as f64,
+                total,
+                self.taper_exit_vel_screen,
+            );
         }
     }
 
@@ -882,18 +887,13 @@ impl BristleRibbonSimulator {
         self.batch_vel_sum += velocity;
         self.batch_vel_count = self.batch_vel_count.saturating_add(1);
 
-        let taper_factors = config
-            .taper
-            .as_ref()
-            .map(|t| {
-                evaluate_csp_taper_factors(
-                    t,
-                    self.stroke_distance as f64,
-                    self.taper_total_length,
-                    self.taper_exit_vel_screen,
-                )
-            })
-            .unwrap_or_default();
+        let taper_factors = evaluate_line_taper(
+            config.taper.as_ref(),
+            config.line_profile.as_deref(),
+            self.stroke_distance as f64,
+            self.taper_total_length,
+            self.taper_exit_vel_screen,
+        );
         self.last_taper_factors = taper_factors;
 
         let width = self.eval_width(config, pressure, tilt_mag, velocity, taper_factors.size);

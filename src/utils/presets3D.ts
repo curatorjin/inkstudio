@@ -10,6 +10,7 @@ import {
   type HandCurls,
   type HandSide,
 } from './mannequinBody';
+import type { Primitive3DType } from './primitives3D';
 import type { StageObject } from './stageObjects3D';
 
 /**
@@ -19,7 +20,7 @@ import type { StageObject } from './stageObjects3D';
 export type Preset3DKind = 'pose' | 'hand' | 'shape' | 'face' | 'expression' | 'model';
 
 /** Skeleton a preset was made on. Imported models are told apart by their file. */
-export type Preset3DRig = 'body' | 'hand-left' | 'hand-right' | 'head' | `file:${string}`;
+export type Preset3DRig = 'body' | 'hand-left' | 'hand-right' | 'head' | `file:${string}` | `primitive:${Primitive3DType}`;
 
 type Quat = [number, number, number, number];
 type Vec3 = [number, number, number];
@@ -37,6 +38,8 @@ export interface Preset3DData {
   face?: FaceValues;
   /** Missing in presets from before the figure could show its bones */
   view?: FigureView;
+  /** The model was painted. The paint is kept apart, see `getPresetPaint`. */
+  painted?: boolean;
   /** Rotation and size of the whole model */
   rotation?: Quat;
   scale?: Vec3;
@@ -71,6 +74,11 @@ export function presetRig(obj: Pick<StageObject, 'body' | 'bones' | 'file'>): Pr
   }
   return obj.bones && obj.file ? `file:${obj.file.name}:${obj.file.size}` : null;
 }
+
+/** Like `presetRig`, and also for models that have nothing to pose */
+export const modelRig = (obj: Pick<StageObject, 'body' | 'bones' | 'file' | 'primitiveType'>): Preset3DRig | null =>
+  presetRig(obj) ??
+  (obj.file ? `file:${obj.file.name}:${obj.file.size}` : obj.primitiveType ? `primitive:${obj.primitiveType}` : null);
 
 /** What can be saved from a model with these parts */
 export function presetChoices(parts: { isBuiltin: boolean; hands: readonly HandSide[]; hasFace: boolean }): Preset3DChoice[] {
@@ -117,7 +125,7 @@ function poseBones(obj: StageObject): Map<string, THREE.Bone> {
 const handJoints = ['hand', ...FINGER_NAMES.flatMap((f) => [1, 2, 3].map((j) => `${f}_0${j}`))];
 
 export function capturePreset(obj: StageObject, { kind, side = 'left' }: Preset3DChoice): Preset3DData | null {
-  const rig = presetRig(obj);
+  const rig = kind === 'model' ? modelRig(obj) : presetRig(obj);
   if (!rig) return null;
   const data: Preset3DData = { kind, rig };
   const state = obj.mannequin && cloneMannequinState(obj.mannequin);

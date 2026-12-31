@@ -20,7 +20,7 @@ const LazySphereColorPickerModal = React.lazy(() =>
   import('./SphereColorPicker').then((m) => ({ default: m.SphereColorPickerModal }))
 );
 import { ToolType, CanvasColorMode } from '../types/editor';
-import { isValidHex, enforceColorMode } from '../utils/colorUtils';
+import { isValidHex } from '../utils/colorUtils';
 import { safeLocalStorageSetItem } from '../utils/safeStorage';
 import {
   useColorSetsStore,
@@ -149,17 +149,14 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
     (rawHex: string, commit: boolean) => {
       const clean = rawHex.trim();
       if (!isValidHex(clean)) return;
-      let hex = clean.startsWith('#') ? clean : `#${clean}`;
-      if (colorMode && colorMode !== 'color') {
-        hex = enforceColorMode(hex, colorMode);
-      }
+      const hex = clean.startsWith('#') ? clean : `#${clean}`;
       if (activeTarget === 'primary') {
         onPrimaryColorChange(hex, commit);
       } else {
         onSecondaryColorChange(hex, commit);
       }
     },
-    [activeTarget, colorMode, onPrimaryColorChange, onSecondaryColorChange]
+    [activeTarget, onPrimaryColorChange, onSecondaryColorChange]
   );
 
   const handleHexChange = (raw: string) => {
@@ -184,15 +181,13 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
 
   const handleSphereColorChange = useCallback(
     ({ hex }: { hex: string }, commit?: boolean) => {
-      const finalHex =
-        colorMode && colorMode !== 'color' ? enforceColorMode(hex, colorMode) : hex;
       if (activeTarget === 'primary') {
-        onPrimaryColorChange(finalHex, commit);
+        onPrimaryColorChange(hex, commit);
       } else {
-        onSecondaryColorChange(finalHex, commit);
+        onSecondaryColorChange(hex, commit);
       }
     },
-    [activeTarget, colorMode, onPrimaryColorChange, onSecondaryColorChange]
+    [activeTarget, onPrimaryColorChange, onSecondaryColorChange]
   );
 
   const computeHistoryPopoverPosition = useCallback(() => {
@@ -270,9 +265,12 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
   const isNarrow = containerWidth < 200;
   const tabSizeClass = isNarrow ? 'w-[18px] h-5' : 'w-5 h-5';
 
+  // Below that the swatches and the mode buttons need a row each
+  const isVeryNarrow = containerWidth < 168;
+
   const headerChromeHeight = isMonoCanvas ? 72 : 52;
   const bodyAvailHeight = containerHeight
-    ? Math.max(72, containerHeight - headerChromeHeight)
+    ? Math.max(72, containerHeight - headerChromeHeight - (isVeryNarrow ? 22 : 0))
     : undefined;
   const inlineWheelHeight = Math.min(
     184,
@@ -285,7 +283,9 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
       className="flex flex-col h-full w-full select-none bg-ui-panel text-ui-primary overflow-hidden"
     >
       {/* Row 1: Primary/Secondary Swatches + Swap + Mode Switchers + Inline Sliders Toggle */}
-      <div className="h-[26px] px-2 flex items-center justify-between gap-1 shrink-0 bg-ui-header border-b border-ui-subtle">
+      <div
+        className={`${isVeryNarrow ? 'min-h-12 flex-wrap content-center gap-x-1 px-1' : 'h-[26px] gap-1 px-2'} flex items-center justify-between shrink-0 bg-ui-header border-b border-ui-subtle`}
+      >
         <div className="flex items-center gap-1 min-w-0">
           {/* Primary / Secondary Swatch Pair */}
           <div className="flex items-center gap-1 shrink-0">
@@ -325,7 +325,7 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
         </div>
 
         {/* Wheel / Sliders / OKLCH Disc / 3D Sphere Tabs + Show Sliders Below Wheel Toggle */}
-        <div className={`flex items-center shrink-0 ${isNarrow ? '' : 'gap-0.5'}`}>
+        <div className={`flex items-center ${isVeryNarrow ? 'flex-wrap' : 'shrink-0'} ${isNarrow ? '' : 'gap-0.5'}`}>
           <button
             type="button"
             data-testid="color-panel-tab-wheel"
@@ -438,7 +438,7 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
       {/* Row 2: Compact Hex Input + Inline Recent Color History Strip + Dropdown Chevron */}
       <div
         ref={historyRowRef}
-        className="h-[26px] px-2 flex items-center gap-1.5 shrink-0 bg-ui-panel border-b border-ui-subtle"
+        className={`h-[26px] ${isVeryNarrow ? 'px-1 gap-0.5' : 'px-2 gap-1.5'} flex items-center shrink-0 bg-ui-panel border-b border-ui-subtle`}
       >
         <input
           type="text"
@@ -452,7 +452,7 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
           }}
           maxLength={7}
           aria-label={t('Hex Color')}
-          className="w-[58px] h-[18px] shrink-0 bg-ui-input text-ui-primary border border-ui-subtle focus:border-ui-focus font-ui-mono tabular-nums text-[10px] px-1 rounded-ui-xs"
+          className={`${isVeryNarrow ? 'w-[50px] px-0.5' : 'w-[58px] px-1'} h-[18px] shrink-0 bg-ui-input text-ui-primary border border-ui-subtle focus:border-ui-focus font-ui-mono tabular-nums text-[10px] rounded-ui-xs`}
           title={t('Hex Color')}
         />
 
@@ -542,7 +542,6 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
                   onPrimaryColorChange={onPrimaryColorChange}
                   onSecondaryColorChange={onSecondaryColorChange}
                   onSwapColors={onSwapColors}
-                  colorMode={colorMode}
                   currentTool={currentTool}
                   onSelectTool={onSelectTool}
                   recentColors={recentColors}
@@ -563,7 +562,6 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
                   onPrimaryColorChange={onPrimaryColorChange}
                   onSecondaryColorChange={onSecondaryColorChange}
                   onSwapColors={onSwapColors}
-                  colorMode={colorMode}
                   currentTool={currentTool}
                   onSelectTool={onSelectTool}
                   recentColors={[]}
@@ -582,7 +580,6 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
               onPrimaryColorChange={onPrimaryColorChange}
               onSecondaryColorChange={onSecondaryColorChange}
               onSwapColors={onSwapColors}
-              colorMode={colorMode}
               currentTool={currentTool}
               onSelectTool={onSelectTool}
               recentColors={recentColors}
@@ -600,7 +597,6 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
             onPrimaryColorChange={onPrimaryColorChange}
             onSecondaryColorChange={onSecondaryColorChange}
             onSwapColors={onSwapColors}
-            colorMode={colorMode}
             currentTool={currentTool}
             onSelectTool={onSelectTool}
             recentColors={[]}
@@ -614,7 +610,6 @@ export const ColorPanel: React.FC<ColorPanelProps> = ({
           <OklchDisc
             color={activeColor}
             onColorChange={handleDiscColorChange}
-            colorMode={colorMode}
             containerWidth={containerWidth}
             containerHeight={bodyAvailHeight}
           />

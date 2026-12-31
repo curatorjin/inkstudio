@@ -1,4 +1,5 @@
 import { DocumentTab } from '../types/editor';
+import { FOREIGN_DOCUMENT_EXTENSIONS } from './openableFiles';
 import {
   extractFilenameFromPath,
   getExtensionLower,
@@ -10,7 +11,7 @@ export const OPEN_FILES_EVENT = 'inkstudio://open-files';
 
 /**
  * Document & raster formats handled natively in Rust via `openNativeDocumentFromPath`
- * (`.ink`, `.clip`/`.csp`/`.lip`, `.psd`/`.psb`, and Windows WIC/pure-Rust raster codecs)
+ * (`.ink`, `.clip`/`.csp`/`.lip`, `.psd`/`.psb`, documents of other programs, and images)
  * so opening from a real disk path requires zero JS byte reads or IPC payload copies.
  */
 export const NATIVE_ZERO_COPY_OPEN_EXTENSIONS = new Set<string>([
@@ -29,6 +30,11 @@ export const NATIVE_ZERO_COPY_OPEN_EXTENSIONS = new Set<string>([
   '.ico',
   '.tif',
   '.tiff',
+  '.heic',
+  '.heif',
+  '.hif',
+  '.avif',
+  ...FOREIGN_DOCUMENT_EXTENSIONS,
 ]);
 
 export function isNativeZeroCopyOpenFormat(filenameOrPath: string | null | undefined): boolean {

@@ -1032,8 +1032,8 @@ export const ES_BRUSHES: TranslationDictionary = {
     'No volver a preguntar nunca (se puede reactivar en Ajustes)',
   'Import Brush': 'Importar pincel',
   'Import Brush...': 'Importar pincel...',
-  'Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)': 'Importar pincel (.inkb, .sut, .sutg, .mokobrushes, .abr)',
-  'Drop .inkb / .sut / .sutg / .mokobrushes / .abr': 'Suelta un .inkb / .sut / .sutg / .mokobrushes / .abr',
+  'Import Brush (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)': 'Importar pincel (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)',
+  'Drop .inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl': 'Suelta un .inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl',
   'Importing...': 'Importando...',
   'Import failed': 'Error de importación',
   'Brush Import Failed': 'Error al importar el pincel',
@@ -1042,6 +1042,42 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Imported custom brush': 'Pincel personalizado importado',
   'Imported "{name}"': 'Se importó “{name}”',
   'Imported brush "{name}"': 'Pincel "{name}" importado',
+  'This is not a Photoshop brush file.':
+    'No es un archivo de pinceles de Photoshop.',
+  'The brush tip of "{name}" is not in the file, a round tip is used instead.':
+    'La punta de «{name}» no está en el archivo, se usa una punta redonda.',
+  'The texture "{name}" is not in the file, so this brush paints without it.':
+    'La textura «{name}» no está en el archivo, así que este pincel pinta sin ella.',
+  'Photoshop bends or wears down this tip while painting. Here it keeps one shape.':
+    'Photoshop dobla o desgasta esta punta al pintar. Aquí mantiene una sola forma.',
+  'And {count} more.':
+    'Y {count} más.',
+  'The tip "{name}" belongs to Procreate and is not in the file, a round tip is used instead.':
+    'La punta «{name}» es de Procreate y no está en el archivo, se usa una punta redonda.',
+  'The grain "{name}" belongs to Procreate and is not in the file, so this brush paints without it.':
+    'El grano «{name}» es de Procreate y no está en el archivo, así que este pincel pinta sin él.',
+  'Metallic and rough 3D paint has no counterpart here. The brush paints with plain color.':
+    'La pintura 3D metálica o rugosa no existe aquí. El pincel pinta con color normal.',
+  'Luminance blending does not exist here, the brush blends colors in the usual way.':
+    'La fusión de luminancia no existe aquí, el pincel mezcla los colores de la forma habitual.',
+  'Procreate mixes wet paint in its own way. Here the mixing is close, not the same.':
+    'Procreate mezcla la pintura húmeda a su manera. Aquí la mezcla es parecida, no igual.',
+  'This Procreate brush file is damaged.':
+    'Este archivo de pinceles de Procreate está dañado.',
+  'This Krita brush file is damaged.':
+    'Este archivo de pinceles de Krita está dañado.',
+  'The brush tip "{name}" is not in the file, a round tip is used instead.':
+    'La punta «{name}» no está en el archivo, se usa una punta redonda.',
+  'Text tips cannot be imported, a round tip is used instead.':
+    'Las puntas de texto no se pueden importar, se usa una punta redonda.',
+  'The blend mode "{name}" does not exist here, the brush paints in the normal one.':
+    'El modo de fusión «{name}» no existe aquí, el pincel pinta en modo normal.',
+  'This brush takes its color from a pattern. Here it paints with the main color.':
+    'Este pincel toma su color de un patrón. Aquí pinta con el color principal.',
+  '"{name}" uses the Krita engine "{engine}", which cannot be imported.':
+    '«{name}» usa el motor de Krita «{engine}», que no se puede importar.',
+  '"{name}" is damaged and was skipped.':
+    '«{name}» está dañado y se omitió.',
   'This is not a Moko brush file.': 'No es un archivo de pinceles de Moko.',
   'No brushes were found in this file.': 'No se encontraron pinceles en este archivo.',
   'Imported {count} brushes into "{group}"': '{count} pinceles importados en "{group}"',
@@ -1174,11 +1210,11 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Brush Size': 'Tamaño del pincel',
   'Brush size [{name}]': 'Tamaño del pincel [{name}]',
   'Brush Size Options': 'Opciones del tamaño del pincel',
-  'Current: {size} px': 'Actual: {size} px',
+  'Current: {size}': 'Actual: {size}',
   'Reset Size to Default': 'Restablecer el tamaño al valor predeterminado',
-  'Brush Size ([ / ]): {size}px': 'Tamaño del pincel ([ / ]): {size}px',
-  'Brush Size: {size}px (Drag · Shift for fine · Double-click to reset)':
-    'Tamaño del pincel: {size}px (arrastra · Shift para ajuste fino · doble clic para restablecer)',
+  'Brush Size ([ / ]): {size}': 'Tamaño del pincel ([ / ]): {size}',
+  'Brush Size: {size} (Drag · Shift for fine · Double-click to reset)':
+    'Tamaño del pincel: {size} (arrastra · Shift para ajuste fino · doble clic para restablecer)',
   'Opacity: {pct}% (Drag · Shift for fine · Double-click to reset)':
     'Opacidad: {pct}% (arrastra · Shift para ajuste fino · doble clic para restablecer)',
   'Strength: {pct}% (Drag · Shift for fine · Double-click to reset)':
@@ -1951,8 +1987,8 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Your custom brushes and groups will not be affected.':
     'Tus pinceles y grupos personalizados no se verán afectados.',
   'Restored default brushes': 'Pinceles predeterminados restaurados',
-  'No brushes available. Import (.inkb / .sut / .sutg / .mokobrushes / .abr), click New, or restore default brushes.':
-    'No hay pinceles disponibles. Importa uno (.inkb / .sut / .sutg / .mokobrushes / .abr), pulsa Nuevo o restaura los pinceles predeterminados.',
+  'No brushes available. Import (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl), click New, or restore default brushes.':
+    'No hay pinceles disponibles. Importa uno (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl), pulsa Nuevo o restaura los pinceles predeterminados.',
   // Liquify targets & Brush Studio tip library
   'Liquify Target Layers': 'Capas afectadas por Licuar',
   'Which layers Liquify warps': 'Qué capas deforma Licuar',
@@ -1995,7 +2031,7 @@ export const ES_BRUSHES: TranslationDictionary = {
   'Live': 'En vivo',
   'Show Sample S-Curve Stroke': 'Mostrar trazo de muestra en S',
   'New Brush': 'Pincel nuevo',
-  'No decoration brushes. Import (.inkb / .sut / .sutg / .mokobrushes / .abr) or click New to add one.': 'No hay pinceles de decoración. Importa uno (.inkb / .sut / .sutg / .mokobrushes / .abr) o haz clic en Nuevo para añadirlo.',
+  'No decoration brushes. Import (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl) or click New to add one.': 'No hay pinceles de decoración. Importa uno (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl) o haz clic en Nuevo para añadirlo.',
   'Stabilizer Presets & Pull-String Mode': 'Preajustes del estabilizador y modo de cuerda',
   'Pull': 'Cuerda',
   'Stabilizer Presets & Mode': 'Preajustes y modo del estabilizador',

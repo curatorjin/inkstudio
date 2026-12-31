@@ -4,6 +4,8 @@ export type { StoreApi, UseBoundStore, StoreListener, StateUpdater, EqualityFn }
 export {
   useToolStore,
   selectActiveSubToolPresetId,
+  getPaintBrushSettings,
+  selectPaletteTool,
   toolStoreActions,
   hydrateMissingBrushImages,
   hydrateStartupActiveBrush,
@@ -51,7 +53,7 @@ export type {
   AppDialogState,
 } from './useUiStore';
 
-export { useWorkspaceStore, workspaceStoreActions } from './useWorkspaceStore';
+export { isSizeStripQuiet, useWorkspaceStore, workspaceStoreActions } from './useWorkspaceStore';
 export type { WorkspaceStoreState } from './useWorkspaceStore';
 
 export { useAnimationCameraStore } from './useAnimationCameraStore';
@@ -84,6 +86,7 @@ export {
   COLOR_SET_EXPORT_VERSION,
   normalizeSwatchHex,
   clampSwatchColumns,
+  swatchGridColumns,
   createDefaultColorSets,
   serializeColorSetJson,
   parseColorSetJson,
@@ -102,6 +105,8 @@ export {
   use3DStore,
   store3DActions,
   scene3DBridge,
+  isPaintingOnModels,
+  uses3DHistory,
   INITIAL_MODEL_3D_TRANSFORM,
 } from './use3DStore';
 export type {
@@ -109,6 +114,7 @@ export type {
   Load3DModelOptions,
   Model3DTransformState,
   Scene3DCommandBridge,
+  Paint3DSettings,
 } from './use3DStore';
 
 export {

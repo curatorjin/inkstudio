@@ -21,14 +21,13 @@ import {
 import { documentStore } from '../../utils/documentStore';
 import {
   nativeRasterizeBezier,
-  nativeRasterizeVectorLayer,
+  nativeEditVectorLayer,
 } from '../../utils/nativeEngineBridge';
-import { toNativeVectorStrokes } from './useVectorDrawing';
-import { multiplayerService } from '../../services/multiplayerService';
+import { strokeListChange } from '../../utils/vectorEngine';
+import { publishLineChange } from '../../utils/vectorLineSync';
 import { interactiveToolBridge, toolStoreActions, useToolStore } from '../../stores';
 import { t } from '../../i18n';
 import { getEffectiveLockReason, getLockToastMessage } from '../layerManager/layerTreeOps';
-import type { PushHistoryStepFn } from './types';
 
 export interface UsePenToolParams {
   dimensions: CanvasDimensions;
@@ -42,7 +41,6 @@ export interface UsePenToolParams {
   isLayerEffectivelyVisible: (layer: LayerItem) => boolean;
   getCanvasCoords: (e: React.PointerEvent<HTMLElement> | PointerEvent) => Point2D;
   updateLayerThumbnail: (layerId: string, immediate?: boolean) => void;
-  pushHistoryStep: PushHistoryStepFn;
   showToast?: (msg: string) => void;
 }
 
@@ -87,7 +85,6 @@ export function usePenTool({
   isLayerEffectivelyVisible,
   getCanvasCoords,
   updateLayerThumbnail,
-  pushHistoryStep,
   showToast,
 }: UsePenToolParams): UsePenToolResult {
   const [penSession, setPenSession] = useState<PenPathSession | null>(null);
@@ -182,7 +179,7 @@ export function usePenTool({
     const strokeWidth = Math.max(0.5, penSettings.strokeWidth || 4);
     const syncedKnots: VectorKnot[] = session.knots.map((k) => ({
       ...k,
-      width: strokeWidth,
+      width: strokeWidth * (k.thick ?? 1),
       handleIn: k.handleIn ? { ...k.handleIn } : null,
       handleOut: k.handleOut ? { ...k.handleOut } : null,
     }));
@@ -192,6 +189,7 @@ export function usePenTool({
       `bezier-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
     const bezierStroke: VectorStroke = {
+      ...activeLayer.vectorStrokes?.find((s) => s.id === session.editingStrokeId),
       id: strokeId,
       layerId: activeLayerId,
       tool: 'pen',
@@ -219,31 +217,16 @@ export function usePenTool({
           : [...prevStrokes, bezierStroke];
       activeLayer.vectorStrokes = updatedStrokes;
 
-      void nativeRasterizeVectorLayer(
-        activeLayerId,
-        toNativeVectorStrokes(updatedStrokes),
-        true,
+      void nativeEditVectorLayer({
         docId,
-        { before: prevStrokes, after: updatedStrokes }
-      )
+        layerId: activeLayerId,
+        before: prevStrokes,
+        after: updatedStrokes,
+        label: existingIdx >= 0 ? 'Edit Bézier Path' : 'Bézier Pen Path',
+      })
         .then(() => updateLayerThumbnail(activeLayerId, true))
         .catch(() => {});
-
-      pushHistoryStep(
-        'pen',
-        existingIdx >= 0 ? t('Edit Bézier Path') : t('Bézier Pen Path'),
-        null,
-        null,
-        activeLayerId,
-        undefined,
-        undefined,
-        { before: prevStrokes, after: updatedStrokes },
-        undefined,
-        strokeId
-      );
-      if (multiplayerService.isConnected()) {
-        multiplayerService.sendLayerUpdate(activeLayerId, { vectorStrokes: updatedStrokes });
-      }
+      publishLineChange(activeLayerId, strokeListChange(prevStrokes, updatedStrokes), updatedStrokes);
       setPenSession(null);
       return;
     }
@@ -282,7 +265,6 @@ export function usePenTool({
     activeLayerId,
     flushPendingHistoryTasks,
     isLayerEffectivelyVisible,
-    pushHistoryStep,
     showToast,
     updateLayerThumbnail,
   ]);
@@ -455,7 +437,8 @@ export function usePenTool({
         let bestStroke: VectorStroke | null = null;
         let bestDist = hitRadius * 1.4;
         for (const st of activeLayer.vectorStrokes) {
-          if (st.deleted || st.knots.length < 2) continue;
+          // Brush lines have no handles: the line tool edits those
+          if (st.deleted || st.knots.length < 2 || st.curveType !== 'bezier') continue;
           const hit = findClosestPointOnBezierPath(st.knots, pt, Boolean(st.closed));
           if (hit && hit.distance < bestDist) {
             bestDist = hit.distance;

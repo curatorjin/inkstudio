@@ -29,6 +29,7 @@ import { importBrushItems, type BrushItem } from '../clipStudioImport';
 import { buildExportableBrush, importBrushPack } from '../inkbBrushFormat';
 import { resolveQuickBrush } from '../quickBrushUtils';
 import { buildSubToolShortcutCommands, getSubToolCommandId } from '../shortcutManager';
+import { activateSubToolPreset } from '../subToolNavigation';
 import { parseSutgExtractedData } from '../sutParser';
 
 /** A tool as it is in a file; without `uuid` only its content identifies it. */
@@ -185,5 +186,68 @@ describe('identity of imported Clip Studio brushes', () => {
     const result = await importBrushPack(file);
     expect(result.brushes.map((b) => b.name)).toEqual(['Pen']);
     expect(result.skippedCount).toBe(1);
+  });
+
+  const typed = (name: string, category?: NativeSutExtract['category']) => ({
+    ...tool(name, 12, name),
+    category,
+  });
+  const importPack = (...brushes: NativeSutExtract[]) => {
+    parseSutgSqliteNative.mockResolvedValue({ groupName: 'Inks', brushes });
+    const file = { name: 'Inks.sutg', arrayBuffer: async () => new ArrayBuffer(8) };
+    return importBrushPack(file as unknown as File);
+  };
+  it('selects the Eraser tool for a pack of erasers', async () => {
+    const { brushes } = await importPack(typed('A', 'eraser'), typed('B', 'eraser'));
+    expect(useToolStore.getState()).toMatchObject({
+      tool: 'eraser',
+      activeEraserPresetId: brushes[0].id,
+    });
+  });
+
+  it('selects the first brush of a mixed pack', async () => {
+    const { brushes } = await importPack(typed('A'), typed('B', 'eraser'));
+    await vi.waitFor(() =>
+      expect(useToolStore.getState()).toMatchObject({
+        tool: 'brush',
+        activePresetId: brushes[0].id,
+        brushSettings: { preset: brushes[0].id, size: 12 },
+      })
+    );
+  });
+
+  /** An eraser as older versions imported it; without its source only the content identifies it. */
+  const importOldEraser = async (hasSource: boolean) => {
+    await importTools([typed('Rubber', 'eraser')]);
+    const [{ importSource, category: _category, ...old }] = inGroup();
+    resetBrushStorageCache();
+    await saveCustomBrush(hasSource ? { ...old, importSource } : old);
+    return old.id;
+  };
+
+  it.each([true, false])('marks an old eraser when it is imported again (source: %s)', async (hasSource) => {
+    const id = await importOldEraser(hasSource);
+    saveBrushSettingsImmediately(id, { size: 77 });
+    const report = await importTools([typed('Rubber', 'eraser')]);
+    expect([report.imported, report.alreadyThere]).toEqual([0, 1]);
+    expect(inGroup().map((b) => [b.id, b.category])).toEqual([[id, 'eraser']]);
+    expect(getEffectiveBrushSettings(id, getCachedCustomBrushes()).size).toBe(77);
+  });
+
+  it.each([
+    ['brush', false],
+    ['brush', true],
+    ['fill', false],
+  ] as const)('stops an old eraser in use from painting (tool: %s, replace: %s)', async (tool, replace) => {
+    const id = await importOldEraser(true);
+    activateSubToolPreset(id);
+    expect(useToolStore.getState()).toMatchObject({ tool: 'brush', activePresetId: id });
+    toolStoreActions.selectTool(tool);
+    await importTools([typed('Rubber', 'eraser')], replace);
+    const state = useToolStore.getState();
+    expect(state.tool).toBe(tool === 'brush' ? 'eraser' : tool);
+    if (tool === 'brush') expect(state.activeEraserPresetId).toBe(id);
+    toolStoreActions.selectTool('brush');
+    expect(useToolStore.getState().brushSettings.preset).not.toBe(id);
   });
 });

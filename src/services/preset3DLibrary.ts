@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import type { HandSide } from '../utils/mannequinBody';
 import { showSkinOrBones } from '../utils/figureSkeleton';
+import type { PaintPackage } from '../utils/paint3D/modelPainter';
 import type { Preset3DChoice, Preset3DData } from '../utils/presets3D';
 import type { StageObject } from '../utils/stageObjects3D';
 import { handleIndexedDbError } from '../utils/safeStorage';
@@ -18,6 +19,13 @@ export interface Preset3DEntry {
 
 const DB_NAME = 'InkStudioPresets3DDB';
 const STORE = 'presets';
+/** Paint of whole models, by preset. Apart from the presets, so listing them doesn't load it. */
+const PAINT = 'paint';
+
+export interface SavedModelPaint extends PaintPackage {
+  /** The model itself, unless it is one of the built-in ones */
+  file?: { name: string; data: ArrayBuffer };
+}
 
 let entries: Preset3DEntry[] = [];
 let loadPromise: Promise<void> | null = null;
@@ -28,21 +36,27 @@ const publish = (next: Preset3DEntry[]) => {
   listeners.forEach((l) => l());
 };
 
-async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function transact<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore, paint: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB is not available'));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion < 1) req.result.createObjectStore(STORE, { keyPath: 'id' });
+      req.result.createObjectStore(PAINT);
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
-      const req = run(tx.objectStore(STORE));
+      const tx = db.transaction([STORE, PAINT], mode);
+      const req = run(tx.objectStore(STORE), tx.objectStore(PAINT));
       tx.oncomplete = () => resolve(req.result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
@@ -75,15 +89,30 @@ export const usePreset3DLibrary = (): Preset3DEntry[] =>
     () => entries
   );
 
-export async function addPreset3D(name: string, data: Preset3DData, thumbnail: string): Promise<void> {
+export async function addPreset3D(
+  name: string,
+  data: Preset3DData,
+  thumbnail: string,
+  paint?: SavedModelPaint
+): Promise<void> {
   await loadPresets();
   const entry: Preset3DEntry = { id: crypto.randomUUID(), name, thumbnail, addedAt: Date.now(), data };
-  await transact('readwrite', (store) => store.put(entry));
+  await transact('readwrite', (store, paints) => {
+    if (paint) paints.put(paint, entry.id);
+    return store.put(entry);
+  });
   publish([...entries, entry]);
 }
 
+export async function getPresetPaint(id: string): Promise<SavedModelPaint | null> {
+  return (await transact<SavedModelPaint | undefined>('readonly', (_store, paints) => paints.get(id))) ?? null;
+}
+
 export async function deletePreset3D(id: string): Promise<void> {
-  await transact('readwrite', (store) => store.delete(id));
+  await transact('readwrite', (store, paints) => {
+    paints.delete(id);
+    return store.delete(id);
+  });
   publish(entries.filter((e) => e.id !== id));
 }
 
@@ -136,9 +165,14 @@ function handView(obj: StageObject, side: HandSide): ThumbnailView | undefined {
 
 /**
  * Small picture of a model on the stage as it stands now. The model itself is borrowed for it, because
- * a copy would also copy the original geometry the stage keeps in `userData`.
+ * a copy would also copy the original geometry the stage keeps in `userData`. Materials that `showsPaint`
+ * is true for stay. Their textures have to be lent to other renderers for it.
  */
-export function presetThumbnail(obj: StageObject, { kind, side = 'left' }: Preset3DChoice): string {
+export function presetThumbnail(
+  obj: StageObject,
+  { kind, side = 'left' }: Preset3DChoice,
+  showsPaint: (material: THREE.Material | THREE.Material[]) => boolean = () => false
+): string {
   const { root } = obj;
   const { parent, visible } = root;
   const material = new THREE.MeshStandardMaterial({ color: 0xb0b8c4, roughness: 0.6, side: THREE.DoubleSide });
@@ -171,7 +205,7 @@ export function presetThumbnail(obj: StageObject, { kind, side = 'left' }: Prese
         }
       }
       mesh.geometry = part;
-      mesh.material = material;
+      if (kind !== 'model' || !showsPaint(mesh.material)) mesh.material = material;
       putBack.push(() => {
         mesh.geometry = geometry;
         mesh.material = own;

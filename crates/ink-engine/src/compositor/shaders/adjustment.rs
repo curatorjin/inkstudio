@@ -5,8 +5,9 @@
 //! - Mode 1 (`gradient-map`): BT.601 luminance 256×1 RGBA8 LUT lookup
 //! - Mode 2 (`color-balance`): exact analytic shadows/midtones/highlights shifts + `preserveLuminosity`
 //! - Mode 3 (`hue-saturation`): HSL shift, mode 4 (`binarization`): BT.601 luminance threshold
-//! - Mode 5 (`posterization`): per-channel LUT lookup without blending between two entries
-//! - Mode 6 (`black-and-white`): six-color channel mix with optional tint
+//! - Mode 5 (`posterization`, curves and levels that jump): per-channel LUT lookup without blending between two entries
+//! - Mode 6 (`gradient-map` that jumps): as mode 1, but for whole 8-bit luminances
+//! - Mode 7 (`black-and-white`): six-color channel mix with optional tint
 //! - Honors all 28 `layer.meta.blend_mode`s on adjustment output.
 
 use super::blend_modes::BLEND_MODES_WGSL;
@@ -23,7 +24,7 @@ struct AdjustmentUniforms {{
     flip: vec2<f32>,
     dpr: f32,
     opacity: f32,
-    // flags = [adj_mode (0: LUT, 1: gradient-map, 2: color-balance, 3: hue-saturation, 4: binarization, 5: posterization, 6: black-and-white), mask_enabled, clip_enabled, preserve_luminosity]
+    // flags = [adj_mode (0: per-channel LUT, 1: gradient-map, 2: color-balance, 3: hue-saturation, 4: binarization, 5: per-channel LUT with hard steps, 6: gradient-map with hard steps, 7: black-and-white), mask_enabled, clip_enabled, preserve_luminosity]
     flags: vec4<u32>,
     // Color balance [-100..100] shifts packed as xyz. Mode 3 keeps its hue (turns), saturation and
     // luminosity (-1..1) in cb_shadows, mode 4 its threshold (0..255) in cb_shadows.x
@@ -274,6 +275,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
         // Same whole numbers as `binarize_pixel` in tools/filters.rs
         let lum = dot(to_8bit(unpremult), vec3<f32>(299.0, 587.0, 114.0));
         adjusted = vec3<f32>(select(0.0, 1.0, lum >= u.cb_shadows.x * 1000.0));
+    }} else if (u.flags.x == 6u) {{
+        // Same whole numbers as `CompiledAdjustment::GradientMapLut`
+        let lum = floor((dot(to_8bit(unpremult), vec3<f32>(299.0, 587.0, 114.0)) + 500.0) / 1000.0);
+        adjusted = textureLoad(lut_tex, vec2<i32>(i32(min(lum, 255.0)), 0), 0).rgb;
     }} else if (u.flags.x == 5u) {{
         let i = vec3<i32>(to_8bit(unpremult));
         adjusted = vec3<f32>(
@@ -281,7 +286,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
             textureLoad(lut_tex, vec2<i32>(i.g, 0), 0).g,
             textureLoad(lut_tex, vec2<i32>(i.b, 0), 0).b,
         );
-    }} else if (u.flags.x == 6u) {{
+    }} else if (u.flags.x == 7u) {{
         adjusted = evaluate_black_and_white(unpremult);
     }} else {{
         // Curves / Levels: per-channel LUT lookup

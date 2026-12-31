@@ -7,7 +7,7 @@ import {
   Check,
   ArrowLeftRight,
 } from '../icons';
-import { ToolType, CanvasColorMode } from '../types/editor';
+import { ToolType } from '../types/editor';
 import {
   hexToRgb,
   rgbToHex,
@@ -15,7 +15,6 @@ import {
   hsvToHex,
   hexToCmyk,
   cmykToHex,
-  enforceColorMode,
   isValidHex,
 } from '../utils/colorUtils';
 import { safeLocalStorageGetItem, safeLocalStorageSetItem } from '../utils/safeStorage';
@@ -29,7 +28,6 @@ export interface ColorSliderProps {
   onPrimaryColorChange: (color: string, commit?: boolean) => void;
   onSecondaryColorChange: (color: string, commit?: boolean) => void;
   onSwapColors?: () => void;
-  colorMode?: CanvasColorMode;
   currentTool?: ToolType;
   onSelectTool?: (tool: ToolType) => void;
   isTransparentColor?: boolean;
@@ -62,7 +60,6 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
   onPrimaryColorChange,
   onSecondaryColorChange,
   onSwapColors,
-  colorMode = 'color',
   currentTool: _currentTool = 'brush',
   onSelectTool: _onSelectTool,
   isTransparentColor: controlledTransparentColor,
@@ -171,21 +168,17 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
     setHexDraft(cleanHex.replace('#', '').toUpperCase());
   }, [activeColor]);
 
-  // Emit color updates to parent and return the final color-mode-enforced hex
+  // Emit color updates to parent and return them
   const commitHexColor = useCallback(
     (newHex: string, commitToRecent = false): string => {
-      let finalHex = newHex;
-      if (colorMode && colorMode !== 'color') {
-        finalHex = enforceColorMode(finalHex, colorMode);
-      }
       if (activeTarget === 'primary') {
-        onPrimaryColorChange(finalHex, commitToRecent);
+        onPrimaryColorChange(newHex, commitToRecent);
       } else {
-        onSecondaryColorChange(finalHex, commitToRecent);
+        onSecondaryColorChange(newHex, commitToRecent);
       }
-      return finalHex;
+      return newHex;
     },
-    [activeTarget, colorMode, onPrimaryColorChange, onSecondaryColorChange]
+    [activeTarget, onPrimaryColorChange, onSecondaryColorChange]
   );
 
   // Channel update handler (updates synchronous refs so fast pointerdown+pointerup taps never revert)
@@ -497,7 +490,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
     <div
       ref={containerRef}
       data-testid={compact ? 'color-slider-compact' : 'color-slider-panel'}
-      className={`flex flex-col select-none text-ui-primary text-xs ${
+      className={`@container flex flex-col select-none text-ui-primary text-xs ${
         compact ? 'w-full' : 'h-full justify-between'
       }`}
     >
@@ -527,16 +520,16 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
       <div
         className={
           compact
-            ? 'p-1.5 flex flex-col'
+            ? 'p-1.5 @max-[9rem]:p-1 flex flex-col'
             : isShortDock
-              ? 'p-1.5 flex-1 flex flex-col justify-between space-y-1.5 overflow-y-auto min-h-0'
-              : 'p-2 flex-1 flex flex-col justify-between space-y-2 overflow-y-auto min-h-0'
+              ? 'p-1.5 @max-[9rem]:p-1 flex-1 flex flex-col justify-between space-y-1.5 overflow-y-auto min-h-0'
+              : 'p-2 @max-[9rem]:p-1 flex-1 flex flex-col justify-between space-y-2 overflow-y-auto min-h-0'
         }
       >
-        {/* Sliders Container with Left Vertical Mode Selector Strip */}
-        <div className="flex items-stretch">
+        {/* Color models beside the sliders. In a narrow panel they lie above, and each track has a row of its own */}
+        <div className="flex @max-[9rem]:flex-col items-stretch">
           {/* Vertical Color Model Selector */}
-          <div className="flex flex-col w-[22px] shrink-0 border border-ui-default border-r-0 rounded-l-ui-sm bg-ui-input overflow-hidden">
+          <div className="flex flex-col @max-[9rem]:flex-row w-[22px] @max-[9rem]:w-full shrink-0 border border-ui-default border-r-0 @max-[9rem]:border-r @max-[9rem]:border-b-0 rounded-l-ui-sm @max-[9rem]:rounded-none bg-ui-input overflow-hidden">
             {/* RGB Mode */}
             <button
               type="button"
@@ -548,7 +541,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                   : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover'
               }`}
             >
-              <span className="-rotate-90 whitespace-nowrap text-[9px] font-ui-mono tracking-wider">
+              <span className="-rotate-90 @max-[9rem]:rotate-0 whitespace-nowrap text-[9px] @max-[9rem]:text-[8px] @max-[9rem]:tracking-normal font-ui-mono tracking-wider">
                 RGB
               </span>
             </button>
@@ -564,7 +557,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                   : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover'
               }`}
             >
-              <span className="-rotate-90 whitespace-nowrap text-[9px] font-ui-mono tracking-wider">
+              <span className="-rotate-90 @max-[9rem]:rotate-0 whitespace-nowrap text-[9px] @max-[9rem]:text-[8px] @max-[9rem]:tracking-normal font-ui-mono tracking-wider">
                 HSV
               </span>
             </button>
@@ -580,7 +573,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                   : 'text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover'
               }`}
             >
-              <span className="-rotate-90 whitespace-nowrap text-[8.5px] font-ui-mono tracking-wider">
+              <span className="-rotate-90 @max-[9rem]:rotate-0 whitespace-nowrap text-[8.5px] @max-[9rem]:text-[8px] @max-[9rem]:tracking-normal font-ui-mono tracking-wider">
                 CMYK
               </span>
             </button>
@@ -588,12 +581,12 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
 
           {/* Main Slider Box */}
           <div
-            className={`flex-1 min-w-0 bg-ui-input border border-ui-default rounded-r-ui-sm ${
+            className={`flex-1 min-w-0 bg-ui-input border border-ui-default rounded-r-ui-sm @max-[9rem]:rounded-none @max-[9rem]:px-1 ${
               compact || isShortDock ? 'px-2 py-1.5' : 'p-2.5'
             } ${spacingClass}`}
           >
             {channels.map((channel) => (
-              <div key={channel.id} className="flex items-center space-x-2">
+              <div key={channel.id} className="flex @max-[9rem]:flex-wrap items-center gap-x-2 @max-[9rem]:gap-x-1">
                 {/* Channel Label (R, G, B, H, S, V, C, M, Y, K) */}
                 <span className="w-3 text-[11px] font-medium text-ui-secondary text-center shrink-0">
                   {channel.label}
@@ -602,7 +595,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                 {/* Track + Caret Section */}
                 <div
                   data-testid={`color-slider-track-${channel.id}`}
-                  className="flex-1 flex flex-col justify-center cursor-pointer touch-none select-none"
+                  className="flex-1 @max-[9rem]:order-last @max-[9rem]:basis-full flex flex-col justify-center cursor-pointer touch-none select-none"
                   onPointerDown={(e) => handlePointerDown(channel.id, channel.min, channel.max, e)}
                   onPointerMove={(e) => handlePointerMove(channel.id, channel.min, channel.max, e)}
                   onPointerUp={(e) => handlePointerUp(channel.id, e)}
@@ -637,7 +630,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                 </div>
 
                 {/* Numeric Readout & Up/Down Steppers */}
-                <div className="flex items-center space-x-0.5 shrink-0">
+                <div className="flex items-center space-x-0.5 @max-[9rem]:ml-auto shrink-0">
                   <input
                     type="number"
                     min={channel.min}
@@ -737,7 +730,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
             {/* Hex Input & Copy Shortcut */}
             <div className="pt-0.5">
               <div className="relative flex items-center">
-                <span className="absolute left-2 text-ui-muted font-ui-mono text-[11px]">#</span>
+                <span className="absolute left-2 @max-[6rem]:left-1 text-ui-muted font-ui-mono text-[11px]">#</span>
                 <input
                   type="text"
                   data-testid="color-slider-hex-input"
@@ -748,7 +741,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                     if (isImeComposing(e)) return;
                     if (e.key === 'Enter') handleHexCommit();
                   }}
-                  className={`w-full bg-ui-input border border-ui-default focus:border-ui-focus rounded-ui-sm pl-5 pr-7 ${
+                  className={`w-full bg-ui-input border border-ui-default focus:border-ui-focus rounded-ui-sm pl-5 pr-7 @max-[6rem]:pl-3 @max-[6rem]:pr-0 @max-[6rem]:tracking-tighter ${
                     isShortDock ? 'py-0.5 text-[11px]' : 'py-1 text-xs'
                   } text-ui-primary font-ui-mono tabular-nums outline-none`}
                   maxLength={6}
@@ -758,7 +751,7 @@ export const ColorSlider: React.FC<ColorSliderProps> = ({
                   type="button"
                   onClick={copyHexToClipboard}
                   title={t('Copy Hex Code')}
-                  className="absolute right-1.5 p-1 text-ui-icon-muted hover:text-ui-primary rounded-ui-xs transition-colors cursor-pointer"
+                  className="absolute right-1.5 p-1 @max-[6rem]:hidden text-ui-icon-muted hover:text-ui-primary rounded-ui-xs transition-colors cursor-pointer"
                 >
                   {copiedHex ? (
                     <Check className="w-3 h-3 text-ui-success" />

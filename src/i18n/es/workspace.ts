@@ -629,14 +629,12 @@ export const ES_WORKSPACE: TranslationDictionary = {
   // =========================================================================
   // Canvas Viewport HUD (CanvasViewportHud.tsx)
   // =========================================================================
-  'Size {size}px': 'Tamaño {size}px',
+  'Size {size}': 'Tamaño {size}',
   'Hard {value}%': 'Dureza {value}%',
   'Quick Palette': 'Paleta rápida',
-  'Drop 3D model (.glb, .gltf, .obj, .fbx) to load':
-    'Suelta un modelo 3D (.glb, .gltf, .obj, .fbx) para cargarlo',
-  'Drop image to import as layer': 'Suelta una imagen para importarla como capa',
-  'Drop 3D model (.glb, .gltf, .obj, .fbx) or image':
-    'Suelta un modelo 3D (.glb, .gltf, .obj, .fbx) o una imagen',
+  'Drop a 3D model or a pose to load it': 'Suelta un modelo 3D o una pose para cargarlo',
+  'Drop to import': 'Suelta para importar',
+  'Drop a 3D model, a pose, or an image': 'Suelta un modelo 3D, una pose o una imagen',
 
   // =========================================================================
   // Document Lifecycle, App Close, File Dialogs, Save Manager & External Drop
@@ -790,12 +788,6 @@ export const ES_WORKSPACE: TranslationDictionary = {
   'Failed to import dropped 3D model.': 'No se pudo importar el modelo 3D arrastrado.',
   'Failed to read dropped image file.': 'No se pudo leer el archivo de imagen arrastrado.',
   'Failed to import dropped image.': 'No se pudo importar la imagen arrastrada.',
-  'Unsupported file type. Drop .glb, .gltf, .obj, .fbx 3D models or PNG, JPG, WebP, GIF, BMP, SVG images.':
-    'Tipo de archivo no compatible. Suelta modelos 3D .glb, .gltf, .obj o .fbx, o imágenes PNG, JPG, WebP, GIF, BMP o SVG.',
-  'Unsupported file type. Drop a .glb, .gltf, .obj, or .fbx 3D model.':
-    'Tipo de archivo no compatible. Suelta un modelo 3D .glb, .gltf, .obj o .fbx.',
-  'Unsupported file type. Drop PNG, JPG, WebP, GIF, BMP, or SVG images.':
-    'Tipo de archivo no compatible. Suelta imágenes PNG, JPG, WebP, GIF, BMP o SVG.',
 
   // Contextual homonym disambiguations
   'dpiPreset::Screen': 'Para pantalla',

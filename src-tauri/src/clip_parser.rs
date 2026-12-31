@@ -1087,24 +1087,48 @@ fn csp_color_label(row: &SqlRow) -> Option<LayerColorLabel> {
     })
 }
 
-/// Tone effect of a layer: section `EffectTone` of `LayerEffectInfo`, big endian. After the name:
-/// u32 on, f64 resolution of the frequency, u32 dot shape, u32 density source (2 = fixed),
-/// u32 fixed density in percent, f64 lines per inch, 8 unknown bytes, u32 angle in degrees.
-/// Source: crates/csp-format/src/tone.rs in github.com/nanikasheila/CLIP_STUDIO_PAINT_Format.
-fn parse_csp_layer_tone(row: &SqlRow, dpi: u32) -> Option<LayerTone> {
-    // Switching the effect off keeps its settings in the file
+/// The data after the name of a section of `LayerEffectInfo`, `None` if the layer has no effects.
+fn csp_layer_effect<'a>(row: &'a SqlRow, name: &str) -> Option<&'a [u8]> {
+    // Switching the effects off keeps their settings in the file
     if get_i64(row, &["LayerEffectAttached"], 0) != 1 {
         return None;
     }
     let info = get_bytes(row, &["LayerEffectInfo"])?;
     // Sections start with u32 length and UTF-16 characters of their name
-    let section = |name: &str| {
-        let mut head = (name.len() as u32).to_be_bytes().to_vec();
-        head.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
-        let at = info.windows(head.len()).position(|w| w == head)?;
-        info.get(at + head.len()..)
-    };
-    let tone = section("EffectTone")?.get(..44)?;
+    let mut head = (name.len() as u32).to_be_bytes().to_vec();
+    head.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
+    let at = info.windows(head.len()).position(|w| w == head)?;
+    info.get(at + head.len()..)
+}
+
+/// Widest stroke of the app's panels, in pixels.
+const MAX_BORDER_WIDTH: f64 = 100.0;
+
+/// Border effect of a layer as `styles`: section `EffectEdge`, big endian. After the name:
+/// u32 on, f64 width in pixels, u32 red, green and blue over the full range.
+fn parse_csp_layer_border(row: &SqlRow) -> Option<serde_json::Value> {
+    let edge = csp_layer_effect(row, "EffectEdge")?.get(..24)?;
+    let width = read_u64_be(edge, 4).map(f64::from_bits)?;
+    if read_u32_be(edge, 0)? == 0 || !width.is_finite() || width <= 0.0 {
+        return None;
+    }
+    let channel = |off| read_u32_be(edge, off).map(|v| normalize_color_channel_u64(v.into()));
+    Some(serde_json::json!({ "stroke": {
+        "enabled": true,
+        // The panel shows tenths of a pixel
+        "size": (width.min(MAX_BORDER_WIDTH) * 10.0).round().max(1.0) / 10.0,
+        "color": rgb_to_hex(channel(12)?, channel(16)?, channel(20)?),
+        "position": "outside",
+        "opacity": 1.0,
+    }}))
+}
+
+/// Tone effect of a layer: section `EffectTone` of `LayerEffectInfo`, big endian. After the name:
+/// u32 on, f64 resolution of the frequency, u32 dot shape, u32 density source (2 = fixed),
+/// u32 fixed density in percent, f64 lines per inch, 8 unknown bytes, u32 angle in degrees.
+/// Source: crates/csp-format/src/tone.rs in github.com/nanikasheila/CLIP_STUDIO_PAINT_Format.
+fn parse_csp_layer_tone(row: &SqlRow, dpi: u32) -> Option<LayerTone> {
+    let tone = csp_layer_effect(row, "EffectTone")?.get(..44)?;
     let f64_at = |off: usize| read_u64_be(tone, off).map(f64::from_bits);
     if read_u32_be(tone, 0)? == 0 {
         return None;
@@ -1139,7 +1163,7 @@ fn parse_csp_layer_tone(row: &SqlRow, dpi: u32) -> Option<LayerTone> {
             && (!matches!(get_opt_i64(row, &["LayerColorTypeIndex"]), Some(1 | 2))
                 || get_i64(row, &["LayerColorTypeWhiteChecked"], 1) != 0),
         // After the name: u32 size of the section, u32 on
-        reflect_opacity: section("EffectApplyOpacity")
+        reflect_opacity: csp_layer_effect(row, "EffectApplyOpacity")
             .and_then(|s| read_u32_be(s, 4))
             .is_none_or(|on| on != 0),
     })
@@ -1163,6 +1187,10 @@ fn is_csp_fill_or_paper_layer(
 /// Tone curves, colour balance and the like. They hold settings and a white bitmap, but no art.
 fn is_csp_correction_layer(layer_row: &SqlRow) -> bool {
     get_bytes(layer_row, &["FilterLayerInfo"]).is_some_and(|info| !info.is_empty())
+}
+
+fn correction_settings(layer_row: &SqlRow) -> Option<serde_json::Value> {
+    crate::clip_correction::parse_correction(get_bytes(layer_row, &["FilterLayerInfo"])?)
 }
 
 fn is_csp_layer_visible(layer_row: &SqlRow) -> bool {
@@ -2388,8 +2416,8 @@ pub fn parse_clip_assembled(bytes: &[u8]) -> Result<crate::doc_wire::ParsedDocum
     parse_clip_with_skipped(bytes).map(|(document, _)| document)
 }
 
-/// The document and the number of visible correction layers that were left out: the app has no
-/// equivalent for them.
+/// The document and the number of visible correction layers that were left out or change less than
+/// in Clip Studio, because their settings or their place have no equivalent in the app.
 pub fn parse_clip_with_skipped(
     bytes: &[u8],
 ) -> Result<(crate::doc_wire::ParsedDocumentAssembled, usize), String> {
@@ -2720,9 +2748,13 @@ pub fn parse_clip_with_skipped(
         text: Option<CspText>,
         /// Further texts of the layer, with CSP's rendering of them.
         more_texts: Vec<(CspText, Option<OffscreenRecord>)>,
+        styles: Option<serde_json::Value>,
         balloon: Option<&'a Balloon>,
         /// Balloons move with the layer only. Frame panels also move with its mask.
         balloon_origin: (f64, f64),
+        correction: Option<serde_json::Value>,
+        /// The mask of a pass-through folder is on, but hides nothing.
+        idle_mask: bool,
     }
 
     let resolve_render_offscreen = |row: &SqlRow, main_id: i64| -> Option<OffscreenRecord> {
@@ -2779,6 +2811,137 @@ pub fn parse_clip_with_skipped(
     let mut plans: Vec<LayerPlan<'_>> = Vec::new();
     let mut seq: usize = 0;
 
+    /// Correction layers that Clip Studio lets act on more than the app does: the app draws a
+    /// pass-through folder on its own if it has a mask, an opacity or clipped layers, or is a frame
+    /// inside another frame. First the ones with nothing left to act on, also clipped ones without
+    /// a layer to clip to, then the number of those that miss the art below the folder.
+    fn limited_corrections(plans: &[LayerPlan<'_>]) -> (HashSet<String>, usize) {
+        let by_id: HashMap<&str, usize> =
+            plans.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+        let parent_of = |i: usize| plans[i].parent_id.as_deref().and_then(|id| by_id.get(id)).copied();
+        let is_drawn = |i: usize| plans[i].visible && plans[i].opacity > 0.001;
+        // Like the app, from the lowest layer up: a clipped layer needs a base with something on it,
+        // and the lowest one of a folder is a base even if it is clipped. A folder is art only if it
+        // holds some.
+        let (mut bases, mut last_art) = (HashMap::new(), HashMap::new());
+        let (mut is_clipped, mut is_shown) = (vec![false; plans.len()], vec![false; plans.len()]);
+        let mut is_base = vec![false; plans.len()];
+        let mut no_effect = HashSet::new();
+        for (i, p) in plans.iter().enumerate().rev() {
+            let parent = p.parent_id.as_deref();
+            let base = bases.get(&parent).copied().filter(|_| p.clipped);
+            // A clipped correction has nothing to act on there, and as a base it could hide art
+            if base.is_none() && p.clipped && p.correction.is_some() {
+                no_effect.insert(p.id.clone());
+                continue;
+            }
+            is_clipped[i] = base.is_some();
+            is_shown[i] = is_drawn(i) && base.is_none_or(|b: usize| is_base[b]);
+            let has_art = !p.is_folder || p.native_frames || p.text.is_some() || last_art.contains_key(&Some(p.id.as_str()));
+            is_base[i] = is_shown[i] && has_art;
+            if base.is_none() {
+                bases.insert(parent, i);
+            }
+            if is_base[i] && p.correction.is_none() {
+                last_art.entry(parent).or_insert(i);
+            }
+        }
+        let mut in_frame = HashSet::new();
+        let mut clipped_run = HashMap::new();
+        let mut isolated = HashSet::new();
+        for (i, p) in plans.iter().enumerate() {
+            let parent = p.parent_id.as_deref();
+            let has_clipped = clipped_run.entry(parent).or_insert(false);
+            let has_mask = p.mask_enabled && (p.mask_offscreen.is_some() || p.vector_mask);
+            let nested = parent.is_some_and(|id| in_frame.contains(id));
+            if is_clipped[i] || *has_clipped || has_mask || p.opacity < 1.0 || (nested && p.native_frames) {
+                isolated.insert(i);
+            }
+            // Only a frame that clips isolates the frames in it, and only through open folders
+            let is_open = p.is_folder && p.blend_mode == "pass-through" && !isolated.contains(&i);
+            if (p.native_frames && p.mask_enabled) || (nested && is_open) {
+                in_frame.insert(p.id.as_str());
+            }
+            *has_clipped = p.clipped && (*has_clipped || is_drawn(i));
+        }
+        // Whether there is art to act on in the app, and more in Clip Studio
+        let reach = |start: usize| {
+            let (mut in_app, mut beyond, mut left_folder) = (false, false, false);
+            let mut i = start;
+            loop {
+                if !is_shown[i] {
+                    return (true, false);
+                }
+                let has_art = last_art.get(&plans[i].parent_id.as_deref()).is_some_and(|&art| art > i);
+                if left_folder { beyond |= has_art } else { in_app |= has_art }
+                match parent_of(i).filter(|&p| plans[p].is_folder && plans[p].blend_mode == "pass-through") {
+                    Some(p) => {
+                        left_folder |= isolated.contains(&p);
+                        i = p;
+                    }
+                    None => return (in_app || !left_folder, beyond),
+                }
+            }
+        };
+        let mut partial = 0;
+        for (i, p) in plans.iter().enumerate().filter(|&(i, p)| p.correction.is_some() && is_drawn(i)) {
+            let (acts, misses_art) = if p.clipped { (is_clipped[i], false) } else { reach(i) };
+            if !acts {
+                no_effect.insert(p.id.clone());
+            } else if misses_art {
+                partial += 1;
+            }
+        }
+        (no_effect, partial)
+    }
+
+    /// The app draws a folder with a mask on its own, also if the mask hides nothing. Such masks are
+    /// switched off around correction layers, which could not reach the layers below the folder.
+    fn open_idle_masks(plans: &mut [LayerPlan<'_>]) {
+        let by_id: HashMap<String, usize> =
+            plans.iter().enumerate().map(|(i, p)| (p.id.clone(), i)).collect();
+        for i in 0..plans.len() {
+            if plans[i].correction.is_none() {
+                continue;
+            }
+            let mut at = i;
+            while let Some(&folder) = plans[at].parent_id.as_ref().and_then(|id| by_id.get(id)) {
+                if plans[folder].blend_mode != "pass-through" {
+                    break;
+                }
+                plans[folder].mask_enabled &= !plans[folder].idle_mask;
+                at = folder;
+            }
+        }
+    }
+
+    /// The correction layers of a clipped `run`, also those that act through pass-through folders,
+    /// and whether they are shown. `run` and the result go from the last plan to the first.
+    fn corrections_of(plans: &[LayerPlan<'_>], run: &[usize]) -> Vec<(usize, bool)> {
+        let mut found = Vec::new();
+        let mut end = plans.len();
+        for &start in run {
+            let mut folders = HashMap::new();
+            let mut inside = Vec::new();
+            for (i, p) in plans[..end].iter().enumerate().skip(start) {
+                let parent = p.parent_id.as_deref().and_then(|id| folders.get(id));
+                let Some(shown) = (if i == start { Some(&true) } else { parent }) else { continue };
+                let shown = *shown && p.visible;
+                if p.correction.is_some() {
+                    // One clipped to art inside the folder stays with that art
+                    if i == start || !p.clipped {
+                        inside.push((i, shown));
+                    }
+                } else if p.is_folder && p.blend_mode == "pass-through" {
+                    folders.insert(p.id.as_str(), shown);
+                }
+            }
+            found.extend(inside.into_iter().rev());
+            end = start;
+        }
+        found
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_plan<'a>(
         row: &'a SqlRow,
@@ -2801,18 +2964,20 @@ pub fn parse_clip_with_skipped(
         if depth > MAX_FOLDER_DEPTH || plans.len() >= MAX_LAYERS {
             return;
         }
+        let mut released = Vec::new();
         if is_csp_correction_layer(row) {
             // Layers clipped to it must not end up clipped to the layer below it. They are hidden
             // together with it.
             if get_i64(row, &["LayerClip"], 0) == 0 {
-                let siblings = plans.iter_mut().rev().filter(|p| p.parent_id == parent_id);
+                let siblings =
+                    plans.iter_mut().enumerate().rev().filter(|(_, p)| p.parent_id == parent_id);
                 // The border of a frame folder is never clipped and comes right after its folder
-                for p in siblings.take_while(|p| p.clipped || p.is_frame_border_overlay) {
+                for (i, p) in siblings.take_while(|(_, p)| p.clipped || p.is_frame_border_overlay) {
                     p.clipped = false;
                     p.visible &= is_csp_layer_visible(row);
+                    released.push(i);
                 }
             }
-            return;
         }
         let main_id = get_i64(row, &["MainId"], (*seq + 1) as i64);
         let name = get_str(row, &["LayerName"], &format!("Layer {}", main_id));
@@ -2922,6 +3087,38 @@ pub fn parse_clip_with_skipped(
             }
         };
         let mask_linked = layer_select.map_or(true, |v| (v & 256) != 0);
+        // Correction layers clipped to this one change the area inside its mask only. Art stays as it
+        // is. Two masks cannot be combined, and the result on a half transparent layer or one with a
+        // blend mode is not known, so such layers are left out.
+        let hides = |enabled: bool, mask: &Option<OffscreenRecord>| {
+            enabled
+                && mask.as_ref().is_some_and(|off| {
+                    let attribute = parse_offscreen_attribute(off.attribute.as_deref(), 1, 1);
+                    offscreen_mask_default(&attribute) != 255
+                        || block_data_has_pixels(exta_chunks, &off.block_data_id)
+                })
+        };
+        let masked = hides(mask_enabled, &mask_offscreen);
+        let is_open_folder = is_folder && blend_mode == "pass-through" && mask_offscreen.is_some();
+        let idle_mask = is_open_folder && mask_enabled && !masked;
+        let is_mixed = blend_mode != "normal" || (opacity > 0.0 && opacity < 1.0);
+        for (i, shown) in corrections_of(plans, &released) {
+            let p = &mut plans[i];
+            let own_mask = hides(p.mask_enabled, &p.mask_offscreen);
+            if shown && (is_mixed || (masked && own_mask)) {
+                plans.remove(i);
+            } else if masked && !own_mask {
+                p.mask_enabled = true;
+                p.mask_offscreen = mask_offscreen.clone();
+                (p.mask_offset_x, p.mask_offset_y) = (mask_offset_x, mask_offset_y);
+                p.mask_linked = mask_linked;
+            }
+        }
+        let correction = correction_settings(row);
+        // It cannot hold layers
+        if is_csp_correction_layer(row) && (correction.is_none() || is_folder) {
+            return;
+        }
         let frame_panels = if comic_frame_mm > 0 {
             frame_vectors.get(&main_id).map(Vec::as_slice)
         } else {
@@ -2955,6 +3152,15 @@ pub fn parse_clip_with_skipped(
         // Native frame folders draw their own borders.
         if is_folder && !native_frames {
             if comic_frame_offscreen.is_some() || (frame_panels.is_some() && !has_mask_raster) {
+                // Correction layers clipped to the folder would change the border only
+                let siblings = plans.iter().enumerate().rev().filter(|(_, p)| p.parent_id == parent_id);
+                let run: Vec<_> = siblings.take_while(|(_, p)| p.clipped).map(|(i, _)| i).collect();
+                for (i, shown) in corrections_of(plans, &run) {
+                    // A clipped folder can be hidden while the layer below the run is not
+                    if shown && (visible || clipped) {
+                        plans.remove(i);
+                    }
+                }
                 *seq += 1;
                 plans.push(LayerPlan {
                     id: format!("csp-frame-border-{}-{}", main_id, *seq),
@@ -2990,8 +3196,11 @@ pub fn parse_clip_with_skipped(
                     vector_mask: false,
                     text: None,
                     more_texts: Vec::new(),
+                    styles: None,
                     balloon: None,
                     balloon_origin: (0.0, 0.0),
+                    correction: None,
+                    idle_mask: false,
                 });
             }
         }
@@ -3034,8 +3243,11 @@ pub fn parse_clip_with_skipped(
             vector_mask,
             text,
             more_texts,
+            styles: parse_csp_layer_border(row),
             balloon,
             balloon_origin: (base_ox, base_oy),
+            correction,
+            idle_mask,
         };
         plans.push(plan);
 
@@ -3150,6 +3362,10 @@ pub fn parse_clip_with_skipped(
         }
     }
 
+    open_idle_masks(&mut plans);
+    let (no_effect, partial_corrections) = limited_corrections(&plans);
+    plans.retain(|p| !no_effect.contains(&p.id));
+
     // A damaged file could ask for far more balloon paint or memory than the canvas needs.
     // Balloons that are unreadable or beyond the limits are left out: a text stays a plain text layer.
     static NO_BALLOON: Balloon = Balloon { shapes: Vec::new(), centers: Vec::new() };
@@ -3174,6 +3390,20 @@ pub fn parse_clip_with_skipped(
         }
     }
 
+    let mut rulers = crate::clip_rulers::ImportedRulers::default();
+    let ruler_tables = crate::clip_rulers::RulerTables::read(&conn, &tables);
+    for p in plans.iter().filter(|p| !p.is_frame_border_overlay) {
+        let image_origin = (p.offset_x, p.offset_y);
+        ruler_tables.add_layer(p.row, &p.id, p.balloon_origin, image_origin, &mut rulers);
+    }
+
+    let is_visible_correction = |row: &SqlRow| is_csp_correction_layer(row) && is_csp_layer_visible(row);
+    let skipped_correction_layers = layer_rows
+        .iter()
+        .filter(|row| is_visible_correction(row))
+        .count()
+        .saturating_sub(plans.iter().filter(|p| is_visible_correction(p.row)).count())
+        + partial_corrections;
     // A text with a balloon or with more texts becomes a folder with a layer for each
     let mut more_texts_left = MAX_LAYERS.saturating_sub(plans.len());
     let plans: Vec<LayerPlan<'_>> = plans
@@ -3198,6 +3428,7 @@ pub fn parse_clip_with_skipped(
                     clipped: false,
                     mask_offscreen: None,
                     is_reference: false,
+                    styles: None,
                     is_bottom_most_root: false,
                     ..plan.clone()
                 };
@@ -3357,9 +3588,45 @@ pub fn parse_clip_with_skipped(
                     tiles: Vec::new(),
                     mask,
                     text_data: None,
+                    adjustment_data: None,
                     tone: None,
                     color_label: csp_color_label(plan.row),
                     is_reference: plan.is_reference,
+                    styles: plan.styles,
+                };
+            }
+
+            // A correction layer has a white bitmap, but no art
+            if let Some(settings) = plan.correction {
+                return AssembledLayer {
+                    id: plan.id,
+                    name: plan.name,
+                    layer_type: "adjustment".to_string(),
+                    visible: plan.visible,
+                    opacity: plan.opacity,
+                    blend_mode: plan.blend_mode,
+                    locked: plan.locked,
+                    alpha_locked: false,
+                    clipped: plan.clipped,
+                    collapsed: false,
+                    parent_id: plan.parent_id,
+                    solid_fill_hex: None,
+                    expression_color: None,
+                    mono_express_black: None,
+                    mono_express_white: None,
+                    layer_color_enabled: None,
+                    layer_color: None,
+                    layer_sub_color: None,
+                    tiles: Vec::new(),
+                    mask,
+                    comic_frames: None,
+                    text_data: None,
+                    tone: None,
+                    color_label: csp_color_label(plan.row),
+                    // A fill would take the layer without lines for the whole reference
+                    is_reference: false,
+                    adjustment_data: Some(settings),
+                    styles: None,
                 };
             }
 
@@ -3550,7 +3817,9 @@ pub fn parse_clip_with_skipped(
                 tone: parse_csp_layer_tone(plan.row, dpi).filter(|_| !plan.is_frame_border_overlay),
                 color_label: csp_color_label(plan.row),
                 is_reference: plan.is_reference,
+                adjustment_data: None,
                 text_data: plan.text.as_ref().map(|t| csp_text_to_text_data(t, dpi)),
+                styles: plan.styles,
                 id: plan.id,
                 name: plan.name,
                 visible: plan.visible,
@@ -3575,10 +3844,6 @@ pub fn parse_clip_with_skipped(
         })
         .collect();
 
-    let skipped_correction_layers = layer_rows
-        .iter()
-        .filter(|row| is_csp_correction_layer(row) && is_csp_layer_visible(row))
-        .count();
     let document = crate::doc_wire::ParsedDocumentAssembled {
         width,
         height,
@@ -3586,6 +3851,7 @@ pub fn parse_clip_with_skipped(
         color_mode: "color".to_string(),
         preview,
         layers: assembled,
+        rulers,
     };
     Ok((document, skipped_correction_layers))
 }
@@ -5050,6 +5316,7 @@ impl SutVariantIndex {
 struct SelectedSutNodesAndVariants {
     node_name: Option<String>,
     node_uuid: Option<String>,
+    category: Option<&'static str>,
     variant_id: Option<i64>,
     dual_variant_id: Option<i64>,
     node_init_variant_id: Option<i64>,
@@ -5206,9 +5473,12 @@ fn select_sut_nodes_and_variants(
         .as_ref()
         .and_then(|v| get_opt_i64(v, &["VariantID", "_PW_ID"]));
 
+    let category = chosen_node.and_then(sut_brush_category);
+
     SelectedSutNodesAndVariants {
         node_name,
         node_uuid,
+        category,
         variant_id,
         dual_variant_id,
         node_init_variant_id,
@@ -5288,6 +5558,8 @@ pub struct SutExtractMeta {
     pub node_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_uuid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<&'static str>,
     pub variant_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_init_variant_id: Option<i64>,
@@ -5439,6 +5711,7 @@ pub fn extract_sut_sqlite_binary(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let meta = SutExtractMeta {
         node_name: selected.node_name,
         node_uuid: selected.node_uuid,
+        category: selected.category,
         variant_id: selected.variant_id,
         node_init_variant_id: selected.node_init_variant_id,
         variant_scalars,
@@ -5471,6 +5744,8 @@ pub struct SutGroupBrushMeta {
     pub node_init_variant_id: Option<i64>,
     /// False for fill, selection, text and other tools that the app leaves out.
     pub is_brush: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<&'static str>,
     pub variant_scalars: HashMap<String, serde_json::Value>,
     pub variant_blobs: HashMap<String, SutVariantBlobRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -5592,6 +5867,11 @@ pub(crate) fn is_brush_node(node: &SqlRow) -> bool {
     get_case_insensitive_opt_i64(node, &["nodeoutputop"]).is_none_or(|op| (10..=14).contains(&op))
 }
 
+/// Clip Studio stores what a sub tool does as the input process of its node; 12 is an eraser.
+fn sut_brush_category(node: &SqlRow) -> Option<&'static str> {
+    (get_case_insensitive_opt_i64(node, &["nodeinputop"]) == Some(12)).then_some("eraser")
+}
+
 /// The variant of the dual brush of `all_variants[primary_idx]`.
 fn dual_variant_idx(
     all_variants: &[SqlRow],
@@ -5627,6 +5907,7 @@ pub(crate) fn write_sutg_wire(
         };
         brushes.push(SutGroupBrushMeta {
             is_brush: is_brush_node(node),
+            category: sut_brush_category(node),
             node_name: sut_node_name(node),
             node_uuid: format_node_uuid(node),
             variant_id: get_case_insensitive_opt_i64(node, NODE_VARIANT_ID_COLUMNS),
@@ -6988,6 +7269,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn build_synthetic_clip_fixture() -> Vec<u8> {
+        clip_from_sql("")
+    }
+
+    /// The fixture after the SQL ran in its database.
+    pub(crate) fn clip_from_sql(sql: &str) -> Vec<u8> {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "
@@ -7012,6 +7298,7 @@ pub(crate) mod tests {
             ",
         )
         .unwrap();
+        conn.execute_batch(sql).unwrap();
 
         let sqlite_bytes = conn.serialize(DatabaseName::Main).unwrap().to_vec();
 
@@ -8099,6 +8386,87 @@ pub(crate) mod tests {
         }
     }
 
+    /// `LayerEffectInfo` with the border section alone.
+    fn build_border_effect(on: u32, width: f64, rgb: [u32; 3]) -> Vec<u8> {
+        let mut info = vec![0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 10];
+        info.extend("EffectEdge".encode_utf16().flat_map(u16::to_be_bytes));
+        info.extend(on.to_be_bytes());
+        info.extend(width.to_be_bytes());
+        info.extend(rgb.map(u32::to_be_bytes).concat());
+        info
+    }
+
+    fn stroke(size: f64, color: &str) -> Option<serde_json::Value> {
+        Some(serde_json::json!({ "stroke": {
+            "enabled": true, "size": size, "color": color, "position": "outside", "opacity": 1.0,
+        }}))
+    }
+
+    #[test]
+    fn test_layer_borders_are_imported() {
+        let border_of = |attached: i64, info: Vec<u8>| {
+            parse_csp_layer_border(&SqlRow::from([
+                ("LayerEffectAttached".to_string(), Value::Integer(attached)),
+                ("LayerEffectInfo".to_string(), Value::Blob(info)),
+            ]))
+        };
+        let white = build_border_effect(1, 11.811023, [u32::MAX; 3]);
+        assert_eq!(border_of(1, white.clone()), stroke(11.8, "#ffffff"));
+        let color = build_border_effect(1, 3.0, [0xff00_0000, 0x8080_8080, 0]);
+        assert_eq!(border_of(1, color), stroke(3.0, "#ff8000"));
+        // Kept in the limits of the panels
+        assert_eq!(border_of(1, build_border_effect(1, 1e9, [0; 3])), stroke(100.0, "#000000"));
+        assert_eq!(border_of(1, build_border_effect(1, 0.01, [0; 3])), stroke(0.1, "#000000"));
+        // Switched off for the layer or in the section
+        assert_eq!(border_of(0, white.clone()), None);
+        assert_eq!(border_of(1, build_border_effect(0, 5.0, [0; 3])), None);
+        assert_eq!(border_of(1, build_tone_effect(1, 600.0, 1, 0, 85.0, 45)), None);
+        for width in [0.0, -4.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(border_of(1, build_border_effect(1, width, [0; 3])), None, "{width}");
+        }
+        for len in 0..white.len() {
+            assert_eq!(border_of(1, white[..len].to_vec()), None, "{len} bytes");
+        }
+        assert_eq!(parse_csp_layer_border(&SqlRow::new()), None);
+    }
+
+    #[test]
+    fn test_borders_reach_layers_folders_and_the_ink_file() {
+        let info: String =
+            build_border_effect(1, 6.0, [u32::MAX, 0, 0]).iter().map(|b| format!("{b:02x}")).collect();
+        let parsed = parse_balloon_document(
+            &format!(
+                "INSERT INTO Layer VALUES (4, 'Group', 1, 5, 6, 0, 1, 0, 0, NULL, 256, 0, NULL, NULL);
+                 INSERT INTO Layer VALUES (5, 'Art', 0, 0, 0, 1, 1, 0, 0, NULL, 256, 0, NULL, NULL);
+                 INSERT INTO Layer VALUES (6, 'Plain', 0, 0, 0, 1, 1, 0, 0, NULL, 256, 0, NULL, NULL);
+                 ALTER TABLE Layer ADD COLUMN LayerEffectAttached INTEGER;
+                 ALTER TABLE Layer ADD COLUMN LayerEffectInfo BLOB;
+                 UPDATE Layer SET LayerEffectAttached = 1, LayerEffectInfo = X'{info}' WHERE MainId IN (3, 4, 5);"
+            ),
+            &build_test_balloon(100),
+        );
+        let (doc, _) = crate::native_docs::hydrate_assembled_document(parsed, "d", "d", 1);
+        let bytes = ink_engine::io::serialize_ink_document(&doc, 1, None).unwrap().bytes;
+        let saved = ink_engine::io::parse_ink_document(&bytes, "d", "d", 1).unwrap();
+        for doc in [&doc, &saved] {
+            let borders: Vec<_> = doc
+                .layers
+                .iter()
+                .map(|l| (l.meta.name.as_str(), l.meta.styles.clone() == stroke(6.0, "#ff0000")))
+                .collect();
+            // One border goes around a balloon and its text
+            assert_eq!(borders, [
+                ("Plain", false),
+                ("Group", true),
+                ("Art", true),
+                ("Speech", true),
+                ("Speech (Text)", false),
+                ("Speech (Balloon)", false),
+            ]);
+            assert!(doc.layers.iter().all(|l| l.meta.styles.is_none() || l.meta.styles == stroke(6.0, "#ff0000")));
+        }
+    }
+
     #[test]
     fn test_palette_colors_become_the_nearest_label() {
         let label_of = |on: i64, rgb: [i64; 3]| {
@@ -8499,6 +8867,269 @@ pub(crate) mod tests {
         let (clipped, hidden) = layers_after(1, 0);
         assert_eq!(clipped, ["Glow", "Folder", "Shadow"]);
         assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn test_correction_layers_clipped_to_a_masked_one_take_its_mask() {
+        let vectors = build_frame_vector_object(&[(1.0, 1.0), (9.0, 1.0), (9.0, 9.0)], 1.0);
+        let mask = build_block_payload(&[255u8; TILE_PIXELS]);
+        // A color inversion, then settings of an unknown kind: the clipped layers are treated alike
+        for (kind, curve) in [("0000000600000000", 1), ("000000FF00000000", 0)] {
+            // From bottom to top: Frame, Curve (masked), then clipped to it Glow, Hue, Own mask
+            let sql = format!(
+                "UPDATE Layer SET LayerNextIndex = 4 WHERE MainId = 3;
+                INSERT INTO Layer (MainId, LayerName, LayerFolder, LayerFirstChildIndex, LayerNextIndex,
+                    LayerType, LayerVisibility, FilterLayerInfo, LayerClip, LayerLayerMaskMipmap) VALUES
+                    (4, 'Curve', 0, 0, 5, 4098, 3, x'{kind}', 0, 20),
+                    (5, 'Glow', 0, 0, 6, 1, 1, NULL, 1, 0),
+                    (6, 'Hue', 0, 0, 7, 4098, 1, x'0000000600000000', 1, 0),
+                    (7, 'Own mask', 0, 0, 0, 4098, 3, x'0000000600000000', 1, 20);"
+            );
+            let layers = |mask_blocks, mask_default| {
+                let spec = FrameClip { sql: &sql, mask_blocks, mask_default, ..FrameClip::new(&vectors) };
+                let (doc, skipped) = parse_clip_with_skipped(&build_clip(spec)).expect("parse failed");
+                let at = doc.layers.iter().position(|l| l.name.starts_with("Frame")).unwrap();
+                let masked = |l: &AssembledLayer| l.mask.as_ref().is_some_and(|m| m.enabled);
+                let layers = doc.layers[..at].iter().map(|l| {
+                    assert!(!l.clipped);
+                    (l.name.clone(), masked(l))
+                });
+                (layers.collect::<Vec<_>>(), skipped)
+            };
+            let named = |list: &[(&str, bool)]| -> Vec<(String, bool)> {
+                list.iter().map(|(name, masked)| (name.to_string(), *masked)).collect()
+            };
+            // Art stays without the mask, a second mask cannot be added
+            let (found, skipped) = layers(Some(&mask), false);
+            assert_eq!(found, named(&[("Hue", true), ("Glow", false), ("Curve", true)][..2 + curve]));
+            assert_eq!(skipped, 2 - curve);
+            // Masks that hide nothing do not matter
+            let (found, skipped) = layers(None, true);
+            let all = [("Own mask", true), ("Hue", false), ("Glow", false), ("Curve", true)];
+            assert_eq!(found, named(&all[..3 + curve]));
+            assert_eq!(skipped, 1 - curve);
+        }
+    }
+
+    #[test]
+    fn test_clipped_correction_layers_never_reach_further_than_their_base() {
+        let vectors = build_frame_vector_object(&[(1.0, 1.0), (9.0, 1.0), (9.0, 9.0)], 1.0);
+        let mask = build_block_payload(&[255u8; TILE_PIXELS]);
+        let mut planes = vec![0u8; TILE_PIXELS * 5];
+        planes[20 * TILE_SIZE + 20] = 255;
+        let border = build_block_payload(&planes);
+        let clip_sql = |rows: &str| {
+            format!(
+                "ALTER TABLE Layer ADD COLUMN LayerOpacity INTEGER DEFAULT 256;
+                ALTER TABLE Layer ADD COLUMN LayerComposite INTEGER DEFAULT 0;
+                UPDATE Layer SET LayerNextIndex = 4 WHERE MainId = 3;
+                INSERT INTO Layer (MainId, LayerName, LayerFolder, LayerFirstChildIndex, LayerNextIndex,
+                    LayerType, LayerVisibility, FilterLayerInfo, LayerClip, LayerLayerMaskMipmap,
+                    LayerOpacity, LayerComposite) VALUES {rows};"
+            )
+        };
+        // Found layers from top to bottom with (visible, masked), and the number of left out ones
+        let layers = |rows: &str, border_blocks| {
+            let sql = clip_sql(rows);
+            let spec = FrameClip { sql: &sql, mask_blocks: Some(&mask), border_blocks, ..FrameClip::new(&vectors) };
+            let (doc, skipped) = parse_clip_with_skipped(&build_clip(spec)).expect("parse failed");
+            let at = doc.layers.iter().position(|l| l.name.starts_with("Frame")).unwrap();
+            let masked = |l: &AssembledLayer| l.mask.as_ref().is_some_and(|m| m.enabled);
+            let found = doc.layers[..at].iter().map(|l| (l.name.clone(), l.visible, masked(l)));
+            (found.collect::<Vec<_>>(), skipped)
+        };
+        let named = |list: &[(&str, bool, bool)]| -> Vec<(String, bool, bool)> {
+            list.iter().map(|(name, visible, masked)| (name.to_string(), *visible, *masked)).collect()
+        };
+        const INVERT: &str = "x'0000000600000000'";
+        // On a masked layer: a hidden layer, and one in a pass-through folder, get the mask
+        let on_base = |visibility, opacity| {
+            format!(
+                "(4, 'Base', 0, 0, 5, 4098, {visibility}, {INVERT}, 0, 20, {opacity}, 0),
+                (5, 'Off', 0, 0, 6, 4098, 0, {INVERT}, 1, 0, 256, 0),
+                (6, 'Through', 1, 7, 8, 0, 1, NULL, 1, 0, 256, 30),
+                (7, 'Inner', 0, 0, 0, 4098, 1, {INVERT}, 0, 0, 256, 0),
+                (8, 'On', 0, 0, 0, 4098, 1, {INVERT}, 1, 0, 256, 0)"
+            )
+        };
+        let all = |shown| {
+            named(&[
+                ("On", shown, true),
+                ("Through", shown, false),
+                ("Inner", true, true),
+                ("Off", false, true),
+                ("Base", shown, true),
+            ])
+        };
+        assert_eq!(layers(&on_base(3, 256), None), (all(true), 0));
+        assert_eq!(layers(&on_base(2, 256), None), (all(false), 0));
+        // One on art inside the folder stays with that art
+        let inside = on_base(3, 128).replace(
+            "(7, 'Inner', 0, 0, 0, 4098, 1, x'0000000600000000', 0,",
+            "(9, 'Paint', 0, 0, 7, 1, 1, NULL, 0, 0, 256, 0), (7, 'Inner', 0, 0, 0, 4098, 1, x'0000000600000000', 1,",
+        );
+        let (found, skipped) = layers(&inside.replace("1, 7, 8, 0, 1", "1, 9, 8, 0, 1"), None);
+        assert!(found.contains(&("Inner".to_string(), true, false)));
+        assert_eq!(skipped, 1);
+        // On a half transparent one the visible layers are left out
+        let rest = named(&[("Through", true, false), ("Off", false, true), ("Base", true, true)]);
+        assert_eq!(layers(&on_base(3, 128), None), (rest.clone(), 2));
+        // The same on one with a blend mode
+        let multiplied = on_base(3, 256).replacen("0, 20, 256, 0)", "0, 20, 256, 2)", 1);
+        assert_eq!(layers(&multiplied, None), (rest, 2));
+        // On a frame folder with a border of its own
+        let on_frame = format!(
+            "(4, 'On', 0, 0, 5, 4098, 1, {INVERT}, 1, 0, 256, 0), (5, 'Art', 0, 0, 6, 1, 1, NULL, 1, 0, 256, 0),
+            (6, 'Free', 0, 0, 0, 4098, 1, {INVERT}, 0, 0, 256, 0)"
+        );
+        let rest = named(&[("Free", true, false), ("Art", true, false)]);
+        assert_eq!(layers(&on_frame, Some(&border)), (rest, 1));
+        // Clipped to art, a hidden frame folder leaves the art below to look wrong
+        let on_art = format!(
+            "(4, 'On', 0, 0, 0, 4098, 1, {INVERT}, 1, 0, 256, 0), (5, 'Under', 0, 0, 3, 1, 1, NULL, 0, 0, 256, 0);
+            UPDATE Layer SET LayerFirstChildIndex = 5 WHERE MainId = 1;
+            UPDATE Layer SET LayerVisibility = 2, LayerClip = 1 WHERE MainId = 3"
+        );
+        assert_eq!(layers(&on_art, Some(&border)), (Vec::new(), 1));
+        // A hidden frame folder shows nothing that could look wrong
+        let hidden = on_frame + "; UPDATE Layer SET LayerVisibility = 2 WHERE MainId = 3";
+        assert_eq!(layers(&hidden, Some(&border)).1, 0);
+        // In a pass-through folder that the app draws on its own, only art in the folder can change
+        let in_folder = |visibility, mask, opacity, blend, first| {
+            format!(
+                "(4, 'Folder', 1, {first}, 0, 0, {visibility}, NULL, 0, {mask}, {opacity}, {blend}),
+                (5, 'Art', 0, 0, 6, 1, 1, NULL, 0, 0, 256, 0),
+                (6, 'Invert', 0, 0, 0, 4098, 1, {INVERT}, 0, 0, 256, 0)"
+            )
+        };
+        // An empty folder is no art
+        let on_empty = in_folder(3, 20, 256, 30, 6).replace(", 0, 0, 0, 4098, 1,", ", 0, 0, 7, 4098, 1,")
+            + ", (7, 'Empty', 1, 0, 0, 0, 1, NULL, 0, 0, 256, 0)";
+        let with_art_below = |rows: String| {
+            rows + ", (9, 'Under', 0, 0, 4, 1, 1, NULL, 0, 0, 256, 0);
+                UPDATE Layer SET LayerNextIndex = 9 WHERE MainId = 3"
+        };
+        let open_mask = in_folder(3, 20, 256, 30, 6);
+        // Without its base a clipped layer is not drawn, and neither is a correction without opacity
+        let on_hidden_base = in_folder(3, 20, 256, 30, 5)
+            + ", (9, 'Under', 0, 0, 10, 1, 0, NULL, 0, 0, 256, 0), (10, 'On it', 0, 0, 4, 1, 1, NULL, 1, 0, 256, 0);
+                UPDATE Layer SET LayerNextIndex = 9 WHERE MainId = 3";
+        let clear = with_art_below(in_folder(3, 20, 256, 30, 5))
+            + "; UPDATE Layer SET LayerOpacity = 0 WHERE MainId = 6";
+        // Art above a hidden clipped correction stays visible: the correction is no base for it
+        let on_hidden_correction = in_folder(1, 0, 256, 0, 8)
+            .replace("0, 0, 0, 4098, 1,", "0, 0, 0, 4098, 0,")
+            + ", (8, 'Invert', 0, 0, 7, 4098, 0, x'0000000600000000', 1, 0, 256, 0),
+                (7, 'Top', 0, 0, 0, 1, 1, NULL, 1, 0, 256, 0)";
+        let on_correction = on_hidden_correction.replace("7, 4098, 0,", "7, 4098, 1,");
+        // The lowest layer of a folder is a base, also if it is clipped
+        let in_masked = |lowest: &str| {
+            in_folder(3, 20, 256, 30, 8) + ", (7, 'Top', 0, 0, 6, 1, 1, NULL, 1, 0, 256, 0), " + lowest
+        };
+        let on_hidden_clipped = in_masked("(8, 'Low', 0, 0, 7, 1, 0, NULL, 1, 0, 256, 0)");
+        let on_clipped = in_masked("(8, 'Low', 0, 0, 7, 1, 1, NULL, 1, 0, 256, 0)");
+        // Nothing shows on an empty folder
+        let on_empty_base = in_masked("(8, 'Low', 1, 0, 7, 0, 1, NULL, 0, 0, 256, 0)");
+        let in_clipped_folder =
+            with_art_below(in_folder(1, 0, 256, 30, 8) + ", (8, 'Low', 1, 6, 0, 0, 1, NULL, 1, 0, 256, 30)");
+        for (rows, warned, kept) in [
+            (on_hidden_correction, 0, false),
+            (on_correction, 1, false),
+            (on_hidden_clipped, 1, false),
+            (on_clipped, 0, true),
+            (on_empty_base, 1, false),
+            (in_clipped_folder, 0, true),
+            (in_folder(3, 20, 0, 30, 6), 0, true),
+            (on_hidden_base, 0, true),
+            (clear, 0, true),
+            (in_folder(1, 0, 256, 30, 6), 0, true),
+            (in_folder(3, 20, 256, 30, 6), 1, false),
+            (on_empty, 1, false),
+            (in_folder(1, 0, 128, 30, 6), 1, false),
+            (in_folder(2, 20, 256, 30, 6), 0, true),
+            // Art in the folder is corrected, art below the folder is not
+            (in_folder(3, 20, 256, 30, 5), 0, true),
+            (with_art_below(in_folder(3, 20, 256, 30, 5)), 1, true),
+            (with_art_below(in_folder(1, 0, 256, 30, 5)), 0, true),
+            (with_art_below(in_folder(3, 20, 256, 0, 5)), 0, true),
+            (in_folder(1, 0, 256, 30, 5), 0, true),
+            (in_folder(3, 20, 256, 0, 5), 0, true),
+            (in_folder(3, 20, 256, 0, 6), 0, true),
+        ] {
+            let (found, skipped) = layers(&rows, None);
+            assert_eq!(skipped, warned, "{rows}");
+            assert_eq!(found.iter().any(|(name, ..)| name == "Invert"), kept, "{rows}");
+        }
+        // A mask that hides nothing leaves the folder open
+        let sql = clip_sql(&open_mask);
+        let spec = FrameClip { sql: &sql, mask_blocks: None, mask_default: true, ..FrameClip::new(&vectors) };
+        let (doc, skipped) = parse_clip_with_skipped(&build_clip(spec)).expect("parse failed");
+        assert_eq!((skipped, doc.layers.iter().any(|l| l.name == "Invert")), (0, true));
+        assert!(doc.layers.iter().all(|l| l.name != "Folder" || l.mask.as_ref().is_none_or(|m| !m.enabled)));
+        // Without a correction layer that has to reach below the folder, it stays switched on
+        let sql = sql.replace(INVERT, "NULL");
+        let spec = FrameClip { sql: &sql, mask_blocks: None, mask_default: true, ..FrameClip::new(&vectors) };
+        let doc = parse_clip_assembled(&build_clip(spec)).expect("parse failed");
+        let folder = doc.layers.iter().find(|l| l.name == "Folder").unwrap();
+        assert!(folder.mask.as_ref().is_some_and(|m| m.enabled));
+        // Clipped, but the lowest one in its folder
+        let alone = in_folder(1, 0, 256, 30, 6).replace(&format!("{INVERT}, 0,"), &format!("{INVERT}, 1,"));
+        assert_eq!(layers(&alone, None).1, 1);
+        // On a clipped layer that is the lowest one, and so a base
+        let on_lowest = in_folder(1, 0, 256, 30, 5)
+            .replace("(5, 'Art', 0, 0, 6, 1, 1, NULL, 0,", "(5, 'Art', 0, 0, 6, 1, 1, NULL, 1,")
+            .replace(&format!("{INVERT}, 0,"), &format!("{INVERT}, 1,"));
+        let (found, skipped) = layers(&on_lowest, None);
+        assert_eq!((skipped, found.iter().any(|(name, ..)| name == "Invert")), (0, true));
+        // A clipped layer that is not drawn does not isolate the folder
+        for (opacity, left_out) in [(256, 1), (0, 0)] {
+            let below = in_folder(1, 0, 256, 30, 6).replacen(", 6, 0, 0, 1,", ", 6, 7, 0, 1,", 1);
+            let rows = format!("{below}, (7, 'Clip', 0, 0, 0, 1, 1, NULL, 1, 0, {opacity}, 0)");
+            assert_eq!(layers(&rows, None).1, left_out, "{opacity}");
+        }
+    }
+
+    #[test]
+    fn test_correction_layers_keep_their_place_and_look() {
+        let vectors = build_frame_vector_object(&[(1.0, 1.0), (9.0, 1.0), (9.0, 9.0)], 1.0);
+        // From bottom to top: Frame with Inside, Base with Clipped, Hidden, one that holds a layer
+        let sql = "UPDATE Layer SET LayerNextIndex = 4, LayerFirstChildIndex = 5 WHERE MainId = 3;
+            ALTER TABLE Layer ADD COLUMN LayerOpacity INTEGER DEFAULT 256;
+            ALTER TABLE Layer ADD COLUMN LayerComposite INTEGER DEFAULT 0;
+            ALTER TABLE Layer ADD COLUMN LayerLock INTEGER DEFAULT 0;
+            INSERT INTO Layer (MainId, LayerName, LayerFolder, LayerFirstChildIndex, LayerNextIndex, LayerType,
+                LayerVisibility, FilterLayerInfo, LayerClip, LayerOpacity, LayerComposite, LayerLock) VALUES
+                (5, 'Inside', 0, 0, 0, 4098, 1, x'0000000600000000', 0, 128, 25, 1),
+                (4, 'Base', 0, 0, 6, 1, 1, NULL, 0, 256, 0, 0),
+                (6, 'Clipped', 0, 0, 7, 4098, 1, x'000000080000000400000040', 1, 256, 0, 0),
+                (7, 'Hidden', 0, 0, 8, 4098, 0, x'000000040000000C0000000AFFFFFFF600000005', 0, 256, 0, 0),
+                (8, 'Holds a layer', 0, 9, 0, 4098, 1, x'0000000600000000', 0, 256, 0, 0),
+                (9, 'Held', 0, 0, 0, 1, 1, NULL, 0, 256, 0, 0);
+            ALTER TABLE Layer ADD COLUMN ReferLayer INTEGER DEFAULT 0;
+            ALTER TABLE Layer ADD COLUMN LayerUsePaletteColor INTEGER DEFAULT 0;
+            ALTER TABLE Layer ADD COLUMN LayerPaletteRed INTEGER DEFAULT 4294967295;
+            UPDATE Layer SET ReferLayer = 1, LayerUsePaletteColor = 1 WHERE MainId = 6;";
+        let clip = build_clip(FrameClip { sql, ..FrameClip::new(&vectors) });
+        let (doc, skipped) = parse_clip_with_skipped(&clip).expect("parse failed");
+        assert_eq!(skipped, 1);
+        let (doc, _) = crate::native_docs::hydrate_assembled_document(doc, "id", "name", 1);
+        let names: Vec<_> = doc.layers.iter().map(|l| l.meta.name.as_str()).collect();
+        assert_eq!(names, ["Hidden", "Clipped", "Base", "Frame", "Inside"]);
+        let meta = |name: &str| &doc.layers.iter().find(|l| l.meta.name == name).unwrap().meta;
+        for name in ["Hidden", "Clipped", "Inside"] {
+            assert_eq!(meta(name).layer_type, ink_engine::LayerType::Adjustment);
+        }
+        assert_eq!(meta("Inside").parent_id.as_ref(), Some(&meta("Frame").id));
+        assert_eq!(meta("Inside").opacity, 0.5);
+        assert_eq!(meta("Inside").blend_mode, ink_engine::document::BlendMode::Color);
+        assert!(meta("Inside").locked);
+        assert_eq!(meta("Clipped").clipped, Some(true));
+        assert_eq!((meta("Clipped").color_label, meta("Clipped").is_reference), (Some(LayerColorLabel::Red), None));
+        assert_eq!(meta("Inside").color_label, None);
+        assert_eq!(meta("Clipped").adjustment_data.as_ref().unwrap()["threshold"], 64.0);
+        assert!(!meta("Hidden").visible && meta("Clipped").visible);
+        let hue = meta("Hidden").adjustment_data.as_ref().unwrap();
+        assert_eq!([&hue["hue"], &hue["saturation"], &hue["luminosity"]], [10.0, -10.0, 5.0]);
     }
 
     #[test]
@@ -9494,5 +10125,42 @@ pub(crate) mod tests {
         assert!(max_tx >= 20, "expected tiles across full 6071px width, max_tx={}", max_tx);
         assert!(max_ty >= 30, "expected tiles across full 8598px height, max_ty={}", max_ty);
         assert!(black_pixels > 1000, "expected black ink pixels in monochrome layers");
+    }
+
+    #[test]
+    fn test_sut_eraser_category_from_input_process() {
+        // `None` stands for a file without the `NodeInputOp` column.
+        let cases = [
+            (Some("12"), Some("eraser")),
+            (Some("11"), None),
+            (Some("10"), None),
+            (Some("NULL"), None),
+            (None, None),
+        ];
+        for (op, expected) in cases {
+            let conn = Connection::open_in_memory().unwrap();
+            let column = if op.is_some() { ", NodeInputOp INTEGER" } else { "" };
+            let value = op.map(|op| format!(", {op}")).unwrap_or_default();
+            conn.execute_batch(&format!(
+                "
+                CREATE TABLE Node (
+                    _PW_ID INTEGER PRIMARY KEY, NodeName TEXT, NodeVariantId INTEGER{column}
+                );
+                CREATE TABLE Variant (_PW_ID INTEGER PRIMARY KEY, VariantID INTEGER);
+                INSERT INTO Node VALUES (1, 'Tool', 10{value});
+                INSERT INTO Variant VALUES (1, 10);
+                "
+            ))
+            .unwrap();
+            let bytes = conn.serialize(DatabaseName::Main).unwrap().to_vec();
+            let meta = |wire: Vec<u8>| -> serde_json::Value {
+                let meta_len = u32::from_le_bytes(wire[4..8].try_into().unwrap()) as usize;
+                serde_json::from_slice(&wire[8..8 + meta_len]).unwrap()
+            };
+            let sut = meta(extract_sut_sqlite_binary(&bytes).unwrap());
+            let sutg = meta(extract_sutg_sqlite_binary(&bytes).unwrap());
+            assert_eq!(sut["category"].as_str(), expected, ".sut {op:?}");
+            assert_eq!(sutg["brushes"][0]["category"].as_str(), expected, ".sutg {op:?}");
+        }
     }
 }

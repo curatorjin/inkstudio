@@ -5,6 +5,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LayerItem, LTConversionSettings, ToolType } from '../types/editor';
 import { PerspectiveRuler } from '../types/perspective';
+import { useModelPaint, type CanvasRect } from '../hooks/useModelPaint';
 import { CanvasNavigationHandle } from '../hooks/useCanvasNavigation';
 import { screenToCanvas } from '../utils/canvasUtils';
 import { calculatePerspectiveFromCamera } from '../utils/perspectiveMath';
@@ -39,11 +40,19 @@ import {
   MannequinState,
   resetMannequinPose,
   setupMannequinBody,
+  areMannequinStatesEqual,
 } from '../utils/mannequinBody';
 import { loadSkeleton, skeletonFile } from '../utils/figureSkeleton';
 import { model3DFormat, parseModel3D } from '../utils/loadModel3D';
 import { modelAssetUrl } from '../utils/materials3D';
+import { importPoseFile } from '../utils/importPose';
+import { isPoseFileName, STAGE_FILE_ACCEPT } from '../utils/openableFiles';
+import type { PoseImport } from '../utils/poseImport';
 import { addOutline } from '../utils/outline3D';
+import type { ModelPainter } from '../utils/paint3D/modelPainter';
+import { originalVertex } from '../utils/paint3D/paintLayout';
+import { hasPaintOn } from '../utils/paint3D/paintMaterial';
+import { isPaintEmpty } from '../utils/paint3D/paintState';
 import {
   createJointHandles,
   JOINT_HANDLE_PREFIX,
@@ -102,6 +111,7 @@ import {
   Tool3DMode,
 } from '../utils/tool3DRules';
 import {
+  isPaintingOnModels,
   Load3DModelOptions,
   Model3DTransformState,
   scene3DBridge,
@@ -109,11 +119,15 @@ import {
   toolStoreActions,
   uiStoreActions,
   use3DStore,
+  useToolStore,
 } from '../stores';
 import { applyHandPose, HandPoseSmoother, solveHandPose, type TrackedHand } from '../utils/handTracking';
 import { Csp3DToolbar } from './Csp3DToolbar';
 import { LTExtractionModal, LTPreviewBuffers } from './LTExtractionModal';
 import { isImeComposing, useI18n } from '../i18n';
+
+/** Memory for the pixels of all undo steps. The oldest steps go first. */
+const MAX_PAINT_BYTES = 384 * 1024 * 1024;
 
 const LazyHandScanner = React.lazy(() => import('./HandScanner').then((m) => ({ default: m.HandScanner })));
 
@@ -271,6 +285,8 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
   const toonGradientTexRef = useRef<THREE.DataTexture | null>(null);
   const mannequinBonesRef = useRef<HumanoidBones | null>(null);
   const mannequinBodyRef = useRef<MannequinBody | null>(null);
+  const painterRef = useRef<ModelPainter | null>(null);
+  const paintCursorRef = useRef<HTMLDivElement | null>(null);
   const applyShadingRef = useRef<(mode: Shading3DMode, roughness: number, outline: boolean) => void>(() => {});
   const jointHandlesRef = useRef<JointHandles | null>(null);
   const ikHandlesRef = useRef<Record<string, THREE.Mesh> | null>(null);
@@ -282,6 +298,9 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
   const historyStackRef = useRef<Scene3DHistoryStack>(new Scene3DHistoryStack(60));
   const historyDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isRestoringHistoryRef = useRef<boolean>(false);
+
+  const undo3DRef = useRef<() => boolean>(() => false);
+  const redo3DRef = useRef<() => boolean>(() => false);
 
   // Active canvas drag state
   /** Where the head was pressed, to open the sliders of that part if it was only a click */
@@ -305,9 +324,13 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
 
   const is3DToolActive = activeTool === '3d';
   const isInteractive = is3DToolActive && isReferenceVisible && !isSpaceDown;
+  const isPainting3D = use3DStore((s) => s.isPainting3D);
+  const brushSize = useToolStore((s) => s.brushSettings.size);
+  // Brushes and erasers work on the models instead of the layer
+  const isPaintActive = isPaintingOnModels(activeTool, isPainting3D) && isReferenceVisible && !isSpaceDown;
 
-  // Accurate clientX/clientY -> Three.js NDC [-1, 1] accounting for 2D canvas zoom, pan, rotation, flipX, flipY
-  const clientToNDC = useCallback(
+  // Accurate clientX/clientY -> canvas pixels accounting for 2D canvas zoom, pan, rotation, flipX, flipY
+  const clientToCanvas = useCallback(
     (clientX: number, clientY: number): { x: number; y: number } => {
       const vp = viewportRef?.current;
       const meta = viewportMetaRef.current;
@@ -322,7 +345,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
               flipX: meta.flipX,
               flipY: meta.flipY,
             };
-        const pt = screenToCanvas(
+        return screenToCanvas(
           clientX,
           clientY,
           vpRect,
@@ -333,23 +356,48 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           cam.flipX,
           cam.flipY
         );
-        return {
-          x: (pt.x / Math.max(1, meta.dimensions.width)) * 2 - 1,
-          y: -(pt.y / Math.max(1, meta.dimensions.height)) * 2 + 1,
-        };
       }
       const canvas = canvasRef.current;
       if (canvas) {
         const rect = canvas.getBoundingClientRect();
         return {
-          x: ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
-          y: -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+          x: ((clientX - rect.left) / Math.max(1, rect.width)) * meta.dimensions.width,
+          y: ((clientY - rect.top) / Math.max(1, rect.height)) * meta.dimensions.height,
         };
       }
-      return { x: 0, y: 0 };
+      return { x: meta.dimensions.width / 2, y: meta.dimensions.height / 2 };
     },
     [navigation, viewportRef]
   );
+
+  // Canvas pixels -> Three.js NDC [-1, 1]
+  const clientToNDC = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } => {
+      const at = clientToCanvas(clientX, clientY);
+      const { width, height } = viewportMetaRef.current.dimensions;
+      return { x: (at.x / Math.max(1, width)) * 2 - 1, y: 1 - (at.y / Math.max(1, height)) * 2 };
+    },
+    [clientToCanvas]
+  );
+
+  // The part of the canvas that is on screen, in whole canvas pixels
+  const shownCanvasRect = useCallback((): CanvasRect => {
+    const { width, height } = viewportMetaRef.current.dimensions;
+    const view = viewportRef?.current?.getBoundingClientRect();
+    if (!view) return { left: 0, top: 0, width, height };
+    const corners = [
+      clientToCanvas(view.left, view.top),
+      clientToCanvas(view.right, view.top),
+      clientToCanvas(view.left, view.bottom),
+      clientToCanvas(view.right, view.bottom),
+    ];
+    const between = (v: number, max: number) => Math.min(max, Math.max(0, v));
+    const left = Math.floor(between(Math.min(...corners.map((c) => c.x)), width - 1));
+    const top = Math.floor(between(Math.min(...corners.map((c) => c.y)), height - 1));
+    const right = Math.ceil(between(Math.max(...corners.map((c) => c.x)), width));
+    const bottom = Math.ceil(between(Math.max(...corners.map((c) => c.y)), height));
+    return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+  }, [clientToCanvas, viewportRef]);
 
   // Sync live modelRoot transform back into use3DStore (rAF throttled)
   const scheduleTransformSyncToStore = useCallback(() => {
@@ -632,7 +680,10 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     const s = use3DStore.getState();
 
     return {
-      objects: objectsRef.current.map(captureStageObject),
+      objects: objectsRef.current.map((o) => {
+        const paint = painterRef.current?.paintOf(o.id);
+        return { ...captureStageObject(o), ...(paint?.layers.length ? { paint } : {}) };
+      }),
       activeObjectId: activeObjectRef.current?.id ?? null,
       camera: s.camera,
       lighting: {
@@ -664,10 +715,19 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     } else {
       historyStackRef.current.push(snap);
     }
+    const painter = painterRef.current;
+    if (painter) {
+      painter.keepOnly(historyStackRef.current.paints());
+      while (painter.store.bytes > MAX_PAINT_BYTES && historyStackRef.current.dropOldest()) {
+        painter.keepOnly(historyStackRef.current.paints());
+      }
+    }
     // Free removed models that no undo or redo step can bring back
     const reachable = historyStackRef.current.objectIds();
     for (const [id, obj] of objectPoolRef.current) {
       if (reachable.has(id) || objectsRef.current.includes(obj)) continue;
+      painter?.forget(id);
+      store3DActions.setModelPaint(id, null);
       disposeStageObject(obj);
       objectPoolRef.current.delete(id);
     }
@@ -698,8 +758,11 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           if (!wanted.some((w) => w.obj === obj)) detachStageObject(obj);
         }
         for (const { obj, s } of wanted) {
+          const isReshaped = !areMannequinStatesEqual(s.mannequin, obj.mannequin ?? undefined);
           applyStageObjectSnapshot(obj, s);
           if (scene && !obj.root.parent) attachStageObject(scene, obj);
+          painterRef.current?.setPaint(obj, s.paint);
+          if (isReshaped) painterRef.current?.reshaped(obj.id);
           syncIKHandlesToBones(obj.bones, obj.ikHandles);
         }
         objectsRef.current = wanted.map((w) => w.obj);
@@ -754,7 +817,16 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     ]
   );
 
+  // A step back or forward has to wait for a stroke that is still being put on the model
+  const waitForStroke = useCallback((then: () => void): boolean => {
+    const painter = painterRef.current;
+    if (!painter?.isBusy) return false;
+    if (!painter.isDrawing) void painter.settled().then(() => setTimeout(then));
+    return true;
+  }, []);
+
   const handleUndo3D = useCallback((): boolean => {
+    if (waitForStroke(() => undo3DRef.current())) return true;
     // Flush any pending debounced slider/wheel edit before stepping back
     if (historyDebounceTimerRef.current) {
       commitHistoryNow();
@@ -766,9 +838,10 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     }
     restoreSceneSnapshot(prev);
     return true;
-  }, [commitHistoryNow, restoreSceneSnapshot, syncHistoryFlagsToStore]);
+  }, [commitHistoryNow, restoreSceneSnapshot, syncHistoryFlagsToStore, waitForStroke]);
 
   const handleRedo3D = useCallback((): boolean => {
+    if (waitForStroke(() => redo3DRef.current())) return true;
     if (historyDebounceTimerRef.current) {
       clearTimeout(historyDebounceTimerRef.current);
       historyDebounceTimerRef.current = null;
@@ -780,7 +853,9 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     }
     restoreSceneSnapshot(next);
     return true;
-  }, [restoreSceneSnapshot, syncHistoryFlagsToStore]);
+  }, [restoreSceneSnapshot, syncHistoryFlagsToStore, waitForStroke]);
+  undo3DRef.current = handleUndo3D;
+  redo3DRef.current = handleRedo3D;
 
   // Apply shading mode, material roughness, and optional outline
   const applyShadingAndStyle = useCallback(
@@ -879,6 +954,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
               map: baseMap,
               gradientMap: gradTex,
               side: THREE.DoubleSide,
+              vertexColors: Boolean(mesh.userData.isStrands),
             });
           }
           mesh.material = mesh.userData.toonMaterial;
@@ -961,12 +1037,57 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
 
         if (enableOutline && mode !== 'wireframe') addOutline(mesh, figureMeshes.has(mesh));
       }
+      painterRef.current?.restyled(roots);
       requestRender();
     },
     [requestRender]
   );
 
   applyShadingRef.current = applyShadingAndStyle;
+
+  const {
+    createPainter,
+    onPointerDown: paintPointerDown,
+    onPointerMove: paintPointerMove,
+    onPointerUp: paintPointerUp,
+    onPointerLeave: paintPointerLeave,
+    hasUnsavedPaint,
+    markSaved,
+  } = useModelPaint({
+    isOpen,
+    sceneReadyVersion,
+    scene: sceneRef,
+    camera: cameraRef,
+    objects: objectsRef,
+    activeObject: activeObjectRef,
+    painter: painterRef,
+    requestRender,
+    styleMeshes: () => {
+      const s = use3DStore.getState();
+      applyShadingAndStyle(s.shadingMode, s.materialRoughness, s.toonOutline);
+    },
+    commitHistory: commitHistoryNow,
+    setActiveObject,
+    clientToCanvas,
+    canvasSize: () => viewportMetaRef.current.dimensions,
+    shownRect: shownCanvasRect,
+    cursor: paintCursorRef,
+  });
+
+  // Paint is lost with the stage unless the model was saved
+  const closeStage = useCallback(async () => {
+    await painterRef.current?.settled();
+    if (hasUnsavedPaint()) {
+      const confirmed = await uiStoreActions.confirmDialog({
+        variant: 'danger',
+        title: t('Close the 3D stage?'),
+        message: t('The paint on your models is not saved and will be lost. To keep it, use Save Painted Model in the 3D Layers panel.'),
+        confirmLabel: t('Close Without Saving'),
+      });
+      if (!confirmed) return;
+    }
+    onClose();
+  }, [hasUnsavedPaint, onClose, t]);
 
   // Initialize Three.js scene strictly locally on a fresh canvas per lifecycle
   useEffect(() => {
@@ -1038,6 +1159,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     }
     rendererRef.current = renderer;
+    createPainter(renderer);
 
     // Toon gradient texture
     toonGradientTexRef.current = createToonGradientTexture();
@@ -1226,6 +1348,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     };
     const handleContextRestored = () => {
       contextLostRef.current = false;
+      painterRef.current?.restore();
       requestRender();
     };
     const handleVisibilityChange = () => {
@@ -1272,6 +1395,8 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
         cancelAnimationFrame(perspectiveSyncRafRef.current);
         perspectiveSyncRafRef.current = null;
       }
+      painterRef.current?.dispose();
+      painterRef.current = null;
       objectPoolRef.current.forEach(disposeStageObject);
       objectPoolRef.current.clear();
       objectsRef.current = [];
@@ -1304,6 +1429,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     dimensions.width,
     dimensions.height,
     clientToNDC,
+    createPainter,
     disposeStageObject,
     setActiveObject,
     requestRender,
@@ -1664,7 +1790,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       innerContent: THREE.Object3D,
       init: Pick<StageObject, 'name' | 'kind' | 'primitiveType' | 'file' | 'body' | 'mannequin'>,
       detectedBones: HumanoidBones | null,
-      { dropAt, copyOf, preset }: Load3DModelOptions
+      { dropAt, copyOf, preset, paint, pose }: Load3DModelOptions
     ) => {
       const scene = sceneRef.current;
       const camera = cameraRef.current;
@@ -1700,6 +1826,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       const others = objectsRef.current.filter((o) => o.visible);
       if (copyOf) applyStageObjectSnapshot(obj, { ...copyOf, visible: true });
       if (preset) applyPreset(obj, preset);
+      if (pose) pose.source.applyTo(obj, pose.frame);
       root.updateMatrixWorld(true);
       if (dropAt) {
         root.position.copy(
@@ -1715,6 +1842,9 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       attachStageObject(scene, obj);
       syncIKHandlesToBones(obj.bones, obj.ikHandles);
       applyShadingAndStyle(s.shadingMode, s.materialRoughness, s.toonOutline);
+      const painter = painterRef.current;
+      painter?.setPaint(obj, paint ? painter.unpack(paint) : copyOf?.paint);
+      if (paint) markSaved(obj.id);
       setActiveObject(obj);
 
       // Leave the user's camera alone unless the new model would be out of sight
@@ -1731,7 +1861,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       commitHistoryNow();
       requestRender();
     },
-    [applyShadingAndStyle, clientToNDC, commitHistoryNow, frontView, moveCamera, requestRender, setActiveObject]
+    [applyShadingAndStyle, clientToNDC, commitHistoryNow, frontView, markSaved, moveCamera, requestRender, setActiveObject]
   );
 
   // Create a built-in 3D primitive (cube, sphere, capsule, cylinder, pyramid)
@@ -1755,7 +1885,11 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       const scene = sceneRef.current;
       if (!scene) return;
       const format = model3DFormat(file.name);
-      if (!format) return;
+      if (!format) {
+        if (isPoseFileName(file.name)) void importPoseFile(file);
+        else uiStoreActions.showToast(t('Unsupported 3D format. Please upload a .glb, .gltf, .obj, or .fbx file.'));
+        return;
+      }
 
       const fitAndAttach = (model: THREE.Group | THREE.Object3D) => {
         if (sceneRef.current !== scene) {
@@ -1885,7 +2019,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     (id: string) => {
       const obj = objectsRef.current.find((o) => o.id === id);
       if (!obj) return;
-      const options = { displayName: obj.name, copyOf: captureStageObject(obj) };
+      const options = { displayName: obj.name, copyOf: { ...captureStageObject(obj), paint: painterRef.current?.paintOf(id) ?? undefined } };
       if (obj.primitiveType) createPrimitive(obj.primitiveType, options);
       else if (obj.file) loadFromFile(obj.file, options);
     },
@@ -1916,6 +2050,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       if (JSON.stringify([prev.shape, prev.face]) !== JSON.stringify([next.shape, next.face])) {
         applyBodyShape(body, next.shape, next.face);
         applyGaze(body, next.face);
+        if (activeObjectRef.current) painterRef.current?.reshaped(activeObjectRef.current.id);
       }
       applyHandCurls(body, 'left', next.hands.left, prev.hands.left);
       applyHandCurls(body, 'right', next.hands.right, prev.hands.right);
@@ -1931,8 +2066,24 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
   const captureActivePreset = useCallback((choice: Preset3DChoice) => {
     const obj = activeObjectRef.current;
     const data = obj && capturePreset(obj, choice);
-    return data ? { data, thumbnail: presetThumbnail(obj, choice) } : null;
-  }, []);
+    if (!obj || !data) return null;
+    const painter = painterRef.current;
+    const packed = choice.kind === 'model' && !isPaintEmpty(painter?.paintOf(obj.id)) ? painter!.pack(obj.id) : null;
+    if (!packed) return { data, thumbnail: presetThumbnail(obj, choice) };
+    const returnTextures = painter!.lendTextures();
+    try {
+      const thumbnail = presetThumbnail(obj, choice, hasPaintOn);
+      return {
+        data: { ...data, painted: true },
+        thumbnail,
+        paint: packed,
+        ...(obj.file && !obj.body ? { modelFile: obj.file } : {}),
+        onSaved: () => markSaved(obj.id),
+      };
+    } finally {
+      returnTextures();
+    }
+  }, [markSaved]);
 
   const applyPresetToStage = useCallback(
     (data: Preset3DData, dropAt?: Load3DModelOptions['dropAt']): boolean => {
@@ -1957,6 +2108,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       }
       if (!target || !canApplyPreset(data, presetRig(target))) return false;
       applyPreset(target, data, side);
+      if (data.shape || data.face) painterRef.current?.reshaped(target.id);
       setActiveObject(target);
       syncIKHandlesToBones(target.bones, target.ikHandles);
       requestRender();
@@ -1964,6 +2116,20 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       return true;
     },
     [clientToNDC, commitHistoryNow, requestRender, setActiveObject]
+  );
+
+  const applyPoseImport = useCallback(
+    (pose: PoseImport, frame: number): boolean => {
+      const active = activeObjectRef.current;
+      const target = [active, ...objectsRef.current.filter((o) => o !== active && o.visible)].find((o) => o && pose.applyTo(o, frame));
+      if (!target) return false;
+      setActiveObject(target);
+      syncIKHandlesToBones(target.bones, target.ikHandles);
+      requestRender();
+      commitHistoryNow();
+      return true;
+    },
+    [commitHistoryNow, requestRender, setActiveObject]
   );
 
   // Select IK target limb (either from clicking sphere on canvas or clicking button in inspector)
@@ -2098,6 +2264,18 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     files.forEach((file) => loadFromFile(file));
   };
 
+  // Baking draws with another renderer, which needs textures of its own
+  const withLentPaint = useCallback(async <T,>(bake: () => Promise<T>): Promise<T> => {
+    const painter = painterRef.current;
+    await painter?.settled();
+    const takeBack = painter?.lendTextures();
+    try {
+      return await bake();
+    } finally {
+      if (painterRef.current === painter) takeBack?.();
+    }
+  }, []);
+
   // Helper to toggle scene helper objects around baking
   const setHelpersVisible = useCallback((visible: boolean) => {
     const s = use3DStore.getState();
@@ -2140,9 +2318,9 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
         const previewScale = previewW / Math.max(1, dimensions.width);
         const previewDpi = Math.max(72, Math.round(docDpi * previewScale));
 
-        const result = await bake3DToLineAndTone({
-          scene: sceneRef.current,
-          camera: cameraRef.current,
+        const result = await withLentPaint(() => bake3DToLineAndTone({
+          scene: sceneRef.current!,
+          camera: cameraRef.current!,
           dimensions: { width: previewW, height: previewH, dpi: previewDpi },
           dpi: previewDpi,
           activeRenderer: rendererRef.current,
@@ -2153,7 +2331,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           antiAliasing: settings.antiAliasing ?? false,
           disposeOnComplete: false,
           previewOnly: true,
-        });
+        }));
 
         return {
           lineCanvas: result.lineCanvas,
@@ -2192,9 +2370,9 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           settings?.folderName?.trim() ||
           t('3D Extraction [{name}]', { name: td(modelDisplayName) });
 
-        const extracted = await bake3DToLineAndTone({
-          scene: sceneRef.current,
-          camera: cameraRef.current,
+        const extracted = await withLentPaint(() => bake3DToLineAndTone({
+          scene: sceneRef.current!,
+          camera: cameraRef.current!,
           dimensions,
           dpi: dimensions.dpi ?? 600,
           activeRenderer: rendererRef.current,
@@ -2211,7 +2389,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
               onInsertRasterLayer(layers[i], canvases[i]);
             }
           },
-        });
+        }));
         for (const c of extracted.allCanvases) {
           c.width = 0;
           c.height = 0;
@@ -2219,7 +2397,8 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
 
         store3DActions.setIsBaking(false);
         setIsLTModalOpen(false);
-        onClose();
+        setHelpersVisible(true);
+        await closeStage();
       } catch (err) {
         console.error('[3D] Failed to extract line & tone:', err);
         store3DActions.setIsBaking(false);
@@ -2232,7 +2411,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
         requestRender();
       }
     },
-    [dimensions, onClose, onInsertRasterLayer, requestRender, setHelpersVisible, t, td]
+    [closeStage, dimensions, onInsertRasterLayer, requestRender, setHelpersVisible, t, td]
   );
 
   // Bake 3D view into a standard 2D Raster Layer
@@ -2244,9 +2423,9 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
 
       try {
         setHelpersVisible(false);
-        const result = await bake3DToRasterLayer({
-          scene: sceneRef.current,
-          camera: cameraRef.current,
+        const result = await withLentPaint(() => bake3DToRasterLayer({
+          scene: sceneRef.current!,
+          camera: cameraRef.current!,
           dimensions,
           activeRenderer: rendererRef.current,
           layerName: s.loadedModelName
@@ -2258,24 +2437,21 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           onInsertLayer: (layer, rasterCanvas) => {
             onInsertRasterLayer(layer, rasterCanvas);
           },
-        });
+        }));
         result.canvas.width = 0;
         result.canvas.height = 0;
 
         onBakeSuccess?.(result.layer);
         store3DActions.setIsBaking(false);
-        if (closeAfter) {
-          onClose();
-        } else {
-          setHelpersVisible(true);
-        }
+        setHelpersVisible(true);
+        if (closeAfter) await closeStage();
       } catch (err) {
         console.error('[3D] Failed to rasterize 3D layer:', err);
         store3DActions.setIsBaking(false);
         setHelpersVisible(true);
       }
     },
-    [dimensions, onBakeSuccess, onClose, onInsertRasterLayer, setHelpersVisible, t, td]
+    [closeStage, dimensions, onBakeSuccess, onInsertRasterLayer, setHelpersVisible, t, td]
   );
 
   // Register imperative bridge for ToolPropertyInspector & Global Ctrl+Z / Ctrl+Y
@@ -2291,6 +2467,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     scene3DBridge.updateMannequin = updateMannequin;
     scene3DBridge.capturePreset = captureActivePreset;
     scene3DBridge.applyPreset = applyPresetToStage;
+    scene3DBridge.applyPoseImport = applyPoseImport;
     scene3DBridge.applyNumericTransform = applyNumericTransform;
     scene3DBridge.applyTransformDelta = applyTransformDelta;
     scene3DBridge.rotateModelYaw = rotateModelYaw;
@@ -2312,7 +2489,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     scene3DBridge.undo = handleUndo3D;
     scene3DBridge.redo = handleRedo3D;
     scene3DBridge.canUndo = () =>
-      historyStackRef.current.canUndo() || historyDebounceTimerRef.current !== null;
+      historyStackRef.current.canUndo() || historyDebounceTimerRef.current !== null || painterRef.current?.isBusy === true;
     scene3DBridge.canRedo = () => historyStackRef.current.canRedo();
     // After this commit's effects, so a stage that is still being set up doesn't swallow the model
     const readyTimer = setTimeout(() => {
@@ -2333,6 +2510,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
       scene3DBridge.updateMannequin = undefined;
       scene3DBridge.capturePreset = undefined;
       scene3DBridge.applyPreset = undefined;
+      scene3DBridge.applyPoseImport = undefined;
       scene3DBridge.applyNumericTransform = undefined;
       scene3DBridge.applyTransformDelta = undefined;
       scene3DBridge.rotateModelYaw = undefined;
@@ -2367,6 +2545,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     updateMannequin,
     captureActivePreset,
     applyPresetToStage,
+    applyPoseImport,
     applyNumericTransform,
     applyTransformDelta,
     rotateModelYaw,
@@ -2395,8 +2574,14 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     if (!mount || !isOpen) return;
 
     const handleWheel = (e: WheelEvent) => {
+      if (painterRef.current?.isDrawing) {
+        // The view can't change under a stroke
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const wheelAction = resolve3DWheelAction({
-        activeTool: activeToolRef.current,
+        activeTool: isPaintingOnModels(activeToolRef.current) ? '3d' : activeToolRef.current,
         isSpaceDown: isSpaceDownRef.current,
         isReferenceVisible: use3DStore.getState().isReferenceVisible,
         ctrlKey: e.ctrlKey,
@@ -2491,8 +2676,41 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     }
   };
 
+  // While painting, the right button turns the camera and the middle one moves it, as with the 3D tool
+  const startPaintPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (paintPointerDown(e) || use3DStore.getState().isBaking) return;
+    if ((e.button !== 1 && e.button !== 2) || painterRef.current?.isDrawing) return;
+    e.stopPropagation();
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    canvasDragRef.current = {
+      action: e.button === 1 ? 'camera-pan' : 'camera-orbit',
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      moved: false,
+      accumYawDeg: 0,
+      accumPitchDeg: 0,
+      accumRollDeg: 0,
+      startQuat: null,
+      startScale: null,
+      startPos: null,
+      totalDx: 0,
+      totalDy: 0,
+    };
+  };
+
   // Unified deterministic Pointer Down handler (obeys resolve3DPointerAction rules)
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isPaintActive) {
+      startPaintPointer(e);
+      return;
+    }
     if (!isInteractive || use3DStore.getState().isBaking) return;
 
     const tc = transformControlsRef.current;
@@ -2560,7 +2778,10 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
     facePressRef.current =
       hitFace && hitObject?.body && (action === 'gizmo-drag' || action.startsWith('model-'))
         ? {
-            part: faceGroupAt(hitObject.body.shapeDeltas, [hitFace.a, hitFace.b, hitFace.c]),
+            part: faceGroupAt(
+              hitObject.body.shapeDeltas,
+              [hitFace.a, hitFace.b, hitFace.c].map((v) => originalVertex(hitObject!.body!.mesh.geometry, v)) as [number, number, number]
+            ),
             x: e.clientX,
             y: e.clientY,
           }
@@ -2608,6 +2829,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isPaintActive && paintPointerMove(e)) return;
     const drag = canvasDragRef.current;
     if (!drag) return;
 
@@ -2687,6 +2909,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (paintPointerUp(e, e.type === 'pointercancel')) return;
     if (gizmoSuppressedRef.current) {
       gizmoSuppressedRef.current = false;
       syncGizmoAttachment();
@@ -2720,7 +2943,11 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
 
   if (!isOpen) return null;
 
-  const cursorClass = !isInteractive
+  const cursorClass = isPaintActive
+    ? activeTool === 'pipette'
+      ? 'cursor-crosshair'
+      : 'cursor-none'
+    : !isInteractive
     ? ''
     : activeMode.startsWith('camera') || activeMode === 'smart'
       ? 'cursor-grab active:cursor-grabbing'
@@ -2737,7 +2964,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
         ref={mountRef}
         data-testid="local-3d-stage"
         className={`absolute inset-0 z-30 select-none overflow-visible ${
-          isInteractive ? 'pointer-events-auto' : 'pointer-events-none'
+          isInteractive || isPaintActive ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
         style={{
           width: `${dimensions.width}px`,
@@ -2745,7 +2972,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           visibility: isReferenceVisible ? 'visible' : 'hidden',
         }}
         onContextMenu={(e) => {
-          if (isInteractive) {
+          if (isInteractive || isPaintActive) {
             e.preventDefault();
             e.stopPropagation();
           }
@@ -2758,9 +2985,22 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
+          onPointerLeave={paintPointerLeave}
           className={`w-full h-full block ${cursorClass}`}
           style={{ opacity }}
         />
+        {isPaintActive && activeTool !== 'pipette' && (
+          <div
+            ref={paintCursorRef}
+            className="absolute left-0 top-0 rounded-full pointer-events-none mix-blend-difference"
+            style={{
+              visibility: 'hidden',
+              width: `${Math.max(2 / zoom, brushSize)}px`,
+              height: `${Math.max(2 / zoom, brushSize)}px`,
+              boxShadow: `0 0 0 ${1 / zoom}px #fff`,
+            }}
+          />
+        )}
       </div>
 
       {/* Compact On-Canvas Floating 3D Bar & Separate LT Preview Modal (Rendered via Portal) */}
@@ -2788,7 +3028,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".glb,.gltf,.obj,.fbx"
+            accept={STAGE_FILE_ACCEPT}
             className="hidden"
             onChange={handleFileUpload}
           />
@@ -2811,7 +3051,7 @@ export const Local3DContainer: React.FC<Local3DContainerProps> = ({
             onBakeTo2D={(closeAfter) => {
               void handleBakeTo2D(closeAfter);
             }}
-            onClose={onClose}
+            onClose={() => void closeStage()}
           />
           {isHandScannerOpen && (
             <React.Suspense fallback={null}>

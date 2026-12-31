@@ -149,6 +149,53 @@ impl Default for CspTaperFactors {
     }
 }
 
+/// Thickness and opacity given to parts of a line by editing it on a vector layer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LineProfile {
+    /// How much of the original line is missing before this one (it was cut by the eraser).
+    pub start: f64,
+    /// Length of the original line, so that a piece keeps only the pointed ends it had.
+    pub total: Option<f64>,
+    /// `(distance from the start, thickness factor, opacity factor)`, sorted by distance.
+    pub points: Vec<(f64, f32, f32)>,
+}
+
+impl LineProfile {
+    /// Thickness and opacity factors at `dist`.
+    pub fn at(&self, dist: f64) -> (f32, f32) {
+        let i = self.points.partition_point(|p| p.0 <= dist);
+        match (i.checked_sub(1).and_then(|j| self.points.get(j)), self.points.get(i)) {
+            (Some(a), Some(b)) => {
+                let t = ((dist - a.0) / (b.0 - a.0).max(1e-9)) as f32;
+                (a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+            }
+            (Some(p), None) | (None, Some(p)) => (p.1, p.2),
+            (None, None) => (1.0, 1.0),
+        }
+    }
+}
+
+/// [`evaluate_csp_taper_factors`] of a brush together with the edited thickness and opacity.
+pub fn evaluate_line_taper(
+    taper: Option<&CspTaperSettings>,
+    line: Option<&LineProfile>,
+    arc_dist: f64,
+    total_length: Option<f64>,
+    exit_velocity_doc_per_ms: f64,
+) -> CspTaperFactors {
+    let start = line.map_or(0.0, |l| l.start);
+    let total = total_length.map(|len| line.and_then(|l| l.total).unwrap_or(len));
+    let mut f = taper
+        .map(|t| evaluate_csp_taper_factors(t, arc_dist + start, total, exit_velocity_doc_per_ms))
+        .unwrap_or_default();
+    if let Some(line) = line {
+        let (size, opacity) = line.at(arc_dist);
+        f.size *= size;
+        f.opacity *= opacity;
+    }
+    f
+}
+
 /// Evaluates CSP Starting & Ending taper multipliers at `arc_dist` along a stroke of `total_length`.
 ///
 /// Supports both live progressive strokes (`total_length` unknown -> `None`, only `use_in` applies)

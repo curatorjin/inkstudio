@@ -22,6 +22,7 @@ pub mod retouch;
 pub mod shape;
 pub mod transform;
 pub mod vector;
+pub mod vector_lines;
 
 use crate::gpu_texture::EngineTextures;
 use crate::tiles::RectI32;

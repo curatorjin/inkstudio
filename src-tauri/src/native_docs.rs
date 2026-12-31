@@ -167,6 +167,9 @@ pub struct OpenNativeDocumentResult {
     /// Visible Clip Studio correction layers that were left out.
     #[serde(default)]
     pub skipped_correction_layers: usize,
+    /// What a file of another program lost on the way here.
+    #[serde(default)]
+    pub import_notes: Vec<crate::import::ImportNote>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -341,7 +344,7 @@ pub(crate) fn render_mask_thumb_url(
 /// `ink-engine` [`Document`] in parallel using Rayon — zero `INKD` serialization and zero
 /// JS pixel copies!
 pub fn hydrate_assembled_document(
-    parsed: ParsedDocumentAssembled,
+    mut parsed: ParsedDocumentAssembled,
     doc_id: impl Into<String>,
     name: impl Into<String>,
     max_history_steps: usize,
@@ -360,6 +363,8 @@ pub fn hydrate_assembled_document(
         .preview
         .as_ref()
         .map(|(bytes, mime)| format!("data:{};base64,{}", mime, ink_engine::io::to_base64(bytes)));
+
+    let mut rulers = std::mem::take(&mut parsed.rulers);
 
     // Parallel hydrate each layer's sparse tiles, masks, and 64x64 thumbnails
     // using the user-configured CPU worker thread pool (`system_perf::run_on_worker_pool`).
@@ -393,6 +398,10 @@ pub fn hydrate_assembled_document(
                 meta.layer_type = LayerType::Text;
                 meta.text_data = al.text_data.clone();
             }
+            if al.layer_type == "adjustment" {
+                meta.layer_type = LayerType::Adjustment;
+                meta.adjustment_data = al.adjustment_data.clone();
+            }
             meta.visible = al.visible;
             meta.opacity = al.opacity.clamp(0.0, 1.0);
             meta.blend_mode = parse_blend_mode_str(&al.blend_mode);
@@ -401,6 +410,7 @@ pub fn hydrate_assembled_document(
             meta.clipped = Some(al.clipped);
             meta.collapsed = Some(al.collapsed);
             meta.parent_id = al.parent_id.clone();
+            meta.rulers = rulers.layers.get(&al.id).cloned();
             meta.expression_color = expr;
             meta.mono_express_black = al.mono_express_black;
             meta.mono_express_white = al.mono_express_white;
@@ -409,6 +419,7 @@ pub fn hydrate_assembled_document(
             meta.layer_sub_color = al.layer_sub_color.clone();
             meta.color_label = al.color_label;
             meta.is_reference = al.is_reference.then_some(true);
+            meta.styles = al.styles.clone();
             if let Some(tone) = al.tone {
                 meta.tone_enabled = Some(true);
                 meta.is_tone_layer = Some(tone.density.is_some());
@@ -535,6 +546,7 @@ pub fn hydrate_assembled_document(
         active_layer_id,
         max_history_steps,
     );
+    doc.perspective_ruler = rulers.take_perspective(|id| doc.is_layer_effectively_visible(id));
     doc.preview_data_url = preview_data_url.clone();
     (doc, preview_data_url)
 }
@@ -590,7 +602,7 @@ pub fn set_canvas_texture(
     Ok(snap)
 }
 
-/// Opens a `.ink`, `.clip`/`.csp`/`.lip`, or `.psd`/`.psb` file directly from raw bytes into
+/// Opens a `.ink`, `.clip`/`.csp`/`.lip`, `.psd`/`.psb` or any file that `import` reads directly from raw bytes into
 /// Rust `DocumentManager` without sending any full-res pixel arrays across IPC.
 pub fn open_document_from_bytes(
     doc_id: String,
@@ -602,8 +614,22 @@ pub fn open_document_from_bytes(
 
     let file_size_bytes = bytes.len() as u64;
     let mut skipped_correction_layers = 0;
+    let mut import_notes = Vec::new();
+    let native = [".ink", ".clip", ".csp", ".lip"].iter().any(|ext| lower.ends_with(ext));
     let (doc, preview_data_url, source_format) = crate::system_perf::run_on_worker_pool(|| -> Result<_, String> {
-        if lower.ends_with(".clip")
+        if let Some(format) = (!native).then(|| crate::import::detect(&file_name, bytes)).flatten() {
+            let mut imported = crate::import::parse(format, bytes)?;
+            imported.name_picture(&file_name);
+            import_notes = imported.notes;
+            let (mut doc, _) = hydrate_assembled_document(imported.doc, doc_id, file_name, max_history);
+            doc.animation_timeline = imported.timeline;
+            let preview = compositor_cpu::composite_document_downscaled_rgba(&doc, 320, true, None)
+                .ok()
+                .and_then(|(pw, ph, prgba)| encode_rgba8_to_png(pw, ph, &prgba).ok())
+                .map(|p| png_bytes_to_data_url(&p));
+            doc.preview_data_url = preview.clone();
+            Ok((doc, preview, format.name().to_string()))
+        } else if lower.ends_with(".clip")
             || lower.ends_with(".csp")
             || lower.ends_with(".lip")
         {
@@ -622,8 +648,6 @@ pub fn open_document_from_bytes(
             || lower.ends_with(".bmp")
             || lower.ends_with(".gif")
             || lower.ends_with(".ico")
-            || lower.ends_with(".tif")
-            || lower.ends_with(".tiff")
         {
             let (w, h, rgba) = crate::wic_codec::decode_image_rgba8(bytes)?;
             let stem = std::path::Path::new(&file_name)
@@ -671,6 +695,8 @@ pub fn open_document_from_bytes(
                 .map(|p| png_bytes_to_data_url(&p));
             doc.preview_data_url = preview.clone();
             Ok((doc, preview, "image".to_string()))
+        } else if let Some(reason) = crate::import::refusal(&file_name, bytes) {
+            Err(reason)
         } else {
             // Default: InkStudio `.ink` v2 ZIP archive (parallel decode directly into SparseLayerGrid)
             let doc = parse_ink_document(bytes, doc_id, &file_name, max_history)?;
@@ -697,6 +723,7 @@ pub fn open_document_from_bytes(
         source_format,
         file_size_bytes,
         skipped_correction_layers,
+        import_notes,
     })
 }
 
@@ -1008,6 +1035,18 @@ pub fn sync_layers(
                 }
             }
         });
+        // The app only learns about new lines after the engine: its list can be a moment old.
+        // Lines change through `vector_edit`.
+        let mut layers = layers;
+        for l in &mut layers {
+            if l.layer_type != LayerType::Vector || l.vector_strokes.is_none() {
+                continue;
+            }
+            let known = doc.layer(&l.id).filter(|old| old.meta.layer_type == LayerType::Vector);
+            if let Some(strokes) = known.and_then(|old| old.meta.vector_strokes.clone()) {
+                l.vector_strokes = Some(strokes);
+            }
+        }
         doc.sync_layers_metadata(layers, active_layer_id);
         if let Some(bl) = before_layers {
             let after_grids = duplicates
@@ -1672,7 +1711,7 @@ pub fn push_history_meta(
         canvas_resize_delta: None,
         document_state_delta,
         selection_delta: None,
-        stroke_list_delta: None,
+        stroke_list_deltas: Vec::new(),
         content_delta: None,
         peer_id: None,
         stroke_id: None,
@@ -2083,7 +2122,7 @@ pub fn export_document_image_bytes(
     Ok((w, h, encoded))
 }
 
-/// Decodes an image buffer (PNG/JPEG/WebP/BMP/GIF) directly in Rust and inserts it as a new
+/// Decodes an image buffer (PNG/JPEG/WebP/BMP/GIF, or a file of another program) directly in Rust and inserts it as a new
 /// centered raster layer in the document (with CoW Undo).
 pub fn import_image_as_layer(
     doc_id: &str,
@@ -2095,7 +2134,10 @@ pub fn import_image_as_layer(
     record_history: bool,
 ) -> Result<(DocumentMetaSnapshot, CollabLocalPixels), String> {
     native_engine::barrier_flush_active_stroke(true);
-    let (img_w, img_h, rgba) = crate::wic_codec::decode_image_rgba8(bytes)?;
+    let (img_w, img_h, rgba) = match crate::import::flat_picture(&name, bytes) {
+        Some(picture) => picture?,
+        None => crate::wic_codec::decode_image_rgba8(bytes)?,
+    };
     let docs = documents_handle();
     let res = {
         let mut mgr = docs.write();
@@ -3171,6 +3213,7 @@ mod tests {
             stroke_color: Some("#000000".to_string()),
         };
         let parsed = ParsedDocumentAssembled {
+            rulers: Default::default(),
             width: 256,
             height: 256,
             dpi: 300,
@@ -3199,9 +3242,11 @@ mod tests {
                 mask: None,
                 comic_frames: Some(vec![frame.clone()]),
                 text_data: None,
+                adjustment_data: None,
                 tone: None,
                 color_label: None,
                 is_reference: false,
+                styles: None,
             }],
         };
 
@@ -3291,6 +3336,7 @@ mod tests {
         rgba[0..4].copy_from_slice(&[0, 0, 0, 255]);
         let text_data = serde_json::json!({ "text": "Hi", "fontSize": 100.0, "x": 0, "y": 0 });
         let parsed = ParsedDocumentAssembled {
+            rulers: Default::default(),
             width: 256,
             height: 256,
             dpi: 600,
@@ -3319,9 +3365,11 @@ mod tests {
                 mask: None,
                 comic_frames: None,
                 text_data: Some(text_data.clone()),
+                adjustment_data: None,
                 tone: None,
                 color_label: None,
                 is_reference: false,
+                styles: None,
             }],
         };
 
@@ -3367,11 +3415,14 @@ mod tests {
             mask: None,
             comic_frames: None,
             text_data: None,
+            adjustment_data: None,
             tone: None,
             color_label: None,
             is_reference: false,
+            styles: None,
         };
         let parsed = ParsedDocumentAssembled {
+            rulers: Default::default(),
             width: 64,
             height: 64,
             color_mode: "color".to_string(),
@@ -3416,6 +3467,7 @@ mod tests {
         mono_rgba[4..8].copy_from_slice(&[255, 255, 255, 255]);
 
         let parsed = ParsedDocumentAssembled {
+            rulers: Default::default(),
             width: 256,
             height: 256,
             dpi: 300,
@@ -3449,9 +3501,11 @@ mod tests {
                     mask: None,
                     comic_frames: None,
                     text_data: None,
+                    adjustment_data: None,
                     tone: None,
                     color_label: None,
                     is_reference: false,
+                    styles: None,
                 },
                 AssembledLayer {
                     id: "csp-mono".to_string(),
@@ -3480,9 +3534,11 @@ mod tests {
                     mask: None,
                     comic_frames: None,
                     text_data: None,
+                    adjustment_data: None,
                     tone: None,
                     color_label: None,
                     is_reference: false,
+                    styles: None,
                 },
             ],
         };

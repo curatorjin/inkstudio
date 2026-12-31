@@ -1,4 +1,4 @@
-import React, { useRef, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { Eraser, Droplets, Sun, Moon, Square, Radio, Spline } from '../../icons';
 import type { BrushSettings } from '../../types/editor';
 import { useUiStore } from '../../stores';
@@ -17,11 +17,15 @@ import {
   toNativeScratchpadStrokes,
 } from '../../utils/scratchpadRenderer';
 import { useI18n } from '../../i18n';
+import { useLengthFormat } from '../../utils/lengthUnit';
 
 type ScratchpadBg = 'dark' | 'gray' | 'white';
 
+/** Sheet size until the real one is measured */
 const SCRATCHPAD_W = 560;
 const SCRATCHPAD_H = 440;
+/** Longest side the native renderer draws */
+const SCRATCHPAD_MAX_SIDE = 2048;
 const MAX_RECORDED_STROKES = 24;
 
 const BG_COLORS: Record<ScratchpadBg, string> = {
@@ -50,15 +54,20 @@ export interface BrushStudioScratchpadProps {
   onLivePressureChange?: (rawPressure: number | null) => void;
 }
 
+/** Largest brush that still shows something on the small sheet */
+const MAX_SHOWN_SIZE = 220;
+
 export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
   brushSettings,
   onPatchSettings,
   onLivePressureChange,
 }) => {
   const { t, tc } = useI18n();
+  const length = useLengthFormat();
   const globalPressureCurve = useUiStore((s) => s.appSettings.pressureCurve);
   const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const draftCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const [bgMode, setBgMode] = useState<ScratchpadBg>('white');
   const [testColor, setTestColor] = useState<string>(brushSettings.color || '#1d4ed8');
   const [useActiveColor, setUseActiveColor] = useState<boolean>(true);
@@ -67,6 +76,10 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
   const [strokeCount, setStrokeCount] = useState<number>(0);
   const [renderRevision, setRenderRevision] = useState<number>(0);
 
+  const shownBrush = useMemo(
+    () => (brushSettings.size > MAX_SHOWN_SIZE ? { ...brushSettings, size: MAX_SHOWN_SIZE } : brushSettings),
+    [brushSettings]
+  );
   const activeColor = useActiveColor ? brushSettings.color || '#1d4ed8' : testColor;
 
   const strokesRef = useRef<RecordedScratchpadStroke[]>([]);
@@ -112,7 +125,8 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
         tmp.height = h;
         tmp.getContext('2d')?.putImageData(imgData, 0, 0);
         bCtx.clearRect(0, 0, base.width, base.height);
-        bCtx.drawImage(tmp, 0, 0, base.width, base.height);
+        // The sheet was resized while this picture was rendered: never stretch it
+        bCtx.drawImage(tmp, 0, 0);
       }
     }
   }, []);
@@ -143,8 +157,9 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
         color,
         bs.secondaryColor || '#ffffff',
         nativeStrokes,
-        SCRATCHPAD_W,
-        SCRATCHPAD_H
+        baseCanvasRef.current?.width ?? SCRATCHPAD_W,
+        baseCanvasRef.current?.height ?? SCRATCHPAD_H,
+        SCRATCHPAD_MAX_SIDE
       )
         .then((img) => {
           const isCleared = strokesRef.current.length === 0 && !showSampleStrokeRef.current;
@@ -192,6 +207,37 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
     },
     [clearDraftIfIdle, globalPressureCurve, paintRgbaToBase]
   );
+
+  // The canvases follow the size of the sheet, so dabs keep their proportions in any window
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!sheet || typeof ResizeObserver === 'undefined') return undefined;
+    const fit = () => {
+      const base = baseCanvasRef.current;
+      const draft = draftCanvasRef.current;
+      const { clientWidth, clientHeight } = sheet;
+      if (!base || !draft || clientWidth < 1 || clientHeight < 1) return;
+      const k = Math.min(1, SCRATCHPAD_MAX_SIDE / Math.max(clientWidth, clientHeight));
+      const w = Math.max(32, Math.round(clientWidth * k));
+      const h = Math.max(32, Math.round(clientHeight * k));
+      if (base.width === w && base.height === h) return;
+      // Resizing a canvas clears it: keep the picture, strokes frozen with Live off have no other copy
+      const kept = document.createElement('canvas');
+      kept.width = base.width;
+      kept.height = base.height;
+      kept.getContext('2d')?.drawImage(base, 0, 0);
+      base.width = w;
+      base.height = h;
+      base.getContext('2d')?.drawImage(kept, 0, 0);
+      draft.width = w;
+      draft.height = h;
+      setRenderRevision((r) => r + 1);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, []);
 
   // Re-render once custom tip / paper texture / dual tip images finish async browser decode
   useEffect(() => {
@@ -252,7 +298,7 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
     const token = ++renderTokenRef.current;
     const clearGen = clearGenRef.current;
     if (isNativeCanvasActive()) {
-      dispatchGpuRender(token, clearGen, brushSettings, activeColor, strokesToRender);
+      dispatchGpuRender(token, clearGen, shownBrush, activeColor, strokesToRender);
     } else {
       lastPaintedTokenRef.current = token;
       renderScratchpadStrokes2D(
@@ -260,14 +306,14 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
         base.width,
         base.height,
         strokesToRender,
-        brushSettings,
+        shownBrush,
         activeColor,
         globalPressureCurve
       );
       clearDraftIfIdle();
     }
   }, [
-    brushSettings,
+    shownBrush,
     activeColor,
     globalPressureCurve,
     livePreview,
@@ -332,7 +378,7 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
     const dCtx = draft?.getContext('2d');
     if (!draft || !dCtx) return;
     dCtx.clearRect(0, 0, draft.width, draft.height);
-    renderSingleScratchpadStroke2D(dCtx, stroke, brushSettings, activeColor, globalPressureCurve);
+    renderSingleScratchpadStroke2D(dCtx, stroke, shownBrush, activeColor, globalPressureCurve);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -589,6 +635,7 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
       {/* Framed Interactive Dual-Canvas Live Painting Surface */}
       <div className="flex-1 min-h-0 p-2.5 bg-ui-void flex">
         <div
+          ref={sheetRef}
           className="relative flex-1 rounded-ui-md border border-ui-default overflow-hidden select-none touch-none"
           style={{ backgroundColor: BG_COLORS[bgMode] }}
         >
@@ -634,7 +681,7 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
               className="flex-1 min-w-0 accent-[var(--ui-accent)] h-1 cursor-pointer"
             />
             <span className="font-ui-mono tabular-nums text-ui-secondary w-9 text-right shrink-0">
-              {Math.round(brushSettings.size ?? 14)}px
+              {length.format(length.roundPx(brushSettings.size ?? 14))}
             </span>
           </label>
           <div className="w-px h-3.5 bg-ui-subtle shrink-0" />
@@ -694,7 +741,7 @@ export const BrushStudioScratchpad: React.FC<BrushStudioScratchpadProps> = ({
         </div>
 
         <div className="flex items-center gap-2 font-ui-mono tabular-nums text-ui-secondary shrink-0">
-          <span title={t('Brush Size')}>{Math.round(brushSettings.size ?? 14)}px</span>
+          <span title={t('Brush Size')}>{length.format(length.roundPx(brushSettings.size ?? 14))}</span>
           <span className="text-ui-disabled">·</span>
           <span title={t('Opacity')}>{Math.round((brushSettings.opacity ?? 1) * 100)}%</span>
           <span className="text-ui-disabled">·</span>

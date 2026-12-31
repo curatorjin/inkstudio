@@ -1650,9 +1650,28 @@ impl RoomState {
             .iter_mut()
             .find(|l| layer_id_of(l) == Some(layer_id))
         {
+            // Edited lines come as a change. The whole list next to it is for older versions.
+            let change = obj
+                .get("strokeChange")
+                .and_then(|v| ink_engine::history::StrokeListChange::deserialize(v).ok())
+                .and_then(|c| ink_engine::history::StrokeListDelta::new(layer_id, c));
+            if let Some(change) = &change {
+                if layer.get("type").and_then(|v| v.as_str()) == Some("vector") {
+                    let list = layer
+                        .entry("vectorStrokes".to_string())
+                        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                    if let Some(list) = list.as_array_mut() {
+                        change.apply(list, false);
+                        list.truncate(MAX_SYNC_VECTOR_STROKES);
+                    }
+                }
+            }
             if let Some(patch) = obj.get("patch").and_then(|v| v.as_object()) {
                 for (k, v) in patch {
                     if is_forbidden_json_key(k) || k == "id" {
+                        continue;
+                    }
+                    if k == "vectorStrokes" && change.is_some() {
                         continue;
                     }
                     if k == "hasMask" && v.as_bool() == Some(false) {
@@ -8441,6 +8460,19 @@ mod tests {
         let strokes = room.doc.layers[0]["vectorStrokes"].as_array().unwrap();
         assert_eq!(strokes.len(), 1);
         assert_eq!(strokes[0]["id"], "vs-1");
+
+        // An edit of the lines keeps the lines it does not name, whatever the list next to it says
+        let edit = serde_json::json!({
+            "layerId": "vec-1",
+            "patch": { "vectorStrokes": [] },
+            "strokeChange": {
+                "removed": [],
+                "added": [{ "index": 1, "key": ["vs-2", 0], "stroke": { "id": "vs-2" } }]
+            }
+        });
+        room.apply_layer_update(edit.as_object().unwrap());
+        let ids: Vec<_> = room.doc.layers[0]["vectorStrokes"].as_array().unwrap().iter().map(|s| s["id"].clone()).collect();
+        assert_eq!(ids, ["vs-1", "vs-2"]);
 
         // CODE_SELECTIVE_UNDO parsed outside lock marks vector stroke deleted
         let undo_json = serde_json::json!({

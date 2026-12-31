@@ -8,7 +8,7 @@ Painting, comics and animation software for Windows, macOS and Linux. Free, open
 
 ## Download
 
-Current version: [**2.4.1**](https://github.com/praisesora/inkstudio/releases/latest)
+Current version: [**2.5.0**](https://github.com/praisesora/inkstudio/releases/latest)
 
 | System | File | Updates |
 | --- | --- | --- |
@@ -18,6 +18,7 @@ Current version: [**2.4.1**](https://github.com/praisesora/inkstudio/releases/la
 | Linux, any distro | `.AppImage` | Automatic |
 | Debian, Ubuntu, Mint | `.deb` | Manual |
 | Fedora | `.rpm` | Manual |
+| Arch Linux | `.pkg.tar.zst` | Manual |
 
 The macOS build is not notarized. After moving it to Applications, run once:
 
@@ -40,15 +41,16 @@ xattr -cr "/Applications/Ink Studio.app"
 
 | | |
 | --- | --- |
-| **Brushes** | 58 brushes, 3 erasers, Brush Studio, dual tips, custom tips from an image or the canvas |
-| **Color** | Pigment mixing, impasto, color wheel, 3D color sphere, color sets |
-| **Editing** | Vector and adjustment layers, filters with live preview, Liquify, Puppet Warp, Mesh and Cage transforms, gap-closing fill |
-| **Comics** | Multi-page projects, spreads, print guides, page numbers, panels, vertical text, screentones, perspective rulers |
-| **3D** | Poseable figures, hands and heads, face and body sliders, skeleton view, hand scanner for your camera, custom models, camera with perspective control, lighting studio |
+| **Brushes** | 104 brushes, 40 decoration brushes, 3 erasers, Brush Studio, dual tips, custom tips from an image or the canvas, QuickShape. Import from Photoshop, Clip Studio, Krita, Procreate, MyPaint and Moko |
+| **Color** | Pigment mixing, impasto, color wheel, 3D color sphere, OKLCH disc, color sets |
+| **Editing** | Vector layers with lines you can reshape after drawing, adjustment layers, border effect, filters with live preview, Liquify, Puppet Warp, Mesh and Cage transforms, gap-closing fill |
+| **Comics** | Multi-page projects, reading mode, spreads, print guides, page numbers, panels, vertical text, screentones, perspective rulers, layer and symmetry rulers |
+| **3D** | Poseable figures, hands and heads, painting on models with your own brushes, 3D strokes for hair and folds, face and body sliders, skeleton view, hand scanner for your camera, custom models posed by every joint, poses from files, ink outline, camera with perspective control, lighting studio |
 | **Animation** | Tracks, onion skin, motion keys, symbols, camera, sound, motion blur |
 | **Collaboration** | Shared canvas by room code, live strokes, chat, roles, layer locking |
 | **Clip Studio** | Import of brushes, fonts, `.clip` files and `.cmc` projects, saving raster layers back to `.clip` |
-| **Workspace** | Themes, layout presets, remappable shortcuts, Photoshop, Clip Studio and Krita key presets, time-lapse |
+| **Other programs** | Layered files of Krita, Procreate, PaintTool SAI, GIMP and Photoshop, with a list of what could not be carried over |
+| **Workspace** | Three interface designs, icon packs, themes, layout presets, remappable shortcuts, Photoshop, Clip Studio and Krita key presets, time-lapse |
 
 Interface languages: English, Simplified Chinese, Japanese, Spanish.
 
@@ -61,13 +63,14 @@ Interface languages: English, Simplified Chinese, Japanese, Spanish.
 
 | | |
 | --- | --- |
-| Open | `.ink` `.psd` `.psb` `.clip` `.csp` `.lip` `.cmc` `.png` `.jpg` `.webp` `.gif` `.bmp` `.svg` |
+| Open | `.ink` `.psd` `.psb` `.clip` `.csp` `.lip` `.cmc` `.kra` `.krz` `.ora` `.procreate` `.sai` `.sai2` `.xcf` `.png` `.jpg` `.webp` `.gif` `.bmp` `.svg` `.tif` `.heic` `.avif` |
 | Save | `.ink` `.psd` `.psb` `.clip` (raster layers of an opened file) `.png` `.jpg` `.webp` |
 | Comic export | `.png` `.jpg` `.cbz` `.pdf` |
 | Animation export | `.gif` `.apng` `.webm` `.mp4` `.mov` PNG sequence |
-| Brushes | `.inkb` `.sut` `.sutg` |
-| Palettes | `.cls` `.png` |
+| Brushes | `.inkb` `.sut` `.sutg` `.abr` `.kpp` `.bundle` `.gbr` `.gih` `.brush` `.brushset` `.mokobrushes` `.myb` `.tpl` |
+| Palettes | `.cls` `.png` `.swatches` `.aco` `.ase` `.gpl` `.kpl` `.act` |
 | 3D models | `.glb` `.gltf` `.obj` `.fbx` |
+| 3D poses | `.bvh` `.jsmp` |
 | Fonts | `.ttf` `.otf` `.ttc` `.otc` |
 
 ## Building
@@ -111,6 +114,11 @@ sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf pk
 Shader compiler (Windows):
 
 - [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) by Microsoft, [University of Illinois/NCSA Open Source License](https://github.com/microsoft/DirectXShaderCompiler/blob/main/LICENSE.TXT).
+
+Files of other programs:
+
+- [libmypaint](https://github.com/mypaint/libmypaint) by Martin Renold and contributors, ISC License. Changes: ported to Rust. It paints imported MyPaint brushes.
+- [libsai](https://github.com/Wunkolo/libsai) by Wunkolo, MIT License. The structure of PaintTool SAI files comes from it.
 
 Hand scanner:
 

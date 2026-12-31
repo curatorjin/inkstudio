@@ -11,7 +11,7 @@ import {
 } from '../icons';
 import { ToolType } from '../types/editor';
 import { ThemePreset } from '../types/settings';
-import { BRUSH_SIZE_PRESETS } from '../utils/brushPresetManager';
+import { useLengthFormat } from '../utils/lengthUnit';
 import { useI18n } from '../i18n';
 import { getActiveCssZoom } from '../utils/interfaceScale';
 
@@ -44,6 +44,7 @@ export const BrushSizePalette: React.FC<BrushSizePaletteProps> = React.memo(({
   themePreset = 'modern',
 }) => {
   const { t, td } = useI18n();
+  const length = useLengthFormat();
   // The menu is wider than a narrow panel, which would cut it off, so it opens on top of the page
   const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const showMenu = menuPos !== null;
@@ -172,7 +173,7 @@ export const BrushSizePalette: React.FC<BrushSizePaletteProps> = React.memo(({
       className={`@container flex flex-col h-full min-h-0 select-none bg-ui-panel text-ui-primary ${className}`}
     >
       {!hideHeader && (
-        <div className="h-7 px-2 @max-[7rem]:px-0.5 flex items-center justify-between shrink-0 relative bg-ui-header border-b border-ui-subtle text-ui-primary">
+        <div className="min-h-7 px-2 @max-[7rem]:px-0.5 @max-[4rem]:flex-col flex items-center justify-between shrink-0 relative bg-ui-header border-b border-ui-subtle text-ui-primary">
           <div className="flex items-center space-x-1.5 min-w-0">
             <div className="relative">
               <button
@@ -218,7 +219,7 @@ export const BrushSizePalette: React.FC<BrushSizePaletteProps> = React.memo(({
                     </button>
                   )}
                   <div className="px-3 py-1 text-[10px] font-ui-mono tabular-nums text-ui-muted border-t border-ui-subtle mt-1">
-                    {t('Current: {size} px', { size: currentSize })}
+                    {t('Current: {size}', { size: length.format(currentSize) })}
                   </div>
                 </div>,
                 document.body
@@ -237,15 +238,15 @@ export const BrushSizePalette: React.FC<BrushSizePaletteProps> = React.memo(({
           </div>
 
           <span className="text-[10px] font-ui-mono tabular-nums px-1.5 @max-[7rem]:px-0.5 py-0.5 rounded-ui-xs shrink-0 bg-ui-input text-ui-accent">
-            {currentSize}px
+            {length.format(currentSize)}
           </span>
         </div>
       )}
 
       {/* Responsive CSP-style grid of brush size presets */}
       <div className="px-2 @max-[7rem]:px-1 py-1 flex-1 min-h-0 overflow-y-auto">
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(32px,1fr))] gap-px">
-          {BRUSH_SIZE_PRESETS.map((preset) => {
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(32px,100%),1fr))] gap-px">
+          {length.brushSizes.map((preset) => {
             const isSelected = Math.abs(currentSize - preset) < 0.05;
 
             return (
@@ -253,7 +254,7 @@ export const BrushSizePalette: React.FC<BrushSizePaletteProps> = React.memo(({
                 key={preset}
                 type="button"
                 onClick={() => onSelectSize(preset)}
-                title={`${preset} px`}
+                title={length.format(preset)}
                 aria-pressed={isSelected}
                 className={`h-10 flex flex-col items-center justify-between py-1 px-0.5 rounded-ui-xs transition-colors cursor-pointer relative ${
                   isSelected
@@ -266,7 +267,7 @@ export const BrushSizePalette: React.FC<BrushSizePaletteProps> = React.memo(({
                 </div>
 
                 <span className="text-[9px] font-ui-mono tabular-nums tracking-tight leading-none text-center">
-                  {preset}
+                  {length.toUnit(preset)}
                 </span>
               </button>
             );

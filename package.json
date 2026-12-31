@@ -1,7 +1,7 @@
 {
   "name": "ink-studio",
   "private": true,
-  "version": "2.4.1",
+  "version": "2.5.0",
   "description": "Collaborative Drawing Studio",
   "author": "Sora",
   "license": "GPL-3.0",
@@ -25,8 +25,8 @@
     "ag-psd": "^31.0.2",
     "fflate": "^0.8.3",
     "lucide-react": "^1.48.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",
     "three": "^0.186.1"
   },

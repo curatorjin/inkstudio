@@ -1,6 +1,6 @@
 pkgbase = ink-studio-bin
 	pkgdesc = Painting, comics and animation software
-	pkgver = 2.4.1
+	pkgver = 2.5.0
 	pkgrel = 1
 	url = https://github.com/praisesora/inkstudio
 	arch = x86_64
@@ -23,11 +23,11 @@ pkgbase = ink-studio-bin
 	optdepends = ffmpeg: time-lapse recording
 	optdepends = vulkan-driver: GPU canvas (CPU mode is used without it)
 	optdepends = xdg-desktop-portal-impl: file dialogs
-	provides = ink-studio=2.4.1
+	provides = ink-studio=2.5.0
 	conflicts = ink-studio
 	options = !strip
 	options = !debug
-	source = https://github.com/praisesora/inkstudio/releases/download/v2.4.1/Ink.Studio_2.4.1_amd64.deb
-	sha256sums = 8bbac935acd90a9e29c196326152feec60302c237184d190d8c35491b2816f9a
+	source = https://github.com/praisesora/inkstudio/releases/download/v2.5.0/Ink.Studio_2.5.0_amd64.deb
+	sha256sums = 809a3dd0afac52211d689474f289a25d42f574b2a33ea46a2c5e6fe36f87aac9
 
 pkgname = ink-studio-bin

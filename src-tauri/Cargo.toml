@@ -1,6 +1,6 @@
 [package]
 name = "ink-studio"
-version = "2.4.1"
+version = "2.5.0"
 description = "Collaborative Drawing Studio"
 authors = ["Sora"]
 license = "GPL-3.0"
@@ -44,6 +44,14 @@ hex = "0.4"
 rayon = "1.10"
 flate2 = "1.0"
 rusqlite = { version = "0.32", features = ["bundled", "serialize"] }
+# Files of other programs (`import`).
+encoding_rs = "0.8"
+heifer = { version = "1.12", default-features = false, features = ["heic", "avif", "unci-compression"] }
+moxcms = "0.8"
+plist = "1.10"
+resvg = "0.51"
+roxmltree = "0.21"
+tiff = { version = "0.11", features = ["zstd"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Native folder picker for sketch practice exports.

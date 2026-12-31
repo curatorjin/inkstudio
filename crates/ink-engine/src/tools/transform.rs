@@ -341,6 +341,89 @@ pub fn eval_affine_point(aff: &AffineState, u: f64, v: f64) -> Point2D {
     }
 }
 
+/// Where a transform moves the points of a layer. Its lines go there together with the pixels.
+pub(crate) struct PointMap {
+    shot: TransformSessionSnapshot,
+    homography: Option<[f64; 9]>,
+    /// Vertices of the puppet mesh before the pins moved them.
+    puppet_rest: Vec<Point2D>,
+}
+
+impl PointMap {
+    pub(crate) fn new(shot: TransformSessionSnapshot, puppet_rest: Vec<Point2D>) -> Self {
+        let homography = solve_homography_from_unit_square(&shot.corners);
+        Self { shot, homography, puppet_rest }
+    }
+
+    pub(crate) fn doc_id(&self) -> &str {
+        &self.shot.doc_id
+    }
+
+    pub(crate) fn layer_ids(&self) -> &[LayerId] {
+        &self.shot.target_layer_ids
+    }
+
+    /// Whether straight lines stay straight and every place is scaled the same.
+    pub(crate) fn is_affine(&self) -> bool {
+        self.shot.mode == TransformMode::Affine
+    }
+
+    pub(crate) fn map(&self, x: f64, y: f64) -> (f64, f64) {
+        let shot = &self.shot;
+        let b = shot.source_bounds;
+        let u = (x - f64::from(b.x)) / f64::from(b.width.max(1));
+        let v = (y - f64::from(b.y)) / f64::from(b.height.max(1));
+        let here = Point2D { x, y };
+        let p = match shot.mode {
+            TransformMode::Affine => eval_affine_point(&shot.affine, u, v),
+            TransformMode::Perspective => {
+                self.homography.as_ref().and_then(|h| apply_homography(h, u, v)).unwrap_or(here)
+            }
+            TransformMode::Mesh => eval_mesh_catmull_rom(&shot.mesh, u, v),
+            TransformMode::Cage if shot.cage.closed && shot.cage.rest_points.len() >= 3 => {
+                eval_cage_mvc(&shot.cage.rest_points, &shot.cage.points, here)
+            }
+            TransformMode::Cage => here,
+            TransformMode::Puppet => self.map_puppet(here),
+        };
+        (p.x, p.y)
+    }
+
+    /// The triangle around the point carries it along; beside the mesh, the closest one does.
+    fn map_puppet(&self, p: Point2D) -> Point2D {
+        let (rest, moved) = (&self.puppet_rest, &self.shot.puppet.mesh_vertices);
+        if self.shot.puppet.pins.is_empty() || rest.len() != moved.len() {
+            return p;
+        }
+        let mut best: Option<(f64, Point2D)> = None;
+        for &[a, b, c] in &self.shot.puppet.mesh_triangles {
+            let (pa, pb, pc) = (rest[a], rest[b], rest[c]);
+            let det = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y);
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let wb = ((p.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (p.y - pa.y)) / det;
+            let wc = ((pb.x - pa.x) * (p.y - pa.y) - (p.x - pa.x) * (pb.y - pa.y)) / det;
+            let wa = 1.0 - wb - wc;
+            let inside = wa.min(wb).min(wc).min(0.0);
+            if best.is_none_or(|(d, _)| inside > d) {
+                let (ma, mb, mc) = (moved[a], moved[b], moved[c]);
+                best = Some((
+                    inside,
+                    Point2D {
+                        x: ma.x * wa + mb.x * wb + mc.x * wc,
+                        y: ma.y * wa + mb.y * wb + mc.y * wc,
+                    },
+                ));
+                if inside == 0.0 {
+                    break;
+                }
+            }
+        }
+        best.map_or(p, |(_, q)| q)
+    }
+}
+
 /// Solves 3×3 projective homography mapping unit square `[(0,0),(1,0),(1,1),(0,1)]` -> `dst[0..4]`.
 pub fn solve_homography_from_unit_square(dst: &[Point2D; 4]) -> Option<[f64; 9]> {
     let src = [
@@ -2071,6 +2154,11 @@ impl GpuTransformEngine {
                 )
             }
         }
+    }
+
+    /// The active transform for the lines of vector layers, and whether it moves only the selection.
+    pub(crate) fn point_map(&self) -> Option<(PointMap, bool)> {
+        self.active.then(|| (PointMap::new(self.snapshot(), self.puppet_rest_verts.clone()), self.from_selection))
     }
 
     /// Commits high-quality Lanczos-3 baked tiles across all transformed layers with a single

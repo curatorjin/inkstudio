@@ -55,3 +55,25 @@ export interface StraightRuler {
   locked: boolean;         // Frozen in place (pointer-events disabled on bar/handles)
   snapEnabled: boolean;    // Real-time stroke snapping active
 }
+
+export type LayerRulerKind = 'radial' | 'parallel' | 'concentric' | 'guide' | 'symmetry';
+
+/** Layers a ruler works for: its own, all in the folder of its layer, or every layer. */
+export type LayerRulerScope = 'layer' | 'folder' | 'all';
+
+/** Ruler that belongs to a layer. The engine snaps to it, see `stroke/layer_rulers.rs`. */
+export interface LayerRuler {
+  id: string;
+  kind: LayerRulerKind;
+  scope: LayerRulerScope;
+  visible: boolean;        // Hidden rulers do not snap
+  snapEnabled: boolean;
+  locked: boolean;         // No handles on the canvas
+  x: number;               // Center in Document Canvas Space
+  y: number;
+  angle: number;           // Clockwise degrees
+  radiusX: number;         // Concentric rulers only
+  radiusY: number;
+  lines?: number;          // Symmetry rulers only: lines from the center outwards, 2 if not set
+  mirror?: boolean;        // Symmetry rulers only: mirrors at the lines, needs an even number of them
+}

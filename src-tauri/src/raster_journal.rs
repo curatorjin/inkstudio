@@ -220,7 +220,7 @@ impl JournalWorker {
                             ty: d.coord.ty,
                         });
                     }
-                    if let Some(ref strokes) = entry.stroke_list_delta {
+                    for strokes in &entry.stroke_list_deltas {
                         stroke_layers.insert(&strokes.layer_id);
                     }
                     if let Some(ref content) = entry.content_delta {

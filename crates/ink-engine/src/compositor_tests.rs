@@ -521,6 +521,19 @@ fn test_adjustment_luts_and_color_balance_accuracy() {
     assert_eq!(mode, 0);
     assert_eq!(bytes.len(), 256 * 4);
     assert_eq!(bytes[0], 255);
+    // Many small steps are steps too, a steep gamma curve is not
+    let steps: Vec<[u32; 2]> =
+        (0..20).flat_map(|i| [[i * 13, i * 13], [(i * 13 + 12).min(255), i * 13]]).collect();
+    for (data, mode) in [
+        (serde_json::json!({ "type": "curves", "curves": { "rgb": steps } }), 5),
+        (serde_json::json!({ "type": "levels", "gamma": 2.2 }), 0),
+        (serde_json::json!({ "type": "levels", "blackPoint": 40, "gamma": 2.2 }), 0),
+        (serde_json::json!({ "type": "levels", "gamma": 9.99 }), 0),
+        (serde_json::json!({ "type": "levels", "gamma": 0.1 }), 0),
+    ] {
+        let parsed = parse_adjustment_data(&data).unwrap();
+        assert_eq!(build_adjustment_lut_rgba8(&parsed).0, mode, "{data}");
+    }
 }
 
 #[test]
@@ -1640,6 +1653,65 @@ fn test_correction_layers_match_the_tonal_commands() {
     }
 }
 
+/// The blend modes that mix hue, saturation and luminosity work on correction layers on the CPU too.
+#[test]
+fn test_correction_layers_blend_whole_colors_like_the_gpu() {
+    use crate::io::compositor_cpu::CompiledAdjustment;
+
+    let mut meta = LayerNodeMeta::new_raster("adj", "Adj");
+    meta.layer_type = LayerType::Adjustment;
+    meta.adjustment_data = Some(serde_json::json!({ "type": "gradient-map", "interpolation": "linear",
+        "stops": [{ "position": 0, "color": "#402010" }, { "position": 1, "color": "#ffa060" }] }));
+    let compiled = CompiledAdjustment::from_meta(&meta).unwrap();
+    let blend = |mode, mut px: [u8; 4]| {
+        compiled.apply_to_tile(&mut px, 1.0, mode, None, None);
+        px
+    };
+    // Color keeps the luminosity below: brown on mid gray has the 0.3 / 0.59 / 0.11 mean of the gray
+    let [r, g, b, _] = blend(BlendMode::Color, [128, 128, 128, 255]).map(f32::from);
+    assert!((0.3 * r + 0.59 * g + 0.11 * b - 128.0).abs() < 1.5 && r > g && g > b, "{r} {g} {b}");
+
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = try_headless_renderer(64, 64) else {
+        return;
+    };
+    let colors: [[u8; 4]; 6] = [
+        [0, 0, 0, 255],
+        [255, 255, 255, 255],
+        [128, 128, 128, 255],
+        [200, 120, 40, 255],
+        [40, 90, 210, 255],
+        [20, 230, 60, 255],
+    ];
+    for mode in [
+        BlendMode::Hue,
+        BlendMode::Saturation,
+        BlendMode::Color,
+        BlendMode::Luminosity,
+        BlendMode::DarkerColor,
+        BlendMode::LighterColor,
+    ] {
+        meta.blend_mode = mode;
+        let mut doc = make_empty_doc("doc-correction-blend", 48, 8);
+        for meta in [meta.clone(), LayerNodeMeta::new_raster("base", "Base")] {
+            let grid = SparseLayerGrid::new(TileFormat::Color32Bit);
+            doc.layers.push(LayerNode { meta, grid });
+        }
+        for (x, color) in colors.iter().enumerate() {
+            fill_layer_rect(&mut doc, "base", RectI32::new(x as i32 * 8, 0, 8, 8), *color);
+        }
+        let (w, _, rgba) =
+            renderer.render_document_flattened(&doc, None, &FlattenOptions::default()).unwrap();
+        for (x, color) in colors.iter().enumerate() {
+            let (got, want) = (pixel_at(&rgba, w, x as u32 * 8 + 4, 4), blend(mode, *color));
+            assert!(
+                got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 3),
+                "{mode:?} on {color:?}: GPU {got:?}, CPU {want:?}"
+            );
+        }
+    }
+}
+
 /// Corrections with hard steps give only their own colors, also on values between two 8-bit steps.
 #[test]
 fn test_stepped_corrections_have_no_colors_in_between() {
@@ -1657,6 +1729,14 @@ fn test_stepped_corrections_have_no_colors_in_between() {
         serde_json::json!({ "type": "posterization", "levels": 2 }),
         serde_json::json!({ "type": "binarization", "threshold": 128 }),
         serde_json::json!({ "type": "binarization", "threshold": 74 }),
+        serde_json::json!({ "type": "curves",
+            "curves": { "rgb": [[0, 0], [127, 0], [128, 255], [255, 255]] } }),
+        serde_json::json!({ "type": "levels", "blackPoint": 127, "whitePoint": 128, "gamma": 1 }),
+        serde_json::json!({ "type": "curves",
+            "curves": { "rgb": [[0, 0], [1, 255], [255, 255]] } }),
+        serde_json::json!({ "type": "gradient-map", "interpolation": "linear", "stops": [
+            { "position": 0, "color": "#000000" }, { "position": 0.5, "color": "#000000" },
+            { "position": 0.5, "color": "#ffffff" }, { "position": 1, "color": "#ffffff" }] }),
     ] {
         let mut adjustment = LayerNodeMeta::new_raster("adj", "Adj");
         adjustment.layer_type = LayerType::Adjustment;
@@ -1712,6 +1792,107 @@ fn test_correction_settings_are_kept_in_range() {
         assert_eq!(px[3], 255);
     }
     assert!(parse_adjustment_data(&serde_json::json!({ "type": "unknown" })).is_none());
+}
+
+#[test]
+fn test_gpu_stroke_goes_around_a_folder_and_not_around_its_layers() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = try_headless_renderer(128, 128) else {
+        return;
+    };
+    for folder_type in [LayerType::Folder, LayerType::FrameFolder] {
+        let mut doc = make_empty_doc("doc-folder-stroke", 128, 128);
+        let mut folder = LayerNodeMeta::new_folder("folder", "Folder");
+        folder.layer_type = folder_type;
+        folder.styles = Some(serde_json::json!({
+            "stroke": { "enabled": true, "size": 6, "color": "#ff0000", "opacity": 1.0, "position": "outside" }
+        }));
+        let mut metas = vec![folder];
+        for id in ["left", "right"] {
+            let mut meta = LayerNodeMeta::new_raster(id, id);
+            meta.parent_id = Some("folder".into());
+            metas.push(meta);
+        }
+        for meta in metas {
+            doc.layers.push(LayerNode { meta, grid: SparseLayerGrid::new(TileFormat::Color32Bit) });
+        }
+        // Two layers side by side: no stroke between them
+        fill_layer_rect(&mut doc, "left", RectI32::new(40, 40, 24, 48), [0, 0, 255, 255]);
+        fill_layer_rect(&mut doc, "right", RectI32::new(64, 40, 24, 48), [0, 255, 0, 255]);
+        let (w, _, rgba) = renderer
+            .render_document_flattened(&doc, None, &FlattenOptions::default())
+            .unwrap();
+        let row: Vec<_> = [30, 36, 62, 65, 91, 98].map(|x| pixel_at(&rgba, w, x, 64)).into();
+        let (clear, red) = ([0, 0, 0, 0], [255, 0, 0, 255]);
+        assert_eq!(row, [clear, red, [0, 0, 255, 255], [0, 255, 0, 255], red, clear], "{folder_type:?}");
+    }
+}
+
+#[test]
+fn test_gpu_stroke_of_a_masked_folder_follows_the_mask() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = try_headless_renderer(128, 128) else {
+        return;
+    };
+    for folder_type in [LayerType::Folder, LayerType::FrameFolder] {
+        let mut doc = make_empty_doc("doc-masked-stroke", 128, 128);
+        let mut folder = LayerNodeMeta::new_folder("folder", "Folder");
+        folder.layer_type = folder_type;
+        folder.styles = Some(serde_json::json!({
+            "stroke": { "enabled": true, "size": 6, "color": "#ff0000", "opacity": 1.0, "position": "outside" }
+        }));
+        // Shows the left half of the page
+        let mut grid = SparseLayerGrid::new(TileFormat::Color32Bit);
+        let mask: Vec<u8> = (0..128 * 128).map(|i| if i % 128 < 64 { 255 } else { 0 }).collect();
+        grid.write_mask8_rect(&mask, RectI32::new(0, 0, 128, 128), None).unwrap();
+        doc.layers.push(LayerNode { meta: folder, grid });
+        let mut art = LayerNodeMeta::new_raster("art", "Art");
+        art.parent_id = Some("folder".into());
+        doc.layers.push(LayerNode { meta: art, grid: SparseLayerGrid::new(TileFormat::Color32Bit) });
+        fill_layer_rect(&mut doc, "art", RectI32::new(40, 40, 60, 48), [0, 0, 255, 255]);
+        let (w, _, rgba) = renderer
+            .render_document_flattened(&doc, None, &FlattenOptions::default())
+            .unwrap();
+        let row: Vec<_> = [30, 36, 60, 67, 73, 98].map(|x| pixel_at(&rgba, w, x, 64)).into();
+        let (clear, red) = ([0, 0, 0, 0], [255, 0, 0, 255]);
+        assert_eq!(row, [clear, red, [0, 0, 255, 255], red, clear, clear], "{folder_type:?}");
+    }
+}
+
+/// Large pages are exported in parts. The strokes of a layer and of its folders add up, and have
+/// to reach across the seams.
+#[test]
+fn test_strokes_of_nested_folders_have_no_seams_on_large_pages() {
+    let _dx12_guard = crate::lock_dx12_test();
+    let Some(mut renderer) = try_headless_renderer(256, 256) else {
+        return;
+    };
+    let mut doc = make_empty_doc("doc-stroke-seams", 2400, 400);
+    let style = |color: &str| {
+        Some(serde_json::json!({
+            "stroke": { "enabled": true, "size": 60, "color": color, "opacity": 1.0, "position": "outside" }
+        }))
+    };
+    let mut folder = LayerNodeMeta::new_folder("folder", "Folder");
+    folder.styles = style("#ff0000");
+    let mut art = LayerNodeMeta::new_raster("art", "Art");
+    art.parent_id = Some("folder".into());
+    art.styles = style("#00ff00");
+    for meta in [folder, art] {
+        doc.layers.push(LayerNode { meta, grid: SparseLayerGrid::new(TileFormat::Color32Bit) });
+    }
+    // The first part ends between x = 1780 and 1930, depending on its margin
+    for end in (1680..=1840).step_by(8) {
+        doc.layers[1].grid = SparseLayerGrid::new(TileFormat::Color32Bit);
+        fill_layer_rect(&mut doc, "art", RectI32::new(end - 20, 180, 20, 40), [0, 0, 255, 255]);
+        let (w, _, rgba) = renderer
+            .render_document_flattened(&doc, None, &FlattenOptions::default())
+            .unwrap();
+        for d in 2..118 {
+            let color = if d < 58 { [0, 255, 0, 255] } else if d < 62 { continue } else { [255, 0, 0, 255] };
+            assert_eq!(pixel_at(&rgba, w, end as u32 + d, 200), color, "paint up to {end}, {d} px beside it");
+        }
+    }
 }
 
 #[test]

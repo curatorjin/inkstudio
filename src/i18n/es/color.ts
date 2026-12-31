@@ -154,7 +154,7 @@ export const ES_COLOR: TranslationDictionary = {
   'Add active color ({hex}) to "{set}"': 'Añadir el color de dibujo ({hex}) a «{set}»',
   'Set': 'Conjunto',
   'Add current color to set': 'Añadir el color actual al conjunto',
-  'Swatches per row (1–8)': 'Muestras por fila (1–8)',
+  'Swatches per row (1–20)': 'Muestras por fila (1–20)',
   'Color Sets columns': 'Columnas de los conjuntos de colores',
   'Empty color set': 'Conjunto de colores vacío',
   '+ Add {hex}': '+ Añadir {hex}',
@@ -163,9 +163,6 @@ export const ES_COLOR: TranslationDictionary = {
   'New Color Set': 'Nuevo conjunto de colores',
   'Rename Set': 'Cambiar el nombre del conjunto',
   'Duplicate Set': 'Duplicar el conjunto',
-  'Import Color Set (.json, Clip Studio .cls, or .png palette)':
-    'Importar un conjunto de colores (.json, .cls de Clip Studio o paleta .png)',
-  'Import Set (.json, .cls, .png)...': 'Importar conjunto (.json, .cls, .png)...',
   'Export Set (JSON)...': 'Exportar conjunto (JSON)...',
   'Delete Set': 'Eliminar el conjunto',
   'Set Secondary Color': 'Establecer como color de fondo',
@@ -183,6 +180,18 @@ export const ES_COLOR: TranslationDictionary = {
 
   // Built-in Color Set Names & Import Errors (useColorSetsStore.ts)
   'Atelier Neutrals & Values': 'Neutros y valores de atelier',
+  'Manga Grays': 'Grises de manga',
+  'Gray 90%': 'Gris 90 %',
+  'Gray 80%': 'Gris 80 %',
+  'Gray 70%': 'Gris 70 %',
+  'Gray 60%': 'Gris 60 %',
+  'Gray 50%': 'Gris 50 %',
+  'Gray 40%': 'Gris 40 %',
+  'Gray 30%': 'Gris 30 %',
+  'Gray 20%': 'Gris 20 %',
+  'Gray 15%': 'Gris 15 %',
+  'Gray 10%': 'Gris 10 %',
+  'Gray 5%': 'Gris 5 %',
   'Skin & Portrait Tones': 'Tonos de piel y retrato',
   'Manga & Ink Accents': 'Acentos de manga y tinta',
   'Classic Primaries': 'Primarios clásicos',
@@ -197,8 +206,6 @@ export const ES_COLOR: TranslationDictionary = {
   'No valid colors found in Clip Studio color set.':
     'No se encontraron colores válidos en el conjunto de colores de Clip Studio.',
   'No valid colors found in PNG color palette.': 'No se encontraron colores válidos en la paleta PNG.',
-  'Unsupported color set format. Use .json, Clip Studio .cls, or .png palette files.':
-    'Formato de conjunto de colores no compatible. Usa archivos .json, .cls de Clip Studio o paletas .png.',
   'Maximum of 64 color sets reached. Delete a set before importing.':
     'Se alcanzó el máximo de 64 conjuntos de colores. Elimina un conjunto antes de importar.',
 

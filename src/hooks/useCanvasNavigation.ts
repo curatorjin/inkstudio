@@ -1,3 +1,4 @@
+import { getLengthFormat, stepToolSize } from '../utils/lengthUnit';
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { CanvasDimensions, usesFillBrush } from '../types/editor';
 import { toolStoreActions, useToolStore, useUiStore } from '../stores';
@@ -2490,22 +2491,17 @@ export function useCanvasNavigation({
         const dir: -1 | 1 = deltaY < 0 ? 1 : -1;
         const toolState = useToolStore.getState();
         if (toolState.tool === 'liquify') {
-          const nextSize = Math.max(
-            4,
-            Math.min(500, Math.round(stepBrushSizePreset(toolState.liquifySettings.size, dir)))
-          );
+          const nextSize = stepToolSize(toolState.liquifySettings.size, dir, 4, 500);
           toolStoreActions.updateLiquifySettings({ size: nextSize });
         } else if (usesFillBrush(toolState.tool, toolState.fillSettings)) {
-          const nextSize = Math.max(
-            2,
-            Math.min(
-              300,
-              Math.round(stepBrushSizePreset(toolState.fillSettings.brushSize ?? 24, dir))
-            )
-          );
+          const nextSize = stepToolSize(toolState.fillSettings.brushSize ?? 24, dir, 2, 300);
           toolStoreActions.updateFillSettings({ brushSize: nextSize });
         } else {
-          const nextSize = stepBrushSizePreset(toolState.brushSettings.size, dir);
+          const nextSize = stepBrushSizePreset(
+            toolState.brushSettings.size,
+            dir,
+            getLengthFormat().brushSizes
+          );
           toolStoreActions.updateBrushSettings({ size: nextSize });
         }
         return;
@@ -2766,7 +2762,8 @@ export function useCanvasNavigation({
             out.threeFingerTotalDx ?? 0
           );
           if (tg.showGestureToasts) {
-            dispatchActionToast(`${Math.round(nextSize)} px`, 'tool');
+            const length = getLengthFormat();
+            dispatchActionToast(length.format(length.roundPx(nextSize)), 'tool');
           }
         }
         return;

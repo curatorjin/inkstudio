@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { splitOf } from './paint3D/paintLayout';
 
 /** Line thickness as a share of the picture's shorter side, so the preview and the baked layer match */
 const LINE_WIDTH = 0.0019;
@@ -106,7 +107,8 @@ const closed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 export function closeHoles(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   const known = closed.get(geometry);
   if (known) return known;
-  const { index } = geometry;
+  // Cuts made for painting are not holes
+  const index = splitOf(geometry)?.index ?? geometry.index;
   if (!index) return geometry;
 
   const count = geometry.attributes.position.count;

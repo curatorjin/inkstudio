@@ -1453,9 +1453,10 @@ export const NavigatorPanel: React.FC<NavigatorPanelProps> = React.memo(
           </div>
 
           {/* Row 3: Navigator Tone Preview Mode (Color / Split / B/W) + 1-Click Main Canvas Value Check */}
-          <div className="flex items-center justify-between gap-1 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
             <SegmentedControl<NavigatorPreviewMode>
               size="xs"
+              className="flex-wrap max-w-full"
               selectionRole="button"
               aria-label={t('Navigator Preview Mode')}
               value={activePreviewMode}

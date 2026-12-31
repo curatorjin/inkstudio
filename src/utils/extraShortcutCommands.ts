@@ -39,6 +39,7 @@ export const MENU_ITEM_TO_SHORTCUT_ID: Record<string, string> = {
   'select-delete': 'edit.delete',
   'select-transform': 'edit.transform',
   'layer-new-raster': 'layer.newRaster',
+  'layer-new-vector': 'layer.newVector',
   'layer-duplicate': 'layer.duplicate',
   'layer-delete': 'layer.delete',
   'view-zoom-in': 'view.zoomIn',

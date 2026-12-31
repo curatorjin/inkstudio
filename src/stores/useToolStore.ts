@@ -1,3 +1,5 @@
+import type { LineEditActions } from '../hooks/drawing/useLineEditTool';
+import type { VectorEraserMode } from '../utils/vectorEngine';
 import {
   SelectionToolType,
   ToolType,
@@ -17,6 +19,8 @@ import {
   GradientSettings,
   GradientMeshState,
   RetouchSettings,
+  LineToolMode,
+  LineToolSettings,
   PenToolSettings,
   Point2D,
   resolveLiquifyTarget,
@@ -73,7 +77,8 @@ import { uiStoreActions } from './useUiStore';
 import { store3DActions } from './use3DStore';
 
 export interface QuickModifiersState {
-  isAltActive: boolean;
+  /** Tool in use before a temporary modifier-key hold, null when none is held. */
+  toolBeforeHold: ToolType | null;
   isSpaceDown: boolean;
   isShiftDown: boolean;
   isRotateModifier: boolean;
@@ -93,8 +98,12 @@ export interface ToolStoreState {
   lastBrushSettings: BrushSettings | null;
   lastDecorationSettings: BrushSettings | null;
   lastEraserSettings: BrushSettings | null;
+  /** Colors that are drawn: the picked ones as the color mode of the canvas allows them. */
   primaryColor: string;
   secondaryColor: string;
+  /** Colors as they were picked, for swatches and color panels. */
+  pickedPrimaryColor: string;
+  pickedSecondaryColor: string;
   isTransparentColor: boolean;
   recentColors: string[];
   quickModifiers: QuickModifiersState;
@@ -108,6 +117,9 @@ export interface ToolStoreState {
   gradientSettings: GradientSettings;
   retouchSettings: RetouchSettings;
   penSettings: PenToolSettings;
+  lineToolSettings: LineToolSettings;
+  /** What the eraser takes from the lines of vector layers. */
+  vectorEraserMode: VectorEraserMode;
   activeGradientMesh: GradientMeshState | null;
   isPickingCloneSource: boolean;
   cloneSourceAnchor: Point2D | null;
@@ -353,6 +365,30 @@ function loadInitialPenSettings(): PenToolSettings {
   return { ...DEFAULT_PEN_SETTINGS };
 }
 
+const DEFAULT_LINE_TOOL_SETTINGS: LineToolSettings = {
+  mode: 'points',
+  size: 80,
+  strength: 50,
+  isLess: false,
+};
+const LINE_TOOL_MODES: readonly LineToolMode[] = ['points', 'bend', 'thickness', 'opacity', 'smooth'];
+
+function loadInitialLineToolSettings(): LineToolSettings {
+  try {
+    const saved = JSON.parse(safeLocalStorageGetItem('ink_studio_line_tool_settings') ?? '{}');
+    const next = { ...DEFAULT_LINE_TOOL_SETTINGS, ...(saved as Partial<LineToolSettings>) };
+    if (LINE_TOOL_MODES.includes(next.mode) && next.size > 0 && next.strength > 0) return next;
+  } catch {
+    // Broken settings: start with the usual ones
+  }
+  return { ...DEFAULT_LINE_TOOL_SETTINGS };
+}
+
+function loadInitialVectorEraserMode(): VectorEraserMode {
+  const saved = safeLocalStorageGetItem('ink_studio_vector_eraser_mode');
+  return saved === 'portion' || saved === 'touch' ? saved : 'intersection';
+}
+
 const createInitialToolState = (): ToolStoreState => {
   const { presetId, brushSettings } = createInitialBrushSettings();
   const decorationPresetId = getActiveDecorationPresetId();
@@ -370,10 +406,12 @@ const createInitialToolState = (): ToolStoreState => {
     lastEraserSettings: null,
     primaryColor: '#000000',
     secondaryColor: '#ffffff',
+    pickedPrimaryColor: '#000000',
+    pickedSecondaryColor: '#ffffff',
     isTransparentColor: false,
     recentColors: loadInitialRecentColors(),
     quickModifiers: {
-      isAltActive: false,
+      toolBeforeHold: null,
       isSpaceDown: false,
       isShiftDown: false,
       isRotateModifier: false,
@@ -412,6 +450,8 @@ const createInitialToolState = (): ToolStoreState => {
     gradientSettings: loadInitialGradientSettings(),
     retouchSettings: loadInitialRetouchSettings(),
     penSettings: loadInitialPenSettings(),
+    lineToolSettings: loadInitialLineToolSettings(),
+    vectorEraserMode: loadInitialVectorEraserMode(),
     activeGradientMesh: null,
     isPickingCloneSource: false,
     cloneSourceAnchor: null,
@@ -424,11 +464,25 @@ const createInitialToolState = (): ToolStoreState => {
 
 export const useToolStore = createStore<ToolStoreState>(createInitialToolState);
 
+/** Settings of the paint brush, also while the eraser or another tool is active. */
+export function getPaintBrushSettings(): BrushSettings {
+  const { brushSettings, lastBrushSettings, lastEraserSettings } = useToolStore.getState();
+  const isEraser = brushSettings === lastEraserSettings || !isValidBrushPresetId(brushSettings.preset);
+  return (isEraser && lastBrushSettings) || brushSettings;
+}
+
 /** Preset the current tool draws with: the active eraser for the Eraser, else the paint brush. */
 export function selectActiveSubToolPresetId(
   state: Pick<ToolStoreState, 'tool' | 'activePresetId' | 'activeEraserPresetId'>
 ): BrushPresetId {
   return state.tool === 'eraser' ? state.activeEraserPresetId : state.activePresetId;
+}
+
+/** Tool the Sub Tool panel shows: a temporary modifier hold leaves the panel as it was. */
+export function selectPaletteTool(
+  state: Pick<ToolStoreState, 'tool' | 'quickModifiers'>
+): ToolType {
+  return state.quickModifiers?.toolBeforeHold ?? state.tool;
 }
 
 function isValidBrushPresetId(presetId?: string | null): presetId is BrushPresetId {
@@ -501,6 +555,8 @@ function buildRestoredBrushSettings(
     dualTipImage: effective.dualTipImage ?? snapshot?.dualTipImage,
     paperTextureImage: effective.paperTextureImage ?? snapshot?.paperTextureImage,
     subTipImages: effective.subTipImages ?? snapshot?.subTipImages,
+    krita: effective.krita ?? snapshot?.krita,
+    procreate: effective.procreate ?? snapshot?.procreate,
     color: state.primaryColor,
     secondaryColor: state.secondaryColor,
     isTransparentInk: state.isTransparentColor,
@@ -517,6 +573,8 @@ function isMissingCustomBrushAssetUrls(settings: BrushSettings, custom: CspBrush
     return true;
   }
   if (custom.paperTexture && !settings.paperTexture) return true;
+  if (custom.krita && !settings.krita) return true;
+  if (custom.procreate && !settings.procreate) return true;
   const customDualTipUrl = custom.secondaryTipDataUrl || custom.dualBrushConfig?.tipDataUrl;
   if (customDualTipUrl && !settings.dualTipDataUrl && !settings.dualBrushConfig?.tipDataUrl) {
     return true;
@@ -589,6 +647,8 @@ async function applyHydratedCustomBrushAssets(
   if (!cur.brushSettings.paperTextureImage && prepared.paperTextureImage) {
     patch.paperTextureImage = prepared.paperTextureImage;
   }
+  if (!cur.brushSettings.krita && prepared.krita) patch.krita = prepared.krita;
+  if (!cur.brushSettings.procreate && prepared.procreate) patch.procreate = prepared.procreate;
   const mergedDual = mergeDualBrushConfigPreservingAssets(
     prepared.dualBrushConfig,
     cur.brushSettings.dualBrushConfig
@@ -830,6 +890,8 @@ const ERASER_ASSET_KEYS = [
   'dualTipImage',
   'dualSubTips',
   'dualSubTipImages',
+  'krita',
+  'procreate',
 ] as const;
 
 function restoreEraserAssets(
@@ -1147,7 +1209,7 @@ export const toolStoreActions = {
     }
 
     const historyResult = commit
-      ? pushColorHistory(state.recentColors, effective)
+      ? pushColorHistory(state.recentColors, color)
       : { list: state.recentColors, changed: false };
     const nextRecent = historyResult.list;
 
@@ -1169,6 +1231,7 @@ export const toolStoreActions = {
 
     useToolStore.setState({
       primaryColor: effective,
+      pickedPrimaryColor: color,
       isTransparentColor: false,
       brushSettings: nextBrush,
       lastBrushSettings:
@@ -1213,12 +1276,13 @@ export const toolStoreActions = {
     }
 
     const historyResult = commit
-      ? pushColorHistory(state.recentColors, effective)
+      ? pushColorHistory(state.recentColors, color)
       : { list: state.recentColors, changed: false };
     const nextRecent = historyResult.list;
 
     useToolStore.setState({
       secondaryColor: effective,
+      pickedSecondaryColor: color,
       brushSettings: nextBrush,
       lastBrushSettings:
         !isEraser && !isDeco && isValidBrushPresetId(nextBrush.preset)
@@ -1241,12 +1305,14 @@ export const toolStoreActions = {
     const state = useToolStore.getState();
     const isEraser = state.tool === 'eraser';
     const isDeco = state.tool === 'decoration';
-    const prevPrimary = state.primaryColor;
-    const effectivePrimary = enforceColorMode(state.secondaryColor, mode);
+    const nextPrimary = state.pickedSecondaryColor;
+    const nextSecondary = state.pickedPrimaryColor;
+    const effectivePrimary = enforceColorMode(nextPrimary, mode);
+    const effectiveSecondary = enforceColorMode(nextSecondary, mode);
     const nextBrush: BrushSettings = {
       ...state.brushSettings,
       color: effectivePrimary,
-      secondaryColor: prevPrimary,
+      secondaryColor: effectiveSecondary,
       isTransparentInk: false,
     };
     const targetPresetId = isEraser
@@ -1258,12 +1324,14 @@ export const toolStoreActions = {
       saveBrushSettingsDebounced(targetPresetId, nextBrush);
     }
 
-    const historyResult = pushColorHistory(state.recentColors, effectivePrimary);
+    const historyResult = pushColorHistory(state.recentColors, nextPrimary);
     const nextRecent = historyResult.list;
 
     useToolStore.setState({
       primaryColor: effectivePrimary,
-      secondaryColor: prevPrimary,
+      pickedPrimaryColor: nextPrimary,
+      pickedSecondaryColor: nextSecondary,
+      secondaryColor: effectiveSecondary,
       isTransparentColor: false,
       brushSettings: nextBrush,
       lastBrushSettings:
@@ -1409,6 +1477,19 @@ export const toolStoreActions = {
     });
   },
 
+  updateLineToolSettings(patch: Partial<LineToolSettings>): void {
+    useToolStore.setState((prev) => {
+      const next = { ...prev.lineToolSettings, ...patch };
+      safeLocalStorageSetItem('ink_studio_line_tool_settings', JSON.stringify(next), 'line tool settings');
+      return { lineToolSettings: next };
+    });
+  },
+
+  setVectorEraserMode(mode: VectorEraserMode): void {
+    safeLocalStorageSetItem('ink_studio_vector_eraser_mode', mode, 'vector eraser mode');
+    useToolStore.setState({ vectorEraserMode: mode });
+  },
+
   updatePenSettings(patch: Partial<PenToolSettings>): void {
     useToolStore.setState((prev) => {
       const next = { ...prev.penSettings, ...patch };
@@ -1511,6 +1592,7 @@ export const toolStoreActions = {
 };
 
 export interface InteractiveToolActionsBridge {
+  lineEdit?: LineEditActions;
   initGradientMesh?: () => void;
   applyGradientMesh?: () => void;
   cancelGradientMesh?: () => void;
@@ -1532,3 +1614,21 @@ export interface InteractiveToolActionsBridge {
 }
 
 export const interactiveToolBridge: InteractiveToolActionsBridge = { textsStored: 0 };
+
+// Another canvas may allow other colors: draw with what the picked colors are there
+let drawnColorMode = useDocumentStore.getState().colorMode;
+useDocumentStore.subscribe(() => {
+  const { colorMode } = useDocumentStore.getState();
+  if (colorMode === drawnColorMode) return;
+  drawnColorMode = colorMode;
+  useToolStore.setState((state) => {
+    const primaryColor = enforceColorMode(state.pickedPrimaryColor, colorMode);
+    const secondaryColor = enforceColorMode(state.pickedSecondaryColor, colorMode);
+    if (primaryColor === state.primaryColor && secondaryColor === state.secondaryColor) return {};
+    return {
+      primaryColor,
+      secondaryColor,
+      brushSettings: { ...state.brushSettings, color: primaryColor, secondaryColor },
+    };
+  });
+});

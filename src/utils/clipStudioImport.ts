@@ -1,7 +1,11 @@
 import { t } from '../i18n';
 import { subToolGroupStoreActions, toolStoreActions, useSubToolGroupStore, useToolStore } from '../stores';
 import type { CspBrush } from '../types/editor';
-import { NEUTRAL_BRUSH_DEFAULTS, deleteSavedBrushSettings } from './brushPresetManager';
+import {
+  NEUTRAL_BRUSH_DEFAULTS,
+  deleteSavedBrushSettings,
+  getFallbackBrushPresetId,
+} from './brushPresetManager';
 import {
   getCachedCustomBrushes,
   hydrateCustomBrush,
@@ -18,6 +22,7 @@ import {
   type ClipStudioSource,
 } from './nativeBackend';
 import { isDecorationCustomGroup, type CustomSubToolGroup } from './subToolGroups';
+import { activateSubToolPreset } from './subToolNavigation';
 import {
   hasCoreBrushParams,
   importSourceOfNode,
@@ -219,6 +224,7 @@ function brushContent(brush: CspBrush): string {
     importSource: _importSource,
     previewTipDataUrl: _preview,
     deferredAssetsId: _deferred,
+    category: _category,
     ...content
   } = sanitizeBrushForIndexedDb(brush);
   return JSON.stringify(content, (_key, value: unknown) =>
@@ -260,10 +266,12 @@ class ImportGroup {
   /**
    * Saves the brushes and returns the ones that were saved. A brush that is there already stays, or
    * is overwritten in place with `replace`. A new one gets a number when its name is taken.
+   * An eraser from before erasers were recognized is marked as one and keeps its settings.
    */
   async save(brushes: CspBrush[], replace: boolean): Promise<CspBrush[]> {
     const replaced: CspBrush[] = [];
     const added: CspBrush[] = [];
+    const marked: CspBrush[] = [];
     for (const brush of brushes) {
       // The latest installation comes first, so nothing in one import overwrites it
       if (this.handled.has(brush.importSource!)) continue;
@@ -271,6 +279,9 @@ class ImportGroup {
       const existing = await this.findExisting(brush);
       if (existing) {
         if (replace) replaced.push({ ...brush, id: existing.id, name: existing.name });
+        else if (brush.category === 'eraser' && !existing.category) {
+          marked.push({ ...existing, category: 'eraser' });
+        }
         continue;
       }
       let name = brush.name;
@@ -280,8 +291,10 @@ class ImportGroup {
     }
 
     const saved = [...replaced, ...added];
+    if (saved.length + marked.length === 0) return saved;
+    await saveCustomBrushes([...saved, ...marked]);
+    for (const brush of marked) moveActiveToEraser(brush.id);
     if (saved.length === 0) return saved;
-    await saveCustomBrushes(saved);
     const addedIds = added.map((b) => b.id);
     const group = findGroup(this.name);
     if (group) {
@@ -293,9 +306,21 @@ class ImportGroup {
         selectTab: false,
       });
     }
-    for (const brush of replaced) await applyReplacedBrush(brush);
+    for (const brush of replaced) {
+      await applyReplacedBrush(brush);
+      if (brush.category === 'eraser') moveActiveToEraser(brush.id);
+    }
     return saved;
   }
+}
+
+/** The brush in use turned out to be an eraser: picks it as one and leaves the Brush a real brush. */
+function moveActiveToEraser(id: string): void {
+  const { tool, activePresetId, activeBrushPresetId } = useToolStore.getState();
+  if (activePresetId !== id && activeBrushPresetId !== id) return;
+  activateSubToolPreset(getFallbackBrushPresetId());
+  if (tool === 'brush') activateSubToolPreset(id);
+  else toolStoreActions.selectTool(tool);
 }
 
 /** Drops the adjustments made to the old version of a brush, also where it is in use. */

@@ -8,6 +8,7 @@ import {
   toolStoreActions,
   uiStoreActions,
   useToolStore,
+  useWorkspaceStore,
   workspaceStoreActions,
 } from '../stores';
 import {
@@ -1399,6 +1400,20 @@ describe('Wave 1 Studio UI, Focus Mode HUD, ColorWheel & Ergonomics', () => {
       '30°'
     );
     expect(dom.container.findByAttr('data-testid', 'header-zoom-readout')?.textContent).toBe('250%');
+
+    // Quiet panels hide the zoom in the header only while the status bar shows it
+    const isZoomInHeader = (state: object) => {
+      act(() => useWorkspaceStore.setState(state));
+      return dom.container.findByAttr('data-testid', 'header-zoom-readout') !== null;
+    };
+    const { statusBarModules } = useWorkspaceStore.getState();
+    expect(isZoomInHeader({ quietPanels: true })).toBe(false);
+    expect(isZoomInHeader({ palettesHidden: true })).toBe(true);
+    expect(isZoomInHeader({ palettesHidden: false, showStatusBar: false })).toBe(true);
+    expect(
+      isZoomInHeader({ showStatusBar: true, statusBarModules: { ...statusBarModules, rotationZoom: false } })
+    ).toBe(true);
+    expect(isZoomInHeader({ quietPanels: false, statusBarModules })).toBe(true);
     expect(dom.container.findByAttr('data-testid', 'header-rotation-readout')?.textContent).toBe(
       '30°'
     );

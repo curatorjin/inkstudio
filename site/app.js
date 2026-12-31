@@ -192,6 +192,19 @@
         downloads,
       };
     }
+    if (lower.endsWith('.pkg.tar.zst')) {
+      return {
+        os: 'linux',
+        priority: 4,
+        label: 'Arch package',
+        badge: 'For Arch Linux and distros based on it.',
+        recommended: false,
+        name,
+        url,
+        size,
+        downloads,
+      };
+    }
     return null;
   }
 

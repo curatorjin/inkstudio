@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { act } from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALL_BUILTIN_BRUSHES,
   BUILTIN_BRUSHES,
@@ -34,6 +34,7 @@ import {
 import { scaleSprayForPreview } from '../brushPreview';
 import { PACK_BRUSHES } from '../brushPack';
 import { SHOW_DECORATION_TOOL } from '../decorationBrushes';
+import * as sutParser from '../sutParser';
 import { SubToolList } from '../../components/SubToolList';
 import { ToolStrip } from '../../components/ToolStrip';
 import type { CspBrush, DecorationCategory } from '../../types/editor';
@@ -222,6 +223,7 @@ class MiniEl extends MiniNode {
     const attrMatch = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
     const walk = (n: MiniNode) => {
       if (n instanceof MiniEl) {
+        if (n.style.display === 'none') return;
         if (attrMatch) {
           const val = n.getAttribute(attrMatch[1]);
           if (attrMatch[2] !== undefined ? val === attrMatch[2] : val !== null) {
@@ -650,6 +652,25 @@ describe('Decoration tool group (CSP-style)', () => {
     subToolGroupStoreActions.reloadFromStorage();
     expect(useSubToolGroupStore.getState().groups[0].toolScope).toBe('decoration');
     expect(useSubToolGroupStore.getState().activeDecorationTab).toBe(createdGroups[0].id);
+  });
+
+  it('imports a Clip Studio eraser into the Eraser section while Decoration is open', async () => {
+    const rubber: CspBrush = { ...makeCustomDecoBrush('sut-rubber', 'Rubber', 'deco-effect'), category: 'eraser' };
+    vi.spyOn(sutParser, 'parseSutFile').mockResolvedValue(rubber);
+    act(() => toolStoreActions.selectTool('decoration'));
+    container = document.createElement('div') as unknown as MiniEl;
+    (document as unknown as { body: MiniEl }).body.appendChild(container);
+    root = createRoot(container as unknown as Element);
+    act(() => root!.render(<SubToolList customBrushes={[]} setCustomBrushes={() => {}} />));
+    const input = container.querySelector('[data-testid="subtool-import-file-input"]')!;
+    const propsKey = Object.keys(input).find((key) => key.startsWith('__reactProps$'))!;
+    const { onChange } = (input as unknown as Record<string, { onChange: (e: unknown) => void }>)[propsKey];
+    await act(async () => {
+      onChange({ target: { files: [new File(['x'], 'Rubber.sut')], value: 'Rubber.sut' } });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(useToolStore.getState()).toMatchObject({ tool: 'eraser', activeEraserPresetId: rubber.id });
+    expect(useSubToolGroupStore.getState().brushGroupOverrides[rubber.id]).toBe('eraser');
   });
 
   it('routes canvas pointerDown/Move/Up to the brush stroke engine when Decoration tool is active', () => {

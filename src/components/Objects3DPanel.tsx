@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Box, Copy, Eye, EyeOff, PersonStanding, Trash2 } from '../icons';
-import { scene3DBridge, toolStoreActions, use3DStore } from '../stores';
+import { isPaintingOnModels, scene3DBridge, toolStoreActions, use3DStore, useToolStore } from '../stores';
+import { PaintLayers3DPanel } from './PaintLayers3DPanel';
 import { Primitive3DIcon } from './Primitive3DIcon';
 import { isImeComposing, useI18n } from '../i18n';
 
@@ -76,7 +77,7 @@ export const Objects3DPanel: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                toolStoreActions.selectTool('3d');
+                if (!isPaintingOnModels(useToolStore.getState().tool)) toolStoreActions.selectTool('3d');
                 scene3DBridge.selectObject?.(obj.id);
               }}
               onDoubleClick={() => setRenaming({ id: obj.id, text: obj.label })}
@@ -113,6 +114,7 @@ export const Objects3DPanel: React.FC = () => {
           </button>
         </div>
       ))}
+      <PaintLayers3DPanel />
     </div>
   );
 };

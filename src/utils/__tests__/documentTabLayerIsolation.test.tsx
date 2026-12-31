@@ -374,6 +374,23 @@ describe('Document tab layer isolation across CLIP/PSD open, switch, and close',
     expect(useUiStore.getState().appView).toBe('home');
   });
 
+  it('marks the document as unsaved when the styles of a layer change', () => {
+    mountAppHarness();
+    createDefaultCanvas();
+    expect(Boolean(useDocumentStore.getState().documents[0].isDirty)).toBe(false);
+    const stroke = { enabled: true, size: 4, color: '#ffffff', position: 'outside' as const, opacity: 1 };
+    const { id } = layerMgrApi!.layers[0];
+    // A canceled preview is no change
+    act(() => layerMgrApi!.previewLayerStyles(id, { stroke }));
+    expect(layerMgrApi!.layers[0].styles).toEqual({ stroke });
+    act(() => layerMgrApi!.previewLayerStyles(undefined, null));
+    expect(layerMgrApi!.layers[0].styles).toBeUndefined();
+    expect(Boolean(useDocumentStore.getState().documents[0].isDirty)).toBe(false);
+    act(() => layerMgrApi!.previewLayerStyles(id, { stroke }));
+    act(() => layerMgrApi!.updateLayerStyles(id, { stroke }));
+    expect(useDocumentStore.getState().documents[0].isDirty).toBe(true);
+  });
+
   it('preserves default document layers when opening a CLIP/PSD alongside it, when selecting it, and after closing the CLIP/PSD', async () => {
     vi.spyOn(globalTimelapseManager, 'attachOrRestoreSession').mockImplementation(async () => {
       await new Promise((r) => setTimeout(r, 15));

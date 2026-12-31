@@ -668,6 +668,46 @@ describe('Pro Controls Library (src/components/ui/)', () => {
       expect(onChange).toHaveBeenLastCalledWith(100);
     });
 
+    it('keeps a length in millimeters that was opened but not edited', () => {
+      const before = useUiStore.getState().appSettings;
+      useUiStore.setState({ appSettings: { ...before, lengthUnit: 'mm' } });
+      const onChange = vi.fn();
+      act(() => {
+        root = createRoot(dom.container as unknown as Element);
+        root.render(
+          <ScrubSlider
+            data-testid="length-slider"
+            label="Size"
+            isLength
+            min={1}
+            max={1000}
+            step={1}
+            unit="px"
+            value={500}
+            onChange={onChange}
+          />
+        );
+      });
+      const slider = dom.container.findByAttr('data-testid', 'length-slider')!;
+      const type = (text?: string) => {
+        act(() => {
+          slider
+            .findByAttr('data-scrub-readout', 'true')!
+            .dispatchEvent(new Event('click', { bubbles: true }));
+        });
+        const input = slider.findByAttr('data-scrub-input', 'true')!;
+        if (text) act(() => setInputText(input, text));
+        act(() => fireKey(input, 'Enter'));
+      };
+      type();
+      expect(onChange).not.toHaveBeenCalled();
+      type('25.4');
+      expect(onChange.mock.lastCall![0]).toBeCloseTo(300);
+      type('12 px');
+      expect(onChange.mock.lastCall![0]).toBe(12);
+      act(() => useUiStore.setState({ appSettings: before }));
+    });
+
     it('supports full keyboard navigation (ArrowLeft/Right, PageUp/Down, Home/End)', () => {
       const onChange = vi.fn();
 

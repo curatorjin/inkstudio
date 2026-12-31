@@ -20,7 +20,7 @@ use super::config::{
 };
 use super::prng::Xoshiro256StarStar;
 use crate::stroke::{
-    evaluate_csp_taper_factors, ArcLengthResampler, CompiledCurveLut, CubicBezierSegment,
+    evaluate_line_taper, ArcLengthResampler, CompiledCurveLut, CubicBezierSegment,
     StrokePoint,
 };
 use bytemuck::{Pod, Zeroable};
@@ -349,6 +349,40 @@ pub fn compute_tip_stamp_dimensions(
     let h = (d * raw_h) / max_raw;
 
     ((w * 0.5).max(0.125), (h * 0.5).max(0.125))
+}
+
+/// Photoshop's edge of a round tip: solid up to `start`, then `exp(-((r - start) / width)^2)`, with
+/// `r` in brush radii. Fitted to Photoshop renders at 0, 25, 50, 75 and 100 % hardness; the shaders
+/// hold the same formula (`photoshop_edge`).
+#[inline]
+pub fn photoshop_edge(hardness: f32) -> (f32, f32) {
+    let soft = 1.0 - hardness.clamp(0.0, 1.0);
+    let u = (hardness.clamp(0.0, 1.0) - 0.5) * 4.0;
+    let start = 1.0 - soft.powf(1.531 - 0.11 * u - 0.031 * u * u);
+    let width = 0.659 * soft.powf(1.278 - 0.0655 * u - 0.0125 * u * u);
+    (start, width)
+}
+
+/// How far the soft edge reaches, in brush radii (down to half an 8-bit step of opacity).
+#[inline]
+pub fn photoshop_edge_reach(hardness: f32) -> f32 {
+    let (start, width) = photoshop_edge(hardness);
+    (start + 2.497 * width).max(1.0)
+}
+
+/// Marks `rot_tip[3]` as Photoshop hardness on dabs whose half size includes the soft edge.
+pub const PHOTOSHOP_HARDNESS: f32 = 2.0;
+
+/// [`compute_tip_stamp_dimensions`] with Photoshop's roundness, which only squeezes the tip's height
+/// and never makes the tip larger.
+#[inline]
+pub fn compute_photoshop_tip_dimensions(diameter: f32, roundness: f32, aspect: f32) -> (f32, f32) {
+    let aspect = aspect.clamp(0.05, 20.0);
+    let half = diameter.max(0.25) * 0.5 / aspect.max(1.0);
+    (
+        (half * aspect).max(0.125),
+        (half * roundness.clamp(0.01, 1.0)).max(0.125),
+    )
 }
 
 /// Computes CSP-accurate elliptical step distance projected along the stroke direction so
@@ -706,14 +740,18 @@ pub fn apply_color_dynamics_scaled(
         return fg;
     }
     let [m_fg_bg, m_hue, m_sat, m_lum] = sensor_mults.map(|m| m.clamp(0.0, 1.0));
-    let fg_bg_jitter = dyn_cfg.fg_bg_jitter.clamp(0.0, 1.0) * m_fg_bg;
+    let (fg_bg_base, fg_bg_jitter) = if dyn_cfg.fg_bg_control {
+        (1.0 - m_fg_bg, dyn_cfg.fg_bg_jitter.clamp(0.0, 1.0))
+    } else {
+        (0.0, dyn_cfg.fg_bg_jitter.clamp(0.0, 1.0) * m_fg_bg)
+    };
     let saturation_jitter = dyn_cfg.saturation_jitter.clamp(0.0, 1.0) * m_sat;
     let luminance_jitter = dyn_cfg.luminance_jitter.clamp(0.0, 1.0) * m_lum;
 
     // 1. FG/BG blend jitter
     let mut rgb = fg;
-    if fg_bg_jitter > 0.001 {
-        let mix_t = (r_fg_bg.clamp(0.0, 1.0) * fg_bg_jitter).clamp(0.0, 1.0);
+    if fg_bg_base.max(fg_bg_jitter) > 0.001 {
+        let mix_t = (fg_bg_base + r_fg_bg.clamp(0.0, 1.0) * fg_bg_jitter).clamp(0.0, 1.0);
         rgb = [
             rgb[0] + (bg[0] - rgb[0]) * mix_t,
             rgb[1] + (bg[1] - rgb[1]) * mix_t,
@@ -800,6 +838,8 @@ pub struct StrokeDabEmitter {
     density_luts: CompiledSensorLuts,
     thickness_luts: CompiledSensorLuts,
     interval_luts: CompiledSensorLuts,
+    scatter_luts: CompiledSensorLuts,
+    count_luts: CompiledSensorLuts,
     angle_luts: CompiledSensorLuts,
     tex_density_luts: CompiledSensorLuts,
     spray_size_luts: CompiledSensorLuts,
@@ -882,6 +922,8 @@ impl StrokeDabEmitter {
         );
         let thickness_luts = CompiledSensorLuts::from_sensor(config.thickness_sensor.as_ref());
         let interval_luts = CompiledSensorLuts::from_sensor(config.interval_sensor.as_ref());
+        let scatter_luts = CompiledSensorLuts::from_sensor(config.dynamics.scatter_sensor.as_ref());
+        let count_luts = CompiledSensorLuts::from_sensor(config.dynamics.count_sensor.as_ref());
         let angle_luts = CompiledSensorLuts::from_sensor(config.angle_sensor.as_ref());
         let tex_density_luts = CompiledSensorLuts::from_sensor(config.texture_density_sensor.as_ref());
         let spray_size_luts = CompiledSensorLuts::from_sensor(
@@ -909,6 +951,8 @@ impl StrokeDabEmitter {
             density_luts,
             thickness_luts,
             interval_luts,
+            scatter_luts,
+            count_luts,
             angle_luts,
             tex_density_luts,
             spray_size_luts,
@@ -958,6 +1002,8 @@ impl StrokeDabEmitter {
             density_luts: self.density_luts.clone(),
             thickness_luts: self.thickness_luts.clone(),
             interval_luts: self.interval_luts.clone(),
+            scatter_luts: self.scatter_luts.clone(),
+            count_luts: self.count_luts.clone(),
             angle_luts: self.angle_luts.clone(),
             tex_density_luts: self.tex_density_luts.clone(),
             spray_size_luts: self.spray_size_luts.clone(),
@@ -1149,6 +1195,7 @@ impl StrokeDabEmitter {
     ) {
         let config = &self.config;
         let base_spacing = config.effective_spacing();
+        let photoshop = config.photoshop_rules;
         let thickness_vert = config.thickness_vertical;
         let tip_aspect = self.tip_aspect;
         let base_angle_deg = config.custom_tip_angle;
@@ -1174,11 +1221,14 @@ impl StrokeDabEmitter {
             };
             let vel_screen = (pt.velocity as f32) * viewport_zoom;
             let arc_f = arc_dist as f32;
-            let taper_size = config
-                .taper
-                .as_ref()
-                .map(|t| evaluate_csp_taper_factors(t, arc_dist, total_length, exit_vel_screen).size)
-                .unwrap_or(1.0);
+            let taper_size = evaluate_line_taper(
+                config.taper.as_ref(),
+                config.line_profile.as_deref(),
+                arc_dist,
+                total_length,
+                exit_vel_screen,
+            )
+            .size;
             let (eff_diam, eff_thick) = Self::eval_diameter_and_thickness(
                 config,
                 size_luts,
@@ -1191,8 +1241,11 @@ impl StrokeDabEmitter {
                 0.5,
                 0.5,
             );
-            let (hw, hh) =
-                compute_tip_stamp_dimensions(eff_diam, eff_thick, thickness_vert, tip_aspect);
+            let (hw, hh) = if photoshop {
+                compute_photoshop_tip_dimensions(eff_diam, eff_thick, tip_aspect)
+            } else {
+                compute_tip_stamp_dimensions(eff_diam, eff_thick, thickness_vert, tip_aspect)
+            };
             let approx_tip_angle = match angle_mode {
                 CspAngleDynamicsMode::Direction | CspAngleDynamicsMode::DirectionRandom => {
                     angle_rad + (base_angle_deg as f64).to_radians()
@@ -1229,6 +1282,11 @@ impl StrokeDabEmitter {
             } else {
                 1.0
             };
+            if photoshop {
+                // Photoshop spaces dabs by the short side of the tip in every direction.
+                let short_side = f64::from(hw.min(hh)) * 2.0;
+                return (short_side * f64::from(base_spacing * interval_mult)).max(0.35);
+            }
             compute_elliptical_step_distance(
                 hw,
                 hh,
@@ -1286,12 +1344,13 @@ impl StrokeDabEmitter {
         let arc_f = arc_dist as f32;
 
         // 1. Evaluate CSP Starting/Ending Taper factors (zoom-invariant screen exit velocity)
-        let taper_factors = self
-            .config
-            .taper
-            .as_ref()
-            .map(|t| evaluate_csp_taper_factors(t, arc_dist, total_length, exit_vel_screen))
-            .unwrap_or_default();
+        let taper_factors = evaluate_line_taper(
+            self.config.taper.as_ref(),
+            self.config.line_profile.as_deref(),
+            arc_dist,
+            total_length,
+            exit_vel_screen,
+        );
 
         // 2 & 3. Size & Thickness sensors + secondary Dual Brush sizing + tilt + taper
         let r_size = self.rng.next_f32();
@@ -1370,7 +1429,7 @@ impl StrokeDabEmitter {
         };
         let min_dab_alpha = if wash { 0.0 } else { 0.004 };
 
-        let count_f = self.config.dynamics.count.clamp(1, 10) as f32;
+        let count_f = self.config.dynamics.count.clamp(1, self.config.max_dab_count()) as f32;
         let is_spray = self.config.spray.as_ref().is_some_and(|s| s.enabled);
         let actual_spacing_ratio = if step_dist > 1e-4 {
             let base_r = step_dist as f32 / diameter.max(0.25);
@@ -1625,8 +1684,39 @@ impl StrokeDabEmitter {
         }
 
         // 7. Standard stamp brush + multi-axis jitter (`count` 1..10, scatter, size/angle/roundness/flow jitter)
-        let count = self.config.dynamics.count.clamp(1, 10);
-        let scatter_amp = self.config.dynamics.scatter.clamp(0.0, 4.0) * diameter;
+        let photoshop = self.config.photoshop_rules;
+        let mut count = self.config.dynamics.count.clamp(1, self.config.max_dab_count());
+        let mut scatter_amp =
+            self.config.dynamics.scatter.clamp(0.0, if photoshop { 5.0 } else { 4.0 }) * diameter;
+        let control = |sensor: Option<&CspSensorConfig>, luts: &CompiledSensorLuts| match sensor {
+            Some(s) if s.is_any_enabled_channels(skip_pressure) => evaluate_csp_sensor_channels(
+                s,
+                Some(luts),
+                pt.pressure,
+                compute_csp_tilt_magnitude(pt.tilt_x, pt.tilt_y),
+                vel_screen,
+                arc_f,
+                1.0,
+                skip_pressure,
+            ),
+            _ => 1.0,
+        };
+        scatter_amp *= control(self.config.dynamics.scatter_sensor.as_ref(), &self.scatter_luts);
+        let count_control =
+            control(self.config.dynamics.count_sensor.as_ref(), &self.count_luts);
+        let count_jitter = self.config.dynamics.count_jitter.clamp(0.0, 1.0);
+        if count > 1 && (count_control < 1.0 || count_jitter > 0.001) {
+            let left_out = if count_jitter > 0.001 { self.rng.next_f32() * count_jitter } else { 0.0 };
+            count = ((count as f32 * count_control * (1.0 - left_out)).round() as u32).max(1);
+        }
+        let jitter_max = if photoshop { 1.0 } else { 0.95 };
+        let soft_edge = self.config.uses_photoshop_soft_edge();
+        let hardness = self.config.hardness.clamp(0.0, 1.0);
+        let (hardness_code, edge_reach) = if soft_edge {
+            (PHOTOSHOP_HARDNESS + hardness, photoshop_edge_reach(hardness))
+        } else {
+            (hardness, 1.0)
+        };
         let perp_x = -stroke_angle_rad.sin() as f32;
         let perp_y = stroke_angle_rad.cos() as f32;
         let tang_x = stroke_angle_rad.cos() as f32;
@@ -1647,20 +1737,25 @@ impl StrokeDabEmitter {
             }
 
             let size_j =
-                1.0 - self.rng.next_f32() * self.config.dynamics.size_jitter.clamp(0.0, 0.95);
+                1.0 - self.rng.next_f32() * self.config.dynamics.size_jitter.clamp(0.0, jitter_max);
             let round_j =
                 1.0 - self.rng.next_f32() * self.config.dynamics.roundness_jitter.clamp(0.0, 0.90);
             let flow_j =
-                1.0 - self.rng.next_f32() * self.config.dynamics.flow_jitter.clamp(0.0, 0.95);
+                1.0 - self.rng.next_f32() * self.config.dynamics.flow_jitter.clamp(0.0, jitter_max);
 
             let eff_d = (diameter * size_j).max(0.25);
             let eff_thick = (thickness * round_j).clamp(0.05, 20.0);
-            let (hw, hh) = compute_tip_stamp_dimensions(
-                eff_d,
-                eff_thick,
-                self.config.thickness_vertical,
-                self.tip_aspect,
-            );
+            let (hw, hh) = if photoshop {
+                let (w, h) = compute_photoshop_tip_dimensions(eff_d, eff_thick, self.tip_aspect);
+                (w * edge_reach, h * edge_reach)
+            } else {
+                compute_tip_stamp_dimensions(
+                    eff_d,
+                    eff_thick,
+                    self.config.thickness_vertical,
+                    self.tip_aspect,
+                )
+            };
 
             let r_ang_mode = self.rng.next_signed_f32();
             let r_ang_jitter = self.rng.next_signed_f32();
@@ -1713,7 +1808,7 @@ impl StrokeDabEmitter {
                     angle_rad.cos() as f32,
                     angle_rad.sin() as f32,
                     sub_idx as f32,
-                    self.config.hardness.clamp(0.0, 1.0),
+                    hardness_code,
                 ],
                 color_rgba: [dab_rgb[0], dab_rgb[1], dab_rgb[2], dab_a],
                 bg_grain: [

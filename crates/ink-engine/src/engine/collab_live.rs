@@ -39,6 +39,7 @@ impl EngineThreadState {
         brush_size: f32,
         is_mask_stroke: bool,
         is_selection_stroke: bool,
+        symmetry: Option<SymmetryRulerConfig>,
         first_point: Option<&StrokePoint>,
         sealed_segments: &[CubicBezierSegment],
     ) {
@@ -47,7 +48,6 @@ impl EngineThreadState {
         if !self.collab_points_enabled || is_mask_stroke || is_selection_stroke {
             return;
         }
-        let symmetry = self.symmetry_ruler.filter(|cfg| cfg.is_active());
         self.collab_live = Some(CollabLiveStroke {
             doc_id: doc_id.to_string(),
             layer_id: layer_id.to_string(),

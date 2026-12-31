@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { TipOutline } from '../../utils/brushOutline';
 import { useNativeDiagnostics, useToolStore } from '../../stores';
+import { LayerRulersOverlay } from '../LayerRulersOverlay';
 import { StraightRulerOverlay } from '../StraightRulerOverlay';
 import { PerspectiveRulerOverlay } from '../PerspectiveRulerOverlay';
 import { SymmetryRulerOverlay } from '../SymmetryRulerOverlay';
@@ -24,6 +25,8 @@ import { CanvasDimensions, usesFillBrush } from '../../types/editor';
 import { CanvasAreaProps } from './types';
 import { QuickPalettePopover } from './QuickPalettePopover';
 import { useI18n } from '../../i18n';
+import { useLengthFormat } from '../../utils/lengthUnit';
+import { useCelVisibility } from '../../hooks/useCelVisibility';
 import type { NativeEngineDiagnostics } from '../../utils/nativeEngineBridge';
 import { nativeGpuBackendLabel } from '../../utils/nativeGpuApi';
 import { nativeEngineGenericName } from '../../utils/performanceManager';
@@ -557,6 +560,7 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
   onClearNativeCanvas: _onClearNativeCanvas,
 }) => {
   const { t } = useI18n();
+  const length = useLengthFormat();
   const [debugPerfHudEnabled, setDebugPerfHudEnabled] = useState<boolean>(readDebugPerfHudEnabled);
 
   useEffect(() => {
@@ -578,6 +582,7 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
     onUpdateStraightRuler,
     perspectiveRuler = null,
     onUpdatePerspectiveRuler,
+    onChangeLayerRulers,
     activeLockedAxis = null,
     isDrawing = false,
     tool = 'brush',
@@ -592,17 +597,20 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
     animationTimeline = null,
     onUpdateAnimationTimeline,
     layers,
+    activeLayerId,
     onAddAnimationCel,
     onAnimationCelAction,
     onSymbolAction,
     onCollectCels,
     onAddCelTrack,
+    onMakeCelFromLayers,
     onDeleteAnimationCel,
     onSelectCelLayer,
     onRenameCelLayer,
     isExternalFileDropActive = false,
     externalFileDropKind,
   } = canvasProps;
+  const celVisibility = useCelVisibility(animationTimeline, layers, activeLayerId);
 
   const resizeAngleRad = (totalAngleDeg * Math.PI) / 180;
   const resizePreviewHalfH =
@@ -677,6 +685,24 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
         viewportRef={viewportRef}
         offsetForStraightRuler={Boolean(straightRuler && straightRuler.enabled)}
       />
+
+      {/* Rulers of the layers */}
+      {onChangeLayerRulers && activeLayerId && (
+        <LayerRulersOverlay
+          layers={layers}
+          activeLayerId={activeLayerId}
+          celVisibility={celVisibility}
+          onChangeRulers={onChangeLayerRulers}
+          dimensions={dimensions}
+          pan={livePan}
+          zoom={liveZoom}
+          rotation={liveRotation}
+          flipX={liveFlipX}
+          flipY={liveFlipY}
+          navigation={navigation}
+          viewportRef={viewportRef}
+        />
+      )}
 
       {/* Interactive Straight Ruler Overlay */}
       {straightRuler && straightRuler.enabled && onUpdateStraightRuler && (
@@ -922,20 +948,20 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
           >
             <div className="flex items-center gap-2 text-[11px] font-ui-mono tabular-nums font-medium text-ui-primary">
               <span>
-                {t('Size {size}px', {
-                  size: liveResizePreview
+                {t('Size {size}', {
+                  size: length.format(liveResizePreview
                     ? tool === 'liquify' ||
                       tool === 'retouch' ||
                       usesFillBrush(tool, fillSettings)
-                      ? Math.round(liveResizePreview.size)
+                      ? length.roundPx(liveResizePreview.size)
                       : liveResizePreview.size
                     : tool === 'liquify' && liquifySettings
                       ? liquifySettings.size
                       : tool === 'retouch' && retouchSettings
                         ? retouchSettings.size
                         : usesFillBrush(tool, fillSettings)
-                          ? Math.round(fillSettings?.brushSize ?? 24)
-                          : brushSettings.size,
+                          ? (fillSettings?.brushSize ?? 24)
+                          : brushSettings.size),
                 })}
               </span>
               {!usesFillBrush(tool, fillSettings) &&
@@ -1009,6 +1035,7 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
             onSymbolAction={onSymbolAction}
             onCollectCels={onCollectCels}
             onAddCelTrack={onAddCelTrack}
+            onMakeCelFromLayers={onMakeCelFromLayers}
             onDeleteCel={onDeleteAnimationCel || (() => {})}
             onSelectCelLayer={onSelectCelLayer}
             onRenameCel={onRenameCelLayer}
@@ -1025,10 +1052,10 @@ export const CanvasViewportHud: React.FC<CanvasViewportHudProps> = ({
         >
           <div className="px-3.5 py-2 rounded-ui-md bg-ui-floating border border-ui-accent-border text-xs font-medium text-ui-primary shadow-ui-popover">
             {externalFileDropKind === '3d-model'
-              ? t('Drop 3D model (.glb, .gltf, .obj, .fbx) to load')
+              ? t('Drop a 3D model or a pose to load it')
               : externalFileDropKind === 'any-3d'
-                ? t('Drop 3D model (.glb, .gltf, .obj, .fbx) or image')
-                : t('Drop image to import as layer')}
+                ? t('Drop a 3D model, a pose, or an image')
+                : t('Drop to import')}
           </div>
         </div>
       )}

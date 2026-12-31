@@ -1,6 +1,8 @@
 mod camera_permission;
 mod clip_writer;
+mod clip_correction;
 pub mod clip_parser;
+mod clip_rulers;
 mod csp_fonts;
 mod csp_import;
 mod dcomp_host;
@@ -8,6 +10,9 @@ mod deep_link;
 mod doc_wire;
 mod file_open;
 mod gpu_guard;
+mod import;
+#[doc(hidden)]
+pub use import::check as import_check;
 #[cfg(target_os = "linux")]
 mod linux_input;
 /// The Linux input mapping rules are pure: macOS input uses them too, and their unit tests also
@@ -195,8 +200,10 @@ fn legacy_sanitize_id(raw: &str) -> String {
 }
 
 const ALLOWED_DOCUMENT_EXTS: &[&str] = &[
-    "ink", "inkb", "psd", "psb", "clip", "csp", "lip", "sut", "sutg", "png", "jpg", "jpeg", "webp",
+    "ink", "inkb", "psd", "psb", "clip", "csp", "lip", "sut", "sutg", "abr", "tpl", "myb", "kpp", "bundle", "gbr", "gih", "brush", "brushset", "mokobrushes", "png", "jpg", "jpeg", "webp",
     "bmp", "gif", "svg", "avif", "ico", "tif", "tiff", "glb", "gltf", "obj", "fbx", "cls", "json",
+    "kra", "krz", "ora", "procreate", "xcf", "sai", "sai2", "heic", "heif", "hif", "swatches", "aco", "ase", "gpl", "kpl", "act",
+    "bvh", "jsmp",
     "inkproj", "cmc", "sora", // .sora: read-only legacy migrator
 ];
 
@@ -205,6 +212,7 @@ const DIRECT_SAVE_ALLOWED_EXTS: &[&str] =
 
 const DELETE_ALLOWED_EXTS: &[&str] = &[
     "ink", "psd", "psb", "clip", "csp", "png", "jpg", "jpeg", "webp", "bmp", "gif", "svg",
+    "kra", "krz", "ora", "procreate", "xcf", "sai", "sai2", "heic", "heif", "hif", "avif", "tif", "tiff",
 ];
 
 const MAX_READ_FILE_BYTES: u64 = 512 * 1024 * 1024; // 512 MB ceiling
@@ -1629,6 +1637,16 @@ async fn tablet_start_input(
 }
 
 #[tauri::command]
+fn tablet_listen(on_samples: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> bool {
+    tablet_input::listen_to_pen(Some(on_samples))
+}
+
+#[tauri::command]
+fn tablet_stop_listening() {
+    tablet_input::listen_to_pen(None);
+}
+
+#[tauri::command]
 async fn tablet_stop_input() -> Result<(), String> {
     tokio::task::spawn_blocking(tablet_input::stop_tablet_input)
         .await
@@ -1917,6 +1935,7 @@ async fn native_engine_upload_brush_texture(req: tauri::ipc::Request<'_>) -> Res
         .unwrap_or("tip")
     {
         "paper" => ink_engine::BrushTextureKind::Paper,
+        "krita" => ink_engine::BrushTextureKind::Krita,
         _ => ink_engine::BrushTextureKind::Tip,
     };
     let is_png = headers
@@ -1952,6 +1971,9 @@ async fn native_engine_upload_brush_texture(req: tauri::ipc::Request<'_>) -> Res
             (final_w, final_h, rgba8) =
                 ink_engine::brush::downscale_tip_rgba8_for_upload(final_w, final_h, rgba8);
         }
+        // Lines on vector layers keep the pictures of their brush.
+        let png = ink_engine::io::encode_rgba8_to_png(final_w, final_h, &rgba8)?;
+        ink_engine::io::vector_brushes::remember_texture(&hash, kind, png);
         native_engine::upload_brush_texture(hash, kind, false, final_w, final_h, rgba8);
         Ok(())
     })
@@ -3740,6 +3762,13 @@ pub fn run() {
                 }
             }
 
+            // Brushes of vector lines, for crash recovery
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                if let Err(err) = ink_engine::io::vector_brushes::set_cache_dir(dir.join("vector-brushes")) {
+                    eprintln!("[vector] Failed to prepare the brush cache: {err}");
+                }
+            }
+
             // Register and queue any files or `inkstudio://` deep links passed on cold launch.
             let launch_args: Vec<String> = std::env::args_os()
                 .skip(1)
@@ -4031,6 +4060,8 @@ pub fn run() {
             native_flate_compress,
             native_flate_decompress,
             tablet_start_input,
+            tablet_listen,
+            tablet_stop_listening,
             tablet_stop_input,
             tablet_get_status,
             native_engine_push_pen_samples,
@@ -4171,7 +4202,13 @@ pub fn run() {
             native_tools::native_image_op_preview,
             native_tools::native_image_op_apply,
             native_tools::native_layer_histogram,
-            native_tools::native_rasterize_vector_layer,
+            native_tools::native_vector_edit,
+            native_tools::native_set_vector_eraser_mode,
+            native_tools::native_vector_brush_store,
+            native_tools::native_vector_brush_files,
+            native_tools::native_vector_brush_file_get,
+            native_tools::native_vector_brush_file_put,
+            native_tools::native_vector_brush_missing,
             native_tools::native_rasterize_bezier,
             native_tools::native_collab_remote_stroke_start,
             native_tools::native_collab_remote_stroke_chunk,

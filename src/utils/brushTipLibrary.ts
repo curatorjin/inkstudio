@@ -297,15 +297,64 @@ export async function createTipFromImageDataUrl(
   return createTipFromRgba(px.rgba, px.width, px.height, options);
 }
 
+/** Share of the content edge that may be a resampled, partly covered border of the picture. */
+const INVERT_EDGE_BAND = 0.03;
+
+/**
+ * Swaps ink and empty inside the content of a mask. The empty margin around the content stays
+ * empty, otherwise it would turn into a solid frame around the tip.
+ */
+export function invertInkMask(mask: InkMask): InkMask {
+  const values = new Float32Array(mask.values.length);
+  const bounds = findInkMaskBounds(mask);
+  if (!bounds) return { width: mask.width, height: mask.height, values };
+  const { x: bx, y: by, width: bw, height: bh } = bounds;
+
+  // The outermost rows and columns can be only partly covered after resampling. Inverting them
+  // against full ink would leave a faint outline, so they are inverted against their own coverage.
+  const coverage = (length: number, across: number, at: (i: number, j: number) => number) => {
+    const out = new Float32Array(length).fill(1);
+    const band = Math.min(Math.floor(length / 2), Math.max(2, Math.ceil(length * INVERT_EDGE_BAND)));
+    const peak = (i: number) => {
+      let max = 0;
+      for (let j = 0; j < across; j++) max = Math.max(max, at(i, j));
+      return max;
+    };
+    for (let i = 0; i < band; i++) {
+      out[i] = peak(i);
+      out[length - 1 - i] = peak(length - 1 - i);
+    }
+    return out;
+  };
+  const value = (x: number, y: number) => mask.values[(by + y) * mask.width + bx + x];
+  const rows = coverage(bh, bw, (y, x) => value(x, y));
+  const cols = coverage(bw, bh, (x, y) => value(x, y));
+
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const v = rows[y] * cols[x] - value(x, y);
+      values[(by + y) * mask.width + bx + x] = v < 1e-6 ? 0 : v;
+    }
+  }
+  return { width: mask.width, height: mask.height, values };
+}
+
+/** The last inverted tip and its source, so pressing Invert again brings back the exact tip. */
+let lastInversion: { from: string; to: string } | null = null;
+
 /** Inverts a tip (ink ↔ empty) — handy for scans where the paper ended up as the ink. */
 export async function invertTipDataUrl(dataUrl: string): Promise<string | null> {
+  if (lastInversion?.to === dataUrl) {
+    const original = lastInversion.from;
+    lastInversion = { from: dataUrl, to: original };
+    return original;
+  }
   const img = await loadImageFromDataUrl(dataUrl);
   const px = readImageRgba(img);
   if (!px) return null;
-  // Invert via `rgbaToInkMask` directly so both transparent ink masks (including soft tips) and
-  // legacy opaque grayscale tips invert cleanly, and preserve the exact pixel canvas without
-  // re-adding margins so double-inverting restores the original tip instead of adding nested frames.
-  const mask = rgbaToInkMask(px.rgba, px.width, px.height, { invert: true });
+  // `rgbaToInkMask` reads both transparent ink masks (including soft tips) and legacy opaque
+  // grayscale tips. The pixel canvas is kept as is, without adding margins again.
+  const mask = invertInkMask(rgbaToInkMask(px.rgba, px.width, px.height));
   let hasInk = false;
   for (let i = 0; i < mask.values.length; i++) {
     if (mask.values[i] > MASK_EMPTY_THRESHOLD) {
@@ -327,11 +376,17 @@ export async function invertTipDataUrl(dataUrl: string): Promise<string | null> 
         out[o + 3] = a;
       }
     }
-    return tipRgbaToDataUrl(out, px.width) || null;
+    return rememberInversion(dataUrl, tipRgbaToDataUrl(out, px.width));
   }
 
   const fitted = fitInkMaskToTip(mask);
-  return fitted ? tipRgbaToDataUrl(fitted, HI_TIP_SIZE) || null : null;
+  return fitted ? rememberInversion(dataUrl, tipRgbaToDataUrl(fitted, HI_TIP_SIZE)) : null;
+}
+
+function rememberInversion(from: string, to: string): string | null {
+  if (!to) return null;
+  lastInversion = { from, to };
+  return to;
 }
 
 // ============================================================================

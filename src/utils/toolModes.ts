@@ -1,4 +1,4 @@
-import type { FillSettings, LiquifySettings, RetouchSettings } from '../types/editor';
+import type { FillSettings, LiquifySettings, LineToolSettings, RetouchSettings } from '../types/editor';
 import type { ShapeSettings } from './shapeEngine';
 import type { GradientSettings } from './toolConfigs';
 
@@ -8,7 +8,8 @@ export type ToolModeTarget =
   | { tool: 'fill'; settings: Pick<FillSettings, 'method'> }
   | { tool: 'gradient'; settings: Pick<GradientSettings, 'type'> }
   | { tool: 'retouch'; settings: Pick<RetouchSettings, 'mode'> }
-  | { tool: 'liquify'; settings: Pick<LiquifySettings, 'mode'> };
+  | { tool: 'liquify'; settings: Pick<LiquifySettings, 'mode'> }
+  | { tool: 'edit-lines'; settings: Pick<LineToolSettings, 'mode'> };
 
 export interface ToolModeCommand {
   id: string;
@@ -24,6 +25,7 @@ export const TOOL_MODE_DESCRIPTIONS: Record<ToolModeTarget['tool'], string> = {
   gradient: 'Switch to the gradient tool with this type',
   retouch: 'Switch to the retouch tool in this mode',
   liquify: 'Switch to the liquify tool in this mode',
+  'edit-lines': 'Switch to the Edit Lines tool in this mode',
 };
 
 const shape = (
@@ -81,6 +83,13 @@ const liquify = (
   target: { tool: 'liquify', settings: { mode: value } },
 });
 
+const lines = (value: LineToolSettings['mode'], label: string, ...keywords: string[]): ToolModeCommand => ({
+  id: `tool.editLines.${value}`,
+  label,
+  keywords: ['line', 'vector', 'stroke', ...keywords],
+  target: { tool: 'edit-lines', settings: { mode: value } },
+});
+
 /** Every shape and mode of a tool that can be picked directly. Lasso Erase is `tool.lassoErase`. */
 export const TOOL_MODE_COMMANDS: readonly ToolModeCommand[] = [
   shape('line', 'Line Shape', 'straight'),
@@ -117,4 +126,9 @@ export const TOOL_MODE_COMMANDS: readonly ToolModeCommand[] = [
   liquify('twirl-cw', 'Liquify: Twirl Clockwise', 'rotate'),
   liquify('twirl-ccw', 'Liquify: Twirl Counterclockwise', 'rotate'),
   liquify('reconstruct', 'Liquify: Reconstruct', 'restore', 'undo'),
+  lines('points', 'Edit Lines: Points', 'nodes', 'control', 'anchor'),
+  lines('bend', 'Edit Lines: Bend', 'pinch', 'shape'),
+  lines('thickness', 'Edit Lines: Thickness', 'width'),
+  lines('opacity', 'Edit Lines: Opacity', 'transparent'),
+  lines('smooth', 'Edit Lines: Smooth', 'straighten'),
 ];

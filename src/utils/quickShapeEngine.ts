@@ -1,4 +1,5 @@
 import { Point } from '../types/editor';
+import { getLengthFormat } from './lengthUnit';
 
 export type QuickShapeKind =
   | 'line'
@@ -1894,6 +1895,7 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
   const handles = getQuickShapeHandles(shape, session.activeHandleId);
   const activeHandle = handles.find((h) => h.active) ?? handles[handles.length - 1];
 
+  const length = getLengthFormat();
   let svgPath = '';
   let readout = '';
   let hint = '';
@@ -1905,7 +1907,7 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
       svgPath = `M ${shape.start.x} ${shape.start.y} L ${shape.end.x} ${shape.end.y}`;
       const len = Math.round(dist(shape.start, shape.end));
       const deg = Math.round((Math.atan2(shape.end.y - shape.start.y, shape.end.x - shape.start.x) * 180) / Math.PI);
-      readout = `${len}px · ${deg}°`;
+      readout = `${length.format(len)} · ${deg}°`;
       hint = 'Shift: 15° · Alt: Move';
       break;
     }
@@ -1915,11 +1917,11 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
         const largeArc = Math.abs(circle.sweep) > Math.PI ? 1 : 0;
         const sweepFlag = circle.sweep >= 0 ? 1 : 0;
         svgPath = `M ${shape.start.x} ${shape.start.y} A ${circle.radius} ${circle.radius} 0 ${largeArc} ${sweepFlag} ${shape.end.x} ${shape.end.y}`;
-        readout = `${Math.round((Math.abs(circle.sweep) * 180) / Math.PI)}° · R ${Math.round(circle.radius)}px`;
+        readout = `${Math.round((Math.abs(circle.sweep) * 180) / Math.PI)}° · R ${length.format(Math.round(circle.radius))}`;
         centerMarker = { x: circle.cx, y: circle.cy };
       } else {
         svgPath = `M ${shape.start.x} ${shape.start.y} L ${shape.end.x} ${shape.end.y}`;
-        readout = `${Math.round(dist(shape.start, shape.end))}px`;
+        readout = length.format(Math.round(dist(shape.start, shape.end)));
       }
       guideLine = { x1: shape.start.x, y1: shape.start.y, x2: shape.end.x, y2: shape.end.y };
       hint = 'Alt: Bend · Shift: 15°';
@@ -1934,7 +1936,7 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
         guideLine = { x1: cx, y1: cy, x2: rim.x, y2: rim.y };
       }
       centerMarker = shape.center;
-      readout = `Ø ${Math.round(r * 2)}px`;
+      readout = `Ø ${length.format(Math.round(r * 2))}`;
       hint = 'Alt: Move';
       break;
     }
@@ -1950,7 +1952,7 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
       const p2y = shape.center.y + rx * sin;
       svgPath = `M ${p1x} ${p1y} A ${rx} ${ry} ${deg} 1 0 ${p2x} ${p2y} A ${rx} ${ry} ${deg} 1 0 ${p1x} ${p1y} Z`;
       centerMarker = shape.center;
-      readout = `${Math.round(rx * 2)} × ${Math.round(ry * 2)}px`;
+      readout = `${length.toUnit(Math.round(rx * 2))} × ${length.format(Math.round(ry * 2))}`;
       hint = 'Shift: Circle · Alt: Stretch';
       break;
     }
@@ -1958,7 +1960,7 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
       const [v0, v1, v2] = shape.vertices;
       svgPath = `M ${v0.x} ${v0.y} L ${v1.x} ${v1.y} L ${v2.x} ${v2.y} Z`;
       const perim = Math.round(dist(v0, v1) + dist(v1, v2) + dist(v2, v0));
-      readout = `P ${perim}px`;
+      readout = `P ${length.format(perim)}`;
       hint = 'Shift: Snap · Alt: Scale/Rotate';
       break;
     }
@@ -1966,7 +1968,7 @@ export function buildQuickShapePreview(session: QuickShapeSession): QuickShapePr
       const [c0, c1, c2, c3] = getRectangleCorners(shape);
       svgPath = `M ${c0.x} ${c0.y} L ${c1.x} ${c1.y} L ${c2.x} ${c2.y} L ${c3.x} ${c3.y} Z`;
       centerMarker = shape.center;
-      readout = `${Math.round(shape.width)} × ${Math.round(shape.height)}px`;
+      readout = `${length.toUnit(Math.round(shape.width))} × ${length.format(Math.round(shape.height))}`;
       hint = 'Shift: Square · Alt: Rotate';
       break;
     }

@@ -8,13 +8,10 @@ import {
 } from '../../types/editor';
 import { CanvasNavigationHandle } from '../../hooks/useCanvasNavigation';
 import { computeTipStampDimensions } from '../../utils/brushMath';
-import {
-  buildCelVisibilityOverrides,
-  getFrameForNewCel,
-  getOnionSkinFrames,
-} from '../../utils/animationEngine';
+import { getFrameForNewCel, getOnionSkinFrames } from '../../utils/animationEngine';
+import { expandOnionSkinFolders } from '../../utils/folderCels';
+import { useCelVisibility } from '../../hooks/useCelVisibility';
 import { planCelFolder } from '../../utils/celFolder';
-import { getDrawingVisibility } from '../../utils/layerSymbols';
 import { getCanvasPoses } from '../../utils/layerMotion';
 import {
   RuntimePerformanceConfig,
@@ -193,7 +190,8 @@ export function useCompositorViewport({
     if (!animationTimeline || !animationTimeline.onionSkin?.enabled || animationTimeline.isPlaying) {
       return [];
     }
-    return getOnionSkinFrames(animationTimeline, validLayerIds).map((f) => {
+    const frames = getOnionSkinFrames(animationTimeline, validLayerIds);
+    return expandOnionSkinFolders(frames, layers).map((f) => {
       const [r, g, b] = parseCssColorToRgba(f.tint, [0.0, 0.74, 0.83, 1.0]);
       return {
         layerId: f.layerId,
@@ -201,34 +199,15 @@ export function useCompositorViewport({
         opacity: f.opacity,
       };
     });
-  }, [animationTimeline, validLayerIds]);
+  }, [animationTimeline, layers, validLayerIds]);
 
   const selectedMotionLayerId = useLayerMotionStore((s) => s.selectedLayerId);
-  const celVisibilityOverrides = useMemo<Record<string, boolean>>(() => {
-    let overrides: Record<string, boolean> = {};
-    if (animationTimeline) {
-      const { currentFrame, isPlaying } = animationTimeline;
-      const isDrawing = !isPlaying && !selectedMotionLayerId;
-      overrides = {
-        ...buildCelVisibilityOverrides(animationTimeline, currentFrame, validLayerIds),
-        ...getDrawingVisibility(
-          animationTimeline,
-          layers,
-          currentFrame,
-          isDrawing ? activeLayerId : null
-        ),
-      };
-    }
+  const celVisibility = useCelVisibility(animationTimeline, layers, activeLayerId);
+  const celVisibilityOverrides = useMemo<Record<string, boolean>>(
     // View-only, so a save during the edit never stores the layer as hidden
-    return editingTextLayerId ? { ...overrides, [editingTextLayerId]: false } : overrides;
-  }, [
-    animationTimeline,
-    layers,
-    validLayerIds,
-    activeLayerId,
-    selectedMotionLayerId,
-    editingTextLayerId,
-  ]);
+    () => (editingTextLayerId ? { ...celVisibility, [editingTextLayerId]: false } : celVisibility),
+    [celVisibility, editingTextLayerId]
+  );
 
   const motionDraft = useLayerMotionStore((s) => s.draft);
   const layerPoses = useMemo(() => {

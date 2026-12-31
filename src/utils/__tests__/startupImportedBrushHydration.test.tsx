@@ -16,6 +16,9 @@ import {
   DEFAULT_BRUSH_PRESET_ID,
   resetBrushSettingsCache,
   saveActivePresetId,
+  STORAGE_KEY_SETTINGS,
+  deleteSavedBrushSettings,
+  getSavedBrushSettings,
   saveBrushSettingsImmediately,
 } from '../brushPresetManager';
 import {
@@ -706,6 +709,75 @@ describe('Startup imported brush hydration & preview regression', () => {
 
     expect(useToolStore.getState().brushSettings.customTipDataUrl).toBe(legacy.tipDataUrl);
     expect(useToolStore.getState().brushSettings.paperTexture).toBe(legacy.paperTexture);
+  });
+
+  describe('pictures inside Krita and Procreate settings', () => {
+    const TIP = `data:image/png;base64,${'P'.repeat(50_000)}`;
+    const GRAIN = `data:image/png;base64,${'G'.repeat(50_000)}`;
+    const procreate = {
+      shape: { image: TIP },
+      grain: { image: GRAIN },
+      dual: { brush: { shape: { image: GRAIN } } },
+    } as unknown as CspBrush['procreate'];
+    const krita = {
+      tip: { images: [TIP] },
+      texture: { image: GRAIN },
+      masking: { brush: { tip: { images: [GRAIN] } } },
+    } as unknown as CspBrush['krita'];
+    const imported = (id: string, own: Partial<CspBrush>) =>
+      ({ id, name: id, size: 10, opacity: 1, flow: 1, spacing: 0.1, hardness: 1, thickness: 1, angle: 0,
+        minSizeFactor: 0, usePressure: true, smoothing: true, stabilization: 0, importedAt: 1, ...own }) as CspBrush;
+
+    it('never reach localStorage, and come back when the brush is used', async () => {
+      for (let i = 0; i < 8; i++) await saveCustomBrush(imported(`csp-p${i}`, { tipDataUrl: TIP, procreate }));
+      await saveCustomBrush(imported('csp-k', { krita }));
+      expect(localStorage.getItem(BRUSH_INDEX_LS_KEY)).not.toContain('data:image/');
+      // Only the last few used brushes keep their pictures in memory
+      expect(getCachedCustomBrushes().filter((b) => b.procreate || b.krita)).toHaveLength(4);
+
+      resetBrushStorageCache();
+      await loadCustomBrushes();
+      expect(getCachedCustomBrushes().some((b) => b.procreate || b.krita)).toBe(false);
+      activateSubToolPreset('csp-p0');
+      await vi.waitFor(() => expect(useToolStore.getState().brushSettings.procreate).toEqual(procreate));
+      activateSubToolPreset('csp-k');
+      await vi.waitFor(() => expect(useToolStore.getState().brushSettings.krita).toEqual(krita));
+      expect(useToolStore.getState().brushSettings.procreate).toBeUndefined();
+
+      saveBrushSettingsImmediately('csp-k', { ...useToolStore.getState().brushSettings, size: 33 });
+      expect(localStorage.getItem(STORAGE_KEY_SETTINGS)).not.toContain('data:image/');
+      expect(getSavedBrushSettings('csp-k')?.size).toBe(33);
+      deleteSavedBrushSettings('csp-k', 'csp-p0');
+      expect(getSavedBrushSettings('csp-k')).toBeNull();
+    });
+
+    it('stay in the brush when only its other settings are saved', async () => {
+      await saveCustomBrush(imported('csp-p', { procreate }));
+      resetBrushStorageCache();
+      const [light] = await loadCustomBrushes();
+      await saveCustomBrush({ ...light, name: 'renamed' });
+      resetBrushStorageCache();
+      expect(await hydrateCustomBrush('csp-p')).toMatchObject({ name: 'renamed', procreate });
+    });
+
+    it('are cleaned out of a localStorage that 2.5.0 filled, without losing the brush in use', async () => {
+      const brush = imported('csp-old', { tipDataUrl: TIP, procreate });
+      await saveCustomBrush(brush);
+      resetBrushStorageCache();
+      resetBrushSettingsCache();
+      const { tipDataUrl: _tip, ...oldEntry } = brush;
+      localStorage.setItem(BRUSH_INDEX_LS_KEY, JSON.stringify([oldEntry]));
+      localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify({ 'csp-old': { size: 44, procreate } }));
+      saveActivePresetId('csp-old');
+      useToolStore.reset();
+
+      await hydrateStartupActiveBrush();
+      await loadCustomBrushes();
+      const { brushSettings } = useToolStore.getState();
+      expect(brushSettings).toMatchObject({ preset: 'csp-old', size: 44, procreate });
+      expect(localStorage.getItem(BRUSH_INDEX_LS_KEY)).not.toContain('data:image/');
+      expect(localStorage.getItem(STORAGE_KEY_SETTINGS)).not.toContain('data:image/');
+    });
   });
 
   it('upgrades BrushPreview from Canvas2D fallback to native GPU preview when native canvas activates after mount', async () => {

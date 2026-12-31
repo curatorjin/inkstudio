@@ -1,5 +1,6 @@
 import { unzlibSync } from 'fflate';
 import { tMessage } from '../i18n';
+import { PALETTE_EXTENSIONS } from './paletteFormats';
 
 export type ColorSetImportFormat = 'json' | 'cls' | 'png';
 
@@ -30,8 +31,8 @@ export function localizeColorSetError(error: string): string {
   return tMessage(error, COLOR_SET_ERROR_TEMPLATES);
 }
 
-export const COLOR_SET_IMPORT_ACCEPT = '.json,.cls,.png,application/json,image/png';
-export const SUPPORTED_COLOR_SET_EXTENSIONS = new Set(['.json', '.cls', '.png']);
+export const COLOR_SET_IMPORT_ACCEPT = ['.json', '.cls', '.png', ...PALETTE_EXTENSIONS, 'application/json', 'image/png'].join(',');
+export const SUPPORTED_COLOR_SET_EXTENSIONS = new Set<string>(['.json', '.cls', '.png', ...PALETTE_EXTENSIONS]);
 
 const DEFAULT_MAX_SWATCHES = 512;
 const MAX_CLS_BYTES = 8 * 1024 * 1024; // 8 MB safety ceiling

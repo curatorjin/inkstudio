@@ -95,7 +95,9 @@ import {
   sanitizeWireLayerPatch,
   sanitizeWireLayerTree,
   serializeLayerForWire,
+  sanitizeStrokeListChange,
 } from '../utils/collabSyncUtils';
+import type { StrokeListChange } from '../utils/vectorEngine';
 import { CollabSendOptions, CollabTransportKind, ICollabTransport } from './collabTransport';
 import { normalizeRoomCode, normalizeRoomSecret } from './webrtcSignaling';
 
@@ -208,6 +210,9 @@ const CURSOR_SEND_INTERVAL_MS = 16;
 const NATIVE_CURSOR_AUTHORITY_MS = 250;
 
 /** Continuous slider/color layer properties eligible for trailing-edge coalescing. */
+/** Lines come as a change; versions before that need the whole list, which can be very long. */
+const MAX_KNOTS_FOR_OLDER_VERSIONS = 2000;
+
 const CONTINUOUS_LAYER_UPDATE_KEYS = new Set<string>([
   'opacity',
   'toneFrequency',
@@ -773,6 +778,7 @@ export const TOOL_TYPES_LIST: ToolType[] = [
   'pen',
   'decoration',
   'move',
+  'edit-lines',
 ];
 
 export const DEEP_LINK_SCHEME = 'inkstudio:';
@@ -1253,7 +1259,9 @@ function sanitizeIncomingJsonBody(
       if (typeof msg.layerId !== 'string' || !msg.layerId || msg.layerId.length > 256) return null;
       const patch = sanitizeWireLayerPatch(msg.patch);
       const clearedFields = sanitizeClearedFields(msg.clearedFields);
-      if (Object.keys(patch).length === 0 && clearedFields.length === 0) return null;
+      const strokeChange = sanitizeStrokeListChange(msg.strokeChange);
+      if (strokeChange) delete patch.vectorStrokes;
+      if (Object.keys(patch).length === 0 && clearedFields.length === 0 && !strokeChange) return null;
       const lamport =
         typeof msg.lamport === 'number' && Number.isFinite(msg.lamport) ? msg.lamport : undefined;
       return {
@@ -1262,6 +1270,7 @@ function sanitizeIncomingJsonBody(
         layerId: msg.layerId,
         patch,
         clearedFields: clearedFields.length > 0 ? clearedFields : undefined,
+        ...(strokeChange ? { strokeChange } : {}),
         lamport,
       };
     }
@@ -5206,6 +5215,20 @@ class MultiplayerService {
       layerId,
       patch: finalPatch,
       ...(safeCleared.length > 0 ? { clearedFields: safeCleared } : {}),
+      lamport: this.getNextLamport(),
+    };
+    this.sendInTileOrder(() => this.sendMessage(msg));
+  }
+
+  /** `lines` is the whole list after the change; older versions get it while it is small. */
+  public sendLineChange(layerId: string, change: StrokeListChange, lines: VectorStroke[]) {
+    if (!this.isConnected() || !this.canSendMutation()) return;
+    const knots = lines.reduce((sum, line) => sum + line.knots.length, 0);
+    const msg: LayerUpdateMessage = {
+      type: 'LAYER_UPDATE',
+      layerId,
+      patch: knots <= MAX_KNOTS_FOR_OLDER_VERSIONS ? { vectorStrokes: lines } : {},
+      strokeChange: change,
       lamport: this.getNextLamport(),
     };
     this.sendInTileOrder(() => this.sendMessage(msg));

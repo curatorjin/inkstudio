@@ -2799,6 +2799,16 @@ impl GpuRenderer {
         (arr.layer_count.max(1) as usize, arr.aspect_w_over_h)
     }
 
+    pub fn has_brush_texture(&self, hash: &str, kind: BrushTextureKind) -> bool {
+        self.brush_engine.tip_cache.contains(hash, kind)
+    }
+
+    /// Frees what painting on a temporary document left behind.
+    pub fn release_offscreen_document(&mut self, doc_id: &str) {
+        self.tile_pool.invalidate_document(doc_id);
+        self.compositor.invalidate_document(doc_id);
+    }
+
     pub fn upload_brush_texture(
         &mut self,
         hash: String,
@@ -2808,6 +2818,11 @@ impl GpuRenderer {
         height: u32,
         data: Vec<u8>,
     ) -> Result<(), String> {
+        if kind == BrushTextureKind::Krita {
+            let (w, h, px) = if is_png { crate::io::decode_png_rgba8(&data)? } else { (width, height, data) };
+            crate::krita::resources::insert(&hash, w as usize, h as usize, &px);
+            return Ok(());
+        }
         if is_png {
             self.brush_engine
                 .upload_texture_png(&self.device, &self.queue, hash, kind, &data)?;
@@ -3326,6 +3341,10 @@ impl GpuRenderer {
         width: u32,
         height: u32,
     ) -> Result<(u32, u32, Vec<u8>), String> {
+        if brush.krita.is_some() || brush.procreate.is_some() || brush.mypaint.is_some() {
+            let mut tips = crate::cpu::stroke::CpuTipStore::new();
+            return Ok(crate::cpu::preview::render_brush_preview_rgba8(&mut tips, brush, width, height));
+        }
         let w = width.clamp(32, 1024);
         let h = height.clamp(16, 512);
         let mut preview_brush = brush.clone();
@@ -3672,8 +3691,8 @@ impl GpuRenderer {
         global_pressure_curve: &crate::stroke::GlobalPressureCurve,
         global_pressure_lut: Option<&crate::stroke::CompiledCurveLut>,
     ) -> Result<(u32, u32, Vec<u8>), String> {
-        let w = width.clamp(32, 1024);
-        let h = height.clamp(32, 1024);
+        let w = width.clamp(32, crate::types::SCRATCHPAD_MAX_SIDE);
+        let h = height.clamp(32, crate::types::SCRATCHPAD_MAX_SIDE);
 
         if strokes.is_empty() {
             return Ok((w, h, vec![0u8; (w as usize) * (h as usize) * 4]));
@@ -3724,7 +3743,7 @@ impl GpuRenderer {
                     .effective_pressure_curve()
                     .map(crate::stroke::CompiledCurveLut::compile);
                 let mut preview_brush = brush.clone();
-                preview_brush.size = preview_brush.size.clamp(0.5, 220.0);
+                preview_brush.size = preview_brush.size.clamp(0.5, crate::types::SCRATCHPAD_MAX_BRUSH);
                 if preview_brush.is_effective_eraser() {
                     preview_brush.is_eraser = false;
                     preview_brush.is_transparent_ink = false;
@@ -3758,6 +3777,7 @@ impl GpuRenderer {
                     zoom: 1.0,
                     straight_ruler: None,
                     perspective_ruler: None,
+                    layer_rulers: Vec::new(),
                 };
 
                 let mut pipeline = crate::stroke::NativeStrokePipeline::new();
@@ -3817,7 +3837,21 @@ impl GpuRenderer {
                     0x51A0_0001u64.wrapping_add((stroke_idx as u64).wrapping_mul(0x9E37_79B9))
                 };
 
-                if preview_brush.is_natural_paint_brush() {
+                let krita = doc.layer(&layer_id).and_then(|l| {
+                    let read = |c: TileCoord| l.grid.tiles.get(&c).and_then(|t| t.to_rgba8(None, false).ok());
+                    crate::krita::paint_points(&preview_brush, &pts, seed, w, h, read)
+                        .or_else(|| crate::procreate::paint_points(&preview_brush, &pts, seed, w, h, read))
+                        .or_else(|| crate::mypaint::paint_points(&preview_brush, &pts, seed, w, h, read))
+                });
+                if let Some(tiles) = krita {
+                    if let Some(layer) = doc.layer_mut(&layer_id) {
+                        let tiles = tiles
+                            .into_iter()
+                            .map(|(c, px)| (c, px, crate::tiles::allocate_tile_version()))
+                            .collect();
+                        let _ = layer.grid.apply_gpu_committed_tiles(&layer_id, tiles, &HashMap::new(), 128);
+                    }
+                } else if preview_brush.is_natural_paint_brush() {
                     let mut sim = BristleRibbonSimulator::new(&preview_brush, seed as u32);
                     let tip_metrics = self.resolve_brush_tip_metrics(&preview_brush);
                     sim.set_tip_metrics(&preview_brush, seed, tip_metrics);
@@ -4998,7 +5032,10 @@ impl GpuRenderer {
     /// Drains any custom brush tip / paper texture hashes evicted by bounded LRU so the engine
     /// can notify the JS bridge to clear them from `uploadedBrushTextureHashes`.
     pub fn drain_evicted_brush_texture_hashes(&mut self) -> Vec<String> {
-        self.brush_engine.tip_cache.drain_evicted_hashes()
+        // The engine itself loads the pictures of vector lines again.
+        let mut evicted = self.brush_engine.tip_cache.drain_evicted_hashes();
+        evicted.retain(|h| !h.starts_with(crate::io::vector_brushes::PREFIX));
+        evicted
     }
 
     /// Releases GPU resources that are unused while the engine has no active open document

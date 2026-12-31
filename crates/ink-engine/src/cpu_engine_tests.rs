@@ -255,6 +255,33 @@ fn cpu_engine_paints_round_brush_and_undoes() {
 /// Free Transform in CPU mode through the real engine thread and its command channel
 /// (what the UI does with `INK_ENGINE_BACKEND=cpu`): begin → update → commit → undo; Liquify
 /// answers with the CPU-mode message the UI turns into a notice.
+/// The end taper needs the finished stroke, so pen-up paints it once more.
+#[test]
+fn cpu_engine_paints_a_procreate_brush_with_end_taper_and_undoes() {
+    let (handle, mut producers) = spawn_cpu_engine(320, 240);
+    let mut spec = crate::procreate::ProcreateBrushSpec::default();
+    (spec.taper.end, spec.taper.size) = (1.0, 1.0);
+    handle.send_command(EngineCommand::SetFullBrushConfig(Box::new(NativeBrushConfig {
+        fg_color: [0.0, 0.0, 1.0],
+        size: 40.0,
+        hardness: 1.0,
+        spacing: 0.05,
+        stabilization: 0.0,
+        smoothing: false,
+        procreate: Some(Box::new(spec)),
+        ..Default::default()
+    })));
+    std::thread::sleep(Duration::from_millis(60));
+    push_samples(&mut producers, &horizontal_stroke(120.0, true));
+    assert!(wait_for_commit(&handle, Duration::from_secs(10)));
+    assert_eq!(active_pixel(&handle, 90, 120), [0, 0, 255, 255]);
+    let width = |x: i32| (90..150).filter(|y| active_pixel(&handle, x, *y)[3] > 127).count();
+    assert!(width(90) > width(205) + 8, "{} {}", width(90), width(205));
+    handle.documents().write().active_document_mut().unwrap().undo();
+    assert_eq!(active_pixel(&handle, 90, 120)[3], 0);
+    handle.shutdown();
+}
+
 #[test]
 fn cpu_engine_free_transform_moves_stroke_and_undoes() {
     use crate::tools::{TransformMode, TransformUpdatePayload};

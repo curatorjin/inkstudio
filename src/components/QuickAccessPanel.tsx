@@ -22,6 +22,7 @@ import {
   SlidersHorizontal,
   Palette,
   PenTool,
+  Spline,
   Shapes,
   Sparkles,
   Search,
@@ -105,6 +106,7 @@ const QUICK_TOOL_CATALOG: Array<{ id: ToolType; label: string }> = [
   { id: 'retouch', label: 'Retouch / Blend' },
   { id: 'shape', label: 'Shapes' },
   { id: 'pen', label: 'Pen / Vector' },
+  { id: 'edit-lines', label: 'Edit Lines' },
   { id: 'select-rect', label: 'Marquee' },
   { id: 'select-lasso', label: 'Lasso' },
   { id: 'select-wand', label: 'Magic Wand' },
@@ -225,6 +227,8 @@ function renderToolIcon(tool: ToolType): React.ReactNode {
       return <Shapes className={cls} />;
     case 'pen':
       return <PenTool className={cls} />;
+    case 'edit-lines':
+      return <Spline className={cls} />;
     case 'select-rect':
       return <BoxSelect className={cls} />;
     case 'select-lasso':
@@ -353,7 +357,7 @@ export const QuickAccessPanel: React.FC<QuickAccessPanelProps> = React.memo(({
   useSymmetryRulerState();
 
   const activeTool = useToolStore((s) => s.tool);
-  const primaryColor = useToolStore((s) => s.primaryColor);
+  const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
   const activePresetId = useToolStore(selectActiveSubToolPresetId);
   const activeBrushName = useToolStore((s) => s.brushSettings.brushName);
 

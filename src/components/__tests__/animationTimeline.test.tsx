@@ -393,6 +393,7 @@ describe('AnimationTimeline UI — Cel Rearrangement & Individual Frame Counts',
       onSymbolAction?: (action: SymbolAction) => string | null;
       onSelectLayer?: (layerId: string) => void;
       onCollectCels?: () => void;
+      onMakeCelFromLayers?: () => void;
       activeLayerId?: string;
       layers?: LayerItem[];
     }
@@ -417,6 +418,7 @@ describe('AnimationTimeline UI — Cel Rearrangement & Individual Frame Counts',
           onCelAction={handlers?.onCelAction}
           onSymbolAction={handlers?.onSymbolAction}
           onCollectCels={handlers?.onCollectCels}
+          onMakeCelFromLayers={handlers?.onMakeCelFromLayers}
           onSelectCelLayer={(id) => {
             handlers?.onSelectLayer?.(id);
             setActiveLayerId(id);
@@ -1329,6 +1331,48 @@ describe('AnimationTimeline UI — Cel Rearrangement & Individual Frame Counts',
     } finally {
       act(() => uiStoreActions.updateAppSettings(before));
     }
+  });
+
+  it('makes a cel of the selected layers from the Add Cel menu', async () => {
+    const onMakeCelFromLayers = vi.fn();
+    const { Harness } = createHarness(createDefaultAnimationTimeline(), undefined, {
+      onMakeCelFromLayers,
+    });
+    await mount(<Harness />);
+    act(() => {
+      invokeReactProp(dom.container.findByTestId('animation-cel-actions-btn'), 'onClick');
+    });
+    act(() => {
+      invokeReactProp(dom.container.findByTestId('animation-make-cel'), 'onClick');
+    });
+    expect(onMakeCelFromLayers).toHaveBeenCalledTimes(1);
+    expect(dom.container.findByTestId('animation-cel-actions-menu')).toBeNull();
+  });
+
+  it('grows when its top edge is dragged, and goes back on a double-click', async () => {
+    const { Harness } = createHarness(createDefaultAnimationTimeline());
+    await mount(<Harness />);
+    const drag = (type: string, clientY = 0) =>
+      act(() => {
+        invokeReactProp(dom.container.findByTestId('animation-timeline-resize'), type, {
+          button: 0,
+          pointerId: 1,
+          clientY,
+          preventDefault: () => {},
+          stopPropagation: () => {},
+          currentTarget: {},
+        });
+      });
+    const height = () =>
+      (dom.container.findByTestId('animation-cel-track') as unknown as { style: { height: string } })
+        .style.height;
+    const before = parseInt(height());
+    drag('onPointerDown', 500);
+    drag('onPointerMove', 470);
+    drag('onPointerUp', 470);
+    expect(parseInt(height())).toBe(before + 30);
+    drag('onDoubleClick');
+    expect(parseInt(height())).toBe(before);
   });
 
   it('collects the cels when the user wants them in a folder', async () => {

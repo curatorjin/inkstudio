@@ -1031,8 +1031,8 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Never ask again (can be turned back on in Settings)': '今後確認しない（設定で元に戻せます）',
   'Import Brush': 'ブラシを読み込み',
   'Import Brush...': 'ブラシを読み込み...',
-  'Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)': 'ブラシを読み込み (.inkb, .sut, .sutg, .mokobrushes, .abr)',
-  'Drop .inkb / .sut / .sutg / .mokobrushes / .abr': '.inkb / .sut / .sutg / .mokobrushes / .abr をドロップ',
+  'Import Brush (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)': 'ブラシを読み込み (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)',
+  'Drop .inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl': '.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl をドロップ',
   'Importing...': '読み込み中...',
   'Import failed': '読み込みに失敗しました',
   'Brush Import Failed': 'ブラシの読み込みに失敗しました',
@@ -1041,6 +1041,42 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Imported custom brush': 'カスタムブラシを読み込みました',
   'Imported "{name}"': '「{name}」を読み込みました',
   'Imported brush "{name}"': 'ブラシ「{name}」を読み込みました',
+  'This is not a Photoshop brush file.':
+    'Photoshopのブラシファイルではありません。',
+  'The brush tip of "{name}" is not in the file, a round tip is used instead.':
+    '「{name}」のブラシ先端がファイルに含まれていないため、円形の先端を使用します。',
+  'The texture "{name}" is not in the file, so this brush paints without it.':
+    'テクスチャ「{name}」がファイルに含まれていないため、このブラシはテクスチャなしで描画します。',
+  'Photoshop bends or wears down this tip while painting. Here it keeps one shape.':
+    'Photoshopでは描画中にこの先端がしなったり削れたりします。ここでは一定の形のままです。',
+  'And {count} more.':
+    'ほか{count}件。',
+  'The tip "{name}" belongs to Procreate and is not in the file, a round tip is used instead.':
+    '先端「{name}」はProcreate付属のものでファイルに含まれていないため、代わりに丸い先端を使います。',
+  'The grain "{name}" belongs to Procreate and is not in the file, so this brush paints without it.':
+    'グレイン「{name}」はProcreate付属のものでファイルに含まれていないため、このブラシはグレインなしで描画します。',
+  'Metallic and rough 3D paint has no counterpart here. The brush paints with plain color.':
+    '3D用の金属感と粗さには対応していません。このブラシは通常の色で描画します。',
+  'Luminance blending does not exist here, the brush blends colors in the usual way.':
+    '輝度ブレンドには対応していないため、このブラシは通常の方法で色を合成します。',
+  'Procreate mixes wet paint in its own way. Here the mixing is close, not the same.':
+    'Procreateの水彩混色は独自の方式です。ここでの混色は近いものですが、同じではありません。',
+  'This Procreate brush file is damaged.':
+    'このProcreateブラシファイルは壊れています。',
+  'This Krita brush file is damaged.':
+    'このKritaブラシファイルは壊れています。',
+  'The brush tip "{name}" is not in the file, a round tip is used instead.':
+    'ブラシ先端「{name}」がファイルに含まれていないため、代わりに丸い先端を使います。',
+  'Text tips cannot be imported, a round tip is used instead.':
+    'テキストの先端は読み込めないため、代わりに丸い先端を使います。',
+  'The blend mode "{name}" does not exist here, the brush paints in the normal one.':
+    '合成モード「{name}」はここにはないため、通常モードで描画します。',
+  'This brush takes its color from a pattern. Here it paints with the main color.':
+    'このブラシはパターンから色を取ります。ここではメインカラーで描画します。',
+  '"{name}" uses the Krita engine "{engine}", which cannot be imported.':
+    '「{name}」はKritaのエンジン「{engine}」を使っているため、読み込めません。',
+  '"{name}" is damaged and was skipped.':
+    '「{name}」は壊れているため読み飛ばしました。',
   'This is not a Moko brush file.': 'Mokoのブラシファイルではありません。',
   'No brushes were found in this file.': 'このファイルにブラシが見つかりませんでした。',
   'Imported {count} brushes into "{group}"': '{count} 個のブラシを「{group}」に読み込みました',
@@ -1173,11 +1209,11 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Brush Size': 'ブラシサイズ',
   'Brush size [{name}]': 'ブラシサイズ [{name}]',
   'Brush Size Options': 'ブラシサイズオプション',
-  'Current: {size} px': '現在: {size} px',
+  'Current: {size}': '現在: {size}',
   'Reset Size to Default': 'サイズを初期値に戻す',
-  'Brush Size ([ / ]): {size}px': 'ブラシサイズ ([ / ]): {size}px',
-  'Brush Size: {size}px (Drag · Shift for fine · Double-click to reset)':
-    'ブラシサイズ: {size}px（ドラッグ・Shiftで微調整・ダブルクリックでリセット）',
+  'Brush Size ([ / ]): {size}': 'ブラシサイズ ([ / ]): {size}',
+  'Brush Size: {size} (Drag · Shift for fine · Double-click to reset)':
+    'ブラシサイズ: {size}（ドラッグ・Shiftで微調整・ダブルクリックでリセット）',
   'Opacity: {pct}% (Drag · Shift for fine · Double-click to reset)':
     '不透明度: {pct}%（ドラッグ・Shiftで微調整・ダブルクリックでリセット）',
   'Strength: {pct}% (Drag · Shift for fine · Double-click to reset)':
@@ -1949,8 +1985,8 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Your custom brushes and groups will not be affected.':
     'カスタムブラシやグループには影響しません。',
   'Restored default brushes': 'デフォルトブラシを復元しました',
-  'No brushes available. Import (.inkb / .sut / .sutg / .mokobrushes / .abr), click New, or restore default brushes.':
-    '利用可能なブラシがありません。インポート（.inkb / .sut / .sutg / .mokobrushes / .abr）、新規作成、またはデフォルトブラシを復元してください。',
+  'No brushes available. Import (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl), click New, or restore default brushes.':
+    '利用可能なブラシがありません。インポート（.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl）、新規作成、またはデフォルトブラシを復元してください。',
   // Liquify targets & Brush Studio tip library
   'Liquify Target Layers': 'ゆがみの対象レイヤー',
   'Which layers Liquify warps': 'ゆがみをかけるレイヤー',
@@ -1993,7 +2029,7 @@ export const JA_BRUSHES: TranslationDictionary = {
   'Live': 'ライブ',
   'Show Sample S-Curve Stroke': 'S字のサンプルストロークを表示',
   'New Brush': '新規ブラシ',
-  'No decoration brushes. Import (.inkb / .sut / .sutg / .mokobrushes / .abr) or click New to add one.': 'デコレーションブラシがありません。読み込む（.inkb / .sut / .sutg / .mokobrushes / .abr）か、「新規」をクリックして追加してください。',
+  'No decoration brushes. Import (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl) or click New to add one.': 'デコレーションブラシがありません。読み込む（.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl）か、「新規」をクリックして追加してください。',
   'Stabilizer Presets & Pull-String Mode': '手ブレ補正のプリセットと糸引きモード',
   'Pull': '糸引き',
   'Stabilizer Presets & Mode': '手ブレ補正のプリセットとモード',

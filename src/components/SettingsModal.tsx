@@ -63,6 +63,7 @@ import {
   DEFAULT_MODIFIER_KEY_SETTINGS,
   DEFAULT_QUICK_PALETTE_CONFIG,
   DEFAULT_TOUCH_GESTURE_SETTINGS,
+  LengthUnit,
   ModifierAction,
   ModifierKeySettings,
   ModifierKeySlot,
@@ -79,7 +80,7 @@ import {
   DEFAULT_APPEARANCE_CONFIG,
   switchLookPreset,
 } from '../types/appearance';
-import { uiStoreActions } from '../stores';
+import { uiStoreActions, useWorkspaceStore, workspaceStoreActions } from '../stores';
 import { LookPresetCard } from './AppearanceStudioDrawer';
 import { DesignPicker } from './DesignPicker';
 import { CanvasColorMode, CspBrush } from '../types/editor';
@@ -226,6 +227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const { t, tc, td, lang } = useI18n();
   const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
+  const statusBarModules = useWorkspaceStore((s) => s.statusBarModules);
   const [localSettings, setLocalSettings] = useState<AppSettings>(() => ({
     ...DEFAULT_APP_SETTINGS,
     ...settings,
@@ -502,6 +504,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         actionIds: [...DEFAULT_QUICK_PALETTE_CONFIG.actionIds],
       },
     };
+    workspaceStoreActions.setStatusBarModule('cursorCoords', true);
+    workspaceStoreActions.setStatusBarModule('pressureMeter', true);
     setLocalSettings(fresh);
     setDraftInterfaceScale(DEFAULT_INTERFACE_SCALE);
     setInterfaceScaleInput(String(DEFAULT_INTERFACE_SCALE));
@@ -1225,16 +1229,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <span className="text-xs text-ui-primary">{t('Cursor Coordinates')}</span>
                       <input
                         type="checkbox"
-                        checked={localSettings.showCursorCoordinates}
-                        onChange={(e) => handleChange('showCursorCoordinates', e.target.checked)}
+                        checked={localSettings.showCursorCoordinates && statusBarModules.cursorCoords}
+                        onChange={(e) => {
+                          workspaceStoreActions.setStatusBarModule('cursorCoords', e.target.checked);
+                          handleChange('showCursorCoordinates', e.target.checked);
+                        }}
                       />
                     </label>
                     <label className="flex items-center justify-between py-1 cursor-pointer">
                       <span className="text-xs text-ui-primary">{t('Stylus Pressure Readout')}</span>
                       <input
                         type="checkbox"
-                        checked={localSettings.showPressureInStatusBar}
-                        onChange={(e) => handleChange('showPressureInStatusBar', e.target.checked)}
+                        checked={localSettings.showPressureInStatusBar && statusBarModules.pressureMeter}
+                        onChange={(e) => {
+                          workspaceStoreActions.setStatusBarModule('pressureMeter', e.target.checked);
+                          handleChange('showPressureInStatusBar', e.target.checked);
+                        }}
                       />
                     </label>
                   </div>
@@ -1335,6 +1345,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {activeTab === 'canvas' && (
               <>
+                <section className="space-y-2">
+                  <h3 className="text-xs font-medium text-ui-primary">{t('Units')}</h3>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['px', 'mm'] as LengthUnit[]).map((unit) => (
+                      <button
+                        key={unit}
+                        type="button"
+                        data-testid={`settings-length-unit-${unit}`}
+                        aria-pressed={localSettings.lengthUnit === unit}
+                        onClick={() => handleChange('lengthUnit', unit)}
+                        className={`py-1.5 rounded-ui-sm border text-xs cursor-pointer transition-colors ${
+                          localSettings.lengthUnit === unit
+                            ? 'bg-ui-active border-ui-accent text-ui-primary'
+                            : 'bg-ui-input border-ui-default text-ui-muted hover:text-ui-primary'
+                        }`}
+                      >
+                        {unit === 'px' ? t('Pixels (px)') : t('Millimeters (mm)')}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10.5px] text-ui-muted">
+                    {t('Brush sizes, canvas size and cursor position, from the resolution of the canvas')}
+                  </p>
+                </section>
+
                 <section className="space-y-2">
                   <h3 className="text-xs font-medium text-ui-primary">{t('Default Dimensions')}</h3>
                   <div className="grid grid-cols-2 gap-2.5">

@@ -1,5 +1,127 @@
 # Changelog
 
+## v2.5.0
+
+### New
+- 3D models can be painted right on the canvas with your own brushes: `Paint on Model` in the 3D bar or the `3D Layers` panel. It works on figures, heads, hands, primitives, and imported models, also ones without texture coordinates. The paint stays in place when you turn the camera, change the pose, or change the body. Turn the view with the right mouse button while you paint. Each model has its own paint layers with blending modes, opacity, and locks; the eraser brings back the model's own texture; `Symmetry` paints both sides in any pose; undo works as usual
+- `3D Strokes` give brush strokes a volume of their own on a 3D model: hair, brows, cords, straps, and folds. They have light and cast shadows, follow the pose, and can be thin at the ends, flat or round, and drawn as many strands at once. The shape can still be changed after drawing with `Apply to Layer`
+- `Save Painted Model` keeps a painted 3D model with all its layers in your 3D materials. The finished texture can be saved as `.png` and the whole model as `.glb` for other 3D programs
+- Hand scanner: hold your hand in front of the camera, and the 3D hand takes its pose live. Open it with `Hand Scanner` on the `Hands` tab of a figure or a separate hand, press `Pause` when the pose is right, then `OK`. Either of your hands can pose either 3D hand. With `Both`, one hand poses both, and two hands pose one each; the timer button pauses when no hand is free for the mouse. It works offline, and the camera picture never leaves your computer
+- The portable version for Windows is now truly portable: settings, brushes, and recovery files are kept in the `data` folder next to the program, so you can back up or move everything by copying one folder. On the first launch it offers to copy your existing data from `AppData`. To update, extract the new version over the old one
+- Photoshop brushes (`.abr`) can be imported, from the oldest files to the newest: tips, shape and color dynamics, scattering, textures with all their modes, the second brush, wet edges, noise, and erasers and smudge tools saved in the file. Hardness, spacing, and textures were matched against Photoshop itself. Use `Import Brush` or drop the file on the Sub Tool list. Bristle and erodible tips keep one shape, and build-up while the pen stands still is not imported
+- Krita brushes (`.kpp`, `.bundle`) can be imported and paint the way they do in Krita: its pixel and color smudge brush engines are built in, with sensors and their curves, textures, masked brushes, and erasers. GIMP brush tips (`.gbr`, `.gih`) work too. Use `Import Brush` or drop the file on the Sub Tool list. Brushes made with other Krita engines are skipped, and the import says which ones
+- Procreate brushes (`.brush`, `.brushset`) can be imported and paint close to how they do in Procreate: shape, grain, taper, pressure and tilt, color changes, wet mixing, wet and burnt edges, and dual brushes. Use `Import Brush` or drop the file on the Sub Tool list. Tips and grains from Procreate's own library are not in the files, so brushes that need them get a round tip or no grain, and the brush says so. Metallic paint and luminance blending are not imported
+- Files of other drawing programs open with their layers: Krita (`.kra`), Procreate (`.procreate`), PaintTool SAI (`.sai`, `.sai2`), GIMP (`.xcf`), and OpenRaster (`.ora`). Folders, masks, clipping, opacity, and blending modes stay, and so do Krita's adjustment layers and animation where InkStudio has the same. They are saved as `.ink`. If something has no counterpart, a message after opening names what looks different and on which layers. Dropped on an open picture, such a file becomes one layer
+- `.tif`, `.heic`, and `.avif` pictures can be opened, including 16-bit, CMYK, and Photoshop's layered TIFF files
+- Lines on vector layers can be reshaped after drawing and keep the texture of their brush. The new `Edit Lines` tool has `Line Points` to drag, add, and delete points or move whole lines, and brushes that bend, thicken, thin, fade, and smooth the lines you paint over. For selected lines you can also set the thickness, opacity, and color, or paint them with another brush. A shortcut for it can be set in `Preferences` -> `Shortcuts` -> `Tools`
+- `New Vector Layer` in the `Layer` menu and in the menu beside the new layer button. Vector layers can be drawn on with any brush, and the lines look almost the same as on a raster layer. Move and Transform also move the lines, so they stay sharp when scaled and can be edited afterwards. The eraser can take away the touched part of a line, everything up to the next crossing, or the whole line: `On Vector Layers, Erase` in the eraser settings
+- Palettes from Procreate (`.swatches`), Photoshop (`.aco`, `.act`), Adobe (`.ase`), GIMP (`.gpl`), and Krita (`.kpl`) can be imported as color sets
+- Poses for the 3D figure can be loaded from files: motion recordings (`.bvh`), where you choose the frame, and JustSketchMe poses (`.jsmp`). Use `Import 3D Model or Pose` or drop the file on the canvas
+- MyPaint brushes (`.myb`) can be imported and paint the way they do in MyPaint. Several files picked at once go into one group
+- Brushes from Photoshop tool presets (`.tpl`) can be imported. Other tools in the file are skipped, and the import says which ones
+- Brushes from Moko (`.mokobrushes`) can be imported and draw close to how they do in Moko, including oil paint and watercolor. Use `Import Brush` or drop the file on the Sub Tool list. Each Moko group becomes its own group, and importing the same file again replaces its brushes instead of adding copies
+- 82 more brushes, all drawn for InkStudio. For drawing and painting: concept chalks, hard square, textured round, oil pastel, colored pencil, ballpoint pen, wax crayon, willow charcoal, painter's round, block-in flat, rough concept, torn gouache, dry bristle, wet oil, anime shading, hair, fur, marker, and grain airbrush. They paint with exactly the color you pick
+- Brushes from version 1 are back: `Concept Chalk` (rebuilt), `Silky Portrait Round`, `Canvas Scumble`, `Atmospheric Grain`, and `Wet Finger Tip`
+- Two new brush groups: `Watercolor` (round, sky wash, wet-in-wet, granulating pigment, dry, and ink wash) and `Texture` (halftone dots and lines, automatic cross-hatching, sponge, concrete, canvas, scratches, stipple, and ink splatter)
+- The `Decoration` tool is back with 40 shaded brushes: grass, leaves, foliage, ferns, firs, flowers, roses, ivy, rocks, water, clouds, and stars; lace, ruffles, stitches, chains, pearls, rope, braids, zipper, knit, and fishnet; sparkles, magic dust, glow, petals, hearts, butterflies, bubbles, bokeh, smoke, flames, embers, lightning, snow, rain, feathers, and confetti. The main color is the shade and the sub color the light
+- The moving outline around a selection can be hidden with `Ctrl+H`, `Select` -> `Show Selection Outline`, the selection tool options, or the eye button on the selection bar. The selection keeps working while its outline is hidden
+- The mouse wheel over the frame numbers of the animation timeline moves between frames. Over the tracks it still scrolls the timeline
+- Comic projects have a reading mode: `Read` in the `Pages` panel, `View` -> `Read Comic`, or `Ctrl+Shift+B` shows the pages on the whole screen as readers see them, trimmed, with page numbers and unsaved changes, without an export. Read them as a printed book with turning pages or as one long scroll
+- 3D models in `.fbx` format can be imported, for example characters from Mixamo. Drop the file on the canvas or use `Import 3D Model`. Textures show if they are packed into the file
+- Your own 3D models with a skeleton (`.fbx`, `.glb`, `.gltf`) can be posed right on the canvas by every joint, including fingers, tails, and wings. Animals and creatures can be posed too
+- The 3D camera has its own controls: the `Camera` button on the 3D bar, or the `Camera` tab of the tool settings. Set the perspective from flat to strongly distorted with the lens slider or four ready lenses, and the model keeps its size. `Parallel` turns perspective off. There are ten angles, sliders for turning, height, tilt, and zoom, and `To Model` and `Show All` bring models into view without changing the angle. Save your own cameras and use them in any document
+- 3D models can have a thin ink outline: `Outline` in the 3D tool options, or `3D Outline` on the `View` tab of the tool settings. It works on figures, hands, heads, bones, primitives, and your own models, follows the pose, and stays on the baked layer. Off by default
+- The interface has a second design, `Old`: raised buttons, sunken fields, title bars, check boxes, and wide scrollbars like programs of the 2000s. Switch it in `Appearance Studio` or in `Preferences` -> `Appearance`. Each design remembers its own look, so you can go back and forth
+- A third design, `Simplified`: larger text and rows, almost no borders, brush groups in a menu in the panel header, full brush names beside their strokes, and panel buttons that show when you point at the panel. The status bar, the size strip beside the canvas, and the brush size grid can be turned off right under the design choice
+- Icon packs: `Line`, `Solid`, `Old Color`, and `Old Gray`. Any pack works with any design
+- New looks `Old Beige`, `Old Silver`, `Simple Dark`, `Simple Gray`, and `Simple Light`, and an `Old` font. All looks work with all designs, dark ones too
+- The `Color` panel has an OKLCH disc in the style of Munsell charts, with its own button beside the 3D sphere: hue around, saturation outwards, and a lightness bar. All hues on the disc look equally light, so you can change the hue and keep the value
+- The built-in sub tool groups (`Pen`, `Sketch`, `Brush`, `Blend`, `Watercolor`, `Natural Paint`, `Texture`, `Eraser`, and `Imported`) can have keyboard shortcuts: right-click a group -> `Set Shortcut...`, or use `Preferences` -> `Shortcuts`. The shortcut opens the group with the brush you last used in it
+- A `Move` tool (`V`): drag anywhere on the canvas to move the current layer, several selected layers, or a folder. With a selection it moves only the selected pixels. `Shift` keeps to a straight line, `Esc` puts everything back. Hold `V` to use it for a moment. Moved text can still be edited
+- Rotating, zooming, and moving the canvas and resizing the brush by dragging can be put on any key: `Preferences` -> `Shortcuts` -> `Canvas View`, the commands marked `Hold`. Hold the key and drag. The `Photoshop` shortcut preset uses `R`, `Z`, and `H` for this, the `Clip Studio Paint` one `R` and `H`
+- Zooming by dragging (`Ctrl+Space`, or your own key for `Zoom Canvas`) also works with a click: a click or a pen tap zooms in to the next step, such as 100%, right where you click. With `Alt` it zooms out
+- `Quick Palette` shows brushes: the ones from the `Quick Brush Panel`, or the group of the current brush if nothing is pinned there. To open it with the right mouse button, set `Right Click` in `Preferences` -> `Modifier Keys`. The brushes can be turned off with `Edit` in the palette
+- Icons can be made bigger without scaling the whole interface: `Preferences` -> `Appearance` -> `Icon Size`
+- QuickShape is back: hold the pen still at the end of a stroke, and it turns into a clean line, arc, circle, ellipse, triangle, or rectangle painted with the same brush. Move the pen before lifting it to adjust the shape, with `Shift` and `Alt` for more control; `Esc` cancels. Turn it on with `QuickShape` in `Preferences`, next to the pen pressure setting
+- `Clear Active Layer` can have its own keyboard shortcut in `Preferences` -> `Shortcuts`. It clears the whole layer even when there is a selection
+- Every shape and tool mode has its own command and can have its own shortcut: line, rectangle, ellipse and the other shapes, `Enclose and Fill`, `Lasso Fill`, `Paint Unfilled Area`, and the types of `Gradient`, `Retouch`, and `Liquify`. Find them with `Ctrl+F` or in `Preferences` -> `Shortcuts` -> `Tools`
+- `Solo / Isolate Layer` can have a shortcut, and it is in the `Layer` menu and in `Search Commands`. Press it again to bring the other layers back
+- Menu items without a shortcut can get one in `Preferences` -> `Shortcuts` -> `Menu`: filters, layer masks, rulers, workspaces, and more. The key is then shown in the menu
+- Auto Actions can be started with a shortcut or from `Search Commands`
+- The cursor can be hidden for single brushes: `Hide cursor` under `Brush Tip` in the `Tool Property` panel, or in `Brush Studio`
+- Linux: a package for Arch Linux and distributions based on it, `.pkg.tar.zst`. Download it and install it with `sudo pacman -U` and the file name. It does not update itself: install the new version the same way
+- Composition guides over the canvas: `View` -> `Composition Guides`, or `Ctrl+;`. Choose the rule of thirds, the golden ratio, or a golden spiral that can start from any corner. They only help while you draw: they are not saved or exported. The crop guides of `Resize Canvas` have the golden spiral too
+- Rulers that belong to a layer: radial, parallel, and concentric rulers, and horizontal and vertical guides. Add them with `Ruler` -> `Layer Rulers`, and strokes snap to them. They can apply to their layer, its folder, or all layers, and are moved, turned, and resized with handles on the canvas. Such rulers in Clip Studio files (`.clip`) are imported, together with the first perspective ruler. Curve rulers are not imported
+- `Border Effect` in the `Layer` panel: an outline around a layer or a whole folder, with its width and color. Folders can have layer styles now too. The border effect in Clip Studio files (`.clip`) is imported, up to 100 px wide
+- Sizes can be shown and typed in millimeters: choose the unit under `Units` in `Preferences` -> `Canvas`. It works for brush sizes, line widths, the cursor position, and the measures of shapes and gradients, and uses the resolution of the canvas. `12px` still means pixels when you type it
+- `Quiet Panels` hides values and buttons that are shown twice, for example the size and opacity strip on the canvas while `Tool Property` shows the same. It is on in the `Clip Studio` workspace once you choose it, and can be switched in the `Window` menu
+- A `Manga Grays` color set with black, white, and grays named by their ink density, from 5 to 90 percent
+- Symmetry rulers that belong to a layer: `Ruler` -> `Symmetry Ruler of Layer`. Choose vertical, horizontal, quadrant, radial, or kaleidoscope, and from 2 to 16 lines, and move or turn it with its handles on the canvas. It can apply to its layer, its folder, or all layers, so every layer can have its own symmetry. Symmetry rulers in Clip Studio files (`.clip`) are imported too
+- A cel of an animation can be made of several layers: select them in the `Layer` panel and choose `Make Cel from Selected Layers` in the right-click menu, in the `Animation` menu, or beside `+ Add Cel`. They go into one folder that shows on its frames, with onion skin, and can be duplicated and deleted as one cel. When you go to another cel, the layer with the same name is selected
+
+### Improvements
+- Moving the 3D camera or a 3D model by dragging keeps it right under the cursor at any zoom and with any lens
+- Comic projects can have safety margins: turn on `Safety Margin` under `Print Guides` in the project settings and set the top, bottom, inside, and outside distances from the trim edge. The safe area is shown over the page, with the inside always at the binding, and is saved in your own presets
+- The `Natural Paint` brushes are rebuilt to look like real paint: fine hairs, color streaks, thin paint that lets the canvas through, frayed ends, soft raised rims, and shadows that keep their color
+- New brushes: `Smooth Thick Paint`, `Soft Sable Round`, and four blenders, `Soft Mop Blender`, `Fan Blender`, `Finger Smudge`, and `Knife Scraper`. `Matte Casein & Tempera` and `Gilded Trowel Knife` are gone, they were too close to `Velvet Gouache` and `Palette Knife`
+- `Brush Studio` has three new sliders for bristle brushes: `Fine Hairs`, `Paint Body`, and `Paint Streaks`. Your own brushes start with them at 0, so the shape of their strokes stays the same
+- `Brush Studio` has a new `Oil Stamp` render mode, and two new blend modes for the second brush: `Height (Linear)` and `Col Burn (Solid)`
+- Mixed paint stays clear instead of turning almost black: blue and yellow give green, blue and red give violet
+- Your changes to the built-in `Natural Paint` brushes are reset once, because the brushes under them are new
+- The `Layer` panel leaves more room for layers: the buttons are in one bar, the layer count is gone, and search with its filters opens with the magnifier button
+- Screentone, 3D, and adjustment layers are created from the arrow beside `New Layer`. They are no longer in the right-click menu of a layer
+- Layers inside a locked group are now locked too: drawing, masks, filters, transforms, and layer settings no longer change them, and a dimmed lock marks them in the `Layer` panel. Drag a layer out of the group to edit it again. Locked layers and groups can still be reordered, hidden, and shown
+- `Transform` and `Liquify` on an unlocked folder skip the locked layers inside it
+- New, pasted, and duplicated layers no longer end up inside a locked group, they are placed right above it
+- Editing tools show a "not allowed" cursor over the canvas when the current layer is locked
+- Opacity, blend mode, name, and color label of a locked layer can no longer be changed until you unlock it. This includes the `Background` layer, which is locked by default
+- The color panel now says when the canvas is monochrome or grayscale, so it is clear why a picked color turns black, white, or gray
+- The hint over a key in the `Keyboard` view of `Preferences` -> `Shortcuts` is wide enough to show the full names of all its commands
+- Auto Actions record more steps: deleting, renaming, hiding, clearing, and filling the layer, `Lock Transparent Pixels`, `Screentone`, `Layer Tint`, and tonal corrections
+- Correction layers in Clip Studio files (`.clip`) are imported as adjustment layers, all nine kinds, with their masks and clipping. Before, they were left out and the colors looked different. A message after opening counts the ones that could not be taken over
+- Every panel can be as narrow as 72 px, which leaves more room for the canvas on small screens
+- `Color Sets` and `Color History` can show up to 20 colors in a row
+- The page list of a comic project stays open when you choose another workspace
+- The button for collaboration is back in the top bar. If you changed the buttons there yourself, they stay as they are
+- The animation timeline fits the workspace: in a narrow window its buttons take more lines and its menus stay inside. Drag its top edge to make it higher or lower, and double-click the edge to reset it
+- `Export` of animations says in plain words what each format is good for, and shows the length in seconds
+- `Copy` and `Paste` are in the right-click menu of a layer. They take all selected layers and whole folders, so a drawing can be copied from one cel to another. A layer keeps its name in the new folder
+- With the `Eraser`, the `Sub Tool` panel lists only erasers, and with the `Brush` only brushes, so you always see which eraser is in use. A group with both shows in both lists. The preview in `Tool Property` shows an eraser as a stroke cutting through gray
+- Erasers in Clip Studio brush files (`.sut`, `.sutg`) are imported as erasers. Before, they painted. Import the ones you already have again to turn them into erasers, your adjustments to them stay
+
+### Bug Fixes
+- The `FOV` slider in the 3D tool options now changes the perspective, before it did nothing
+- The perspective ruler taken from the 3D camera follows the model when it is seen straight from the front or side
+- Filling an animation frame no longer leaves gaps along the lines of other frames. `Easy Fill Brush`, `Fill`, and the other fill tools, the magic wand, the eyedropper, and clone and heal now only see the cels shown on the current frame
+- The portable version no longer offers to update itself through the installer, which set up a second copy. It now links to the download page. If you use the portable 2.4.1 or older, download the new ZIP yourself this time instead of pressing `Download & Install`
+- Closing the last monochrome or grayscale canvas no longer leaves the color panels limited to black and white or gray
+- Linux: a time-lapse of the app window no longer shows the canvas at half size and in the wrong place on monitors with 200% scale
+- `Save New Preset` in `Brush Studio` no longer leaves your changes in the default brush you started from. The default brush gets its own texture and settings back, and the changes stay only in the new brush. If a default brush was already changed this way, use `Reset brush to default` in `Brush Studio`
+- Linux: pinching with two fingers on a touchscreen zooms the canvas and no longer the whole interface, and undo and redo with a two or three finger tap work
+- The side buttons of the pen follow their settings in `Preferences` -> `Modifier Keys` also when the tablet driver sends them as mouse clicks
+- Scrolling through a long brush list no longer makes the brush you are using paint plain round dabs until you select it again
+- The canvas no longer turns blurry when you stop moving it while zoomed in. This happened with the `CPU (Compatibility)` renderer
+- Brush groups that don't fit in the `Sub Tool` panel can be reached without a mouse wheel: arrows at both ends of the row scroll it with a pen, finger, or mouse
+- Linux: the canvas no longer flickers over the panels or leaves an empty dark area beside it when the system uses larger text or a font DPI other than 96
+- Windows: the brush cursor shows over the canvas as soon as the mouse comes back from another window or monitor. Before, it stayed invisible until you clicked the canvas
+- Hands, legs, and the head of imported 3D characters follow their handles. Before, many skeletons were recognized wrong, and dragging a foot or a hand moved the wrong part
+- Brushes and erasers work while a 3D model is open. Before, strokes over or beside the model did not appear, and in an animation only an empty cel was added
+- The first stroke on a new animation track is no longer lost. Before, it only added the cel, and you had to draw it again
+- Sizes in the settings of a comic project are shown with two decimals. Before, they were rounded to one, so 328.98 mm turned into 329
+- Oil paint no longer leaves gray marks after it is erased, cleared, or cut. Before, the relief of the paint stayed on the layer, kept casting shadows, and showed up again in blocks while you drew. Marks in files you already have disappear too
+- Collaboration: text and vector layers that are locked or in a locked group are no longer empty for people who join the room, and clearing or deleting a layer reaches everyone even if it was locked in the meantime
+- On grayscale and monochrome canvases the color you pick stays selected. Before, it was replaced with the closest color the canvas allows. The tools still draw with that closest color
+- The stroke of a layer style no longer fills the whole view with its color on integrated graphics cards and 4K displays
+- Changing a layer style now marks the picture as unsaved. Before, closing it lost the change without asking
+- A copied folder is pasted with its layers. Before, it became one empty layer
+- A copied layer is pasted where the `Layer` panel shows it, also in another folder
+- A quick tap on the shortcut of a tool or brush no longer switches back to the previous tool when the interface is busy, for example with a large brush library
+
+### Contributors
+- @alexrayu (11 pull requests)
+- @FMHemerli (5 pull requests)
+- @gui-milky (1 pull request)
+
 ## v2.4.1
 
 ### New

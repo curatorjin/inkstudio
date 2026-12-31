@@ -31,6 +31,9 @@ mod shader_stall;
 pub mod history;
 pub mod hit_test;
 pub mod io;
+pub mod krita;
+pub mod mypaint;
+pub mod procreate;
 pub mod memory;
 pub mod natural_paint;
 pub mod ring;
@@ -62,6 +65,8 @@ mod brush_quality_perf_tests;
 mod visual_quality_tests;
 #[cfg(test)]
 mod engine_frame_profile_tests;
+#[cfg(test)]
+mod engine_vector_tests;
 #[cfg(test)]
 mod audit_regression_tests;
 #[cfg(test)]

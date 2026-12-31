@@ -6,6 +6,7 @@ import {
   CanvasDimensions,
   DocumentTab,
   LayerItem,
+  VectorStroke,
   isPixelOnlyVectorLayer,
 } from '../types/editor';
 import {
@@ -62,13 +63,18 @@ import {
   stepInterpolatedFollowCamera,
 } from '../utils/collabFeatures';
 import { remoteDraftController } from '../utils/collabRemoteDrafts';
+import {
+  fetchMissingLineBrushes,
+  notifyLinesChanged,
+  registerLineSyncHost,
+} from '../utils/vectorLineSync';
+import type { StrokeListChange } from '../utils/vectorEngine';
 import { saveCustomBrush } from '../utils/brushStorage';
 import {
   NativeCollabLocalPixelsEvent,
-  NativeVectorStrokePath,
   clearNativeLayer,
   runSerializedNativeCollabOp,
-  nativeRasterizeVectorLayer,
+  nativeEditVectorLayer,
   setNativeCollabPointsEnabled,
   subscribeNativeCollabLocalPixels,
   subscribeNativeDocPixelsChanged,
@@ -94,7 +100,6 @@ import {
   useDocumentStore,
   useToolStore,
 } from '../stores';
-import { PushHistoryStepFn } from './drawing/types';
 import type { CanvasNavigationHandle } from './useCanvasNavigation';
 import { t, td } from '../i18n';
 
@@ -125,7 +130,6 @@ export interface UseCollabSyncParams {
   perspectiveRuler?: PerspectiveRuler | null;
   straightRuler?: StraightRuler | null;
   animationTimeline?: AnimationTimeline | null;
-  pushHistoryStepRef: React.MutableRefObject<PushHistoryStepFn | null>;
   selectiveUndoRef: React.MutableRefObject<
     (peerId?: string | number, strokeId?: string) => unknown
   >;
@@ -154,7 +158,8 @@ export interface UseCollabSyncParams {
     layerId: string,
     patch: Partial<WireLayerItem>,
     clearedFields?: LayerClearableField[],
-    onCommitted?: (nextLayers: LayerItem[]) => void
+    onCommitted?: (nextLayers: LayerItem[]) => void,
+    strokeChange?: StrokeListChange
   ) => void;
   applyRemoteLayerTree: (
     wireLayers: WireLayerItem[],
@@ -209,7 +214,6 @@ export function useCollabSync({
   perspectiveRuler = null,
   straightRuler = null,
   animationTimeline = null,
-  pushHistoryStepRef,
   selectiveUndoRef,
   resetZoomAndCenter,
   navigation,
@@ -272,6 +276,25 @@ export function useCollabSync({
     lastSyncedSourceLayersRef.current = committedLayers;
     lastSyncedWireLayersRef.current = nextWire;
   }, []);
+
+  const markLinesSynced = useCallback((layerId: string, vectorStrokes: VectorStroke[]) => {
+    lastSyncedWireLayersRef.current = lastSyncedWireLayersRef.current.map((wl) =>
+      wl.id === layerId ? { ...wl, vectorStrokes } : wl
+    );
+  }, []);
+
+  useEffect(
+    () =>
+      registerLineSyncHost({
+        markSynced: markLinesSynced,
+        getBrushIds: () => [
+          ...new Set(
+            layersRef.current.flatMap((l) => (l.vectorStrokes ?? []).map((s) => s.brushId ?? ''))
+          ),
+        ].filter(Boolean),
+      }),
+    [layersRef, markLinesSynced]
+  );
 
   /**
    * Edits of others count once the engine has them. After a wait the caller names the document,
@@ -655,72 +678,26 @@ export function useCollabSync({
             (l) => l.type === 'vector' && l.id.includes(peerKey)
           );
         }
-        const dims = dimensionsRef.current;
-        if (targetLayer && targetLayer.type === 'vector' && dims.width > 0 && dims.height > 0) {
+        if (targetLayer?.type === 'vector') {
           const targetLayerId = targetLayer.id;
           const docId = useDocumentStore.getState().activeDocumentId;
-          const beforeStrokes = [...(targetLayer.vectorStrokes || [])];
-          const afterStrokes = [...beforeStrokes, msg.vectorStroke];
-          targetLayer.vectorStrokes = afterStrokes;
-          lastSyncedWireLayersRef.current = lastSyncedWireLayersRef.current.map((wl) =>
-            wl.id === targetLayerId ? { ...wl, vectorStrokes: afterStrokes } : wl
-          );
-
-          const nativePaths: NativeVectorStrokePath[] = afterStrokes
-            .filter((s) => !s.deleted && s.knots && s.knots.length > 0)
-            .map((s) => ({
-              id: s.id,
-              points: s.knots.map((k) => ({
-                x: k.x,
-                y: k.y,
-                pressure: k.pressure ?? 0.5,
-                width: k.width,
-              })),
-              color: s.color || '#000000',
-              size: s.baseWidth || 4,
-              opacity: s.opacity ?? 1,
-              hardness: 0.9,
-              closed: Boolean(s.closed),
-            }));
-          void nativeRasterizeVectorLayer(
-            targetLayerId,
-            nativePaths,
-            false,
-            docId,
-            { before: beforeStrokes, after: afterStrokes }
-          )
+          const before = targetLayer.vectorStrokes ?? [];
+          const line = { ...msg.vectorStroke, layerId: targetLayerId };
+          const after = [...before.filter((s) => !line.id || s.id !== line.id), line];
+          targetLayer.vectorStrokes = after;
+          markLinesSynced(targetLayerId, after);
+          notifyLinesChanged();
+          if (docId) fetchMissingLineBrushes(docId, targetLayerId, [line]);
+          void nativeEditVectorLayer({ docId, layerId: targetLayerId, before, after, isStep: false })
             .then(() => {
               updateLayerThumbnail(targetLayerId, true);
               markRemoteEdit(docId);
             })
+            .catch((err) => console.warn('[Collab] Drawing a line failed:', err))
             .finally(() => {
-              // The rasterized vector stroke is on the layer now: its live draft goes.
+              // The line is on the layer now: its live draft goes.
               remoteDraftController.disposeStroke(peerKey, msg.strokeId);
             });
-
-          const b = msg.vectorStroke.bounds;
-          const vPad = Math.ceil(Math.max(16, msg.vectorStroke.baseWidth || 10));
-          const vx = b ? Math.max(0, Math.floor(b.minX - vPad)) : 0;
-          const vy = b ? Math.max(0, Math.floor(b.minY - vPad)) : 0;
-          const vw = b
-            ? Math.max(0, Math.min(dims.width, Math.ceil(b.maxX + vPad)) - vx)
-            : dims.width;
-          const vh = b
-            ? Math.max(0, Math.min(dims.height, Math.ceil(b.maxY + vPad)) - vy)
-            : dims.height;
-
-          pushHistoryStepRef.current?.(
-            'brush',
-            t('Remote Vector Stroke'),
-            null,
-            null,
-            targetLayerId,
-            vw > 0 && vh > 0 ? { x: vx, y: vy, width: vw, height: vh } : undefined,
-            undefined,
-            { before: beforeStrokes, after: afterStrokes },
-            msg.peerId,
-            msg.strokeId
-          );
         } else {
           remoteDraftController.disposeStroke(peerKey, msg.strokeId);
         }
@@ -730,7 +707,7 @@ export function useCollabSync({
 
       activeRemoteStrokesRef.current.delete(msg.strokeId);
     },
-    [markRemoteEdit, pushHistoryStepRef, updateLayerThumbnail]
+    [markLinesSynced, markRemoteEdit, updateLayerThumbnail]
   );
 
   const handleRemoteDocSync = useCallback(
@@ -895,7 +872,8 @@ export function useCollabSync({
           updMsg.layerId,
           updMsg.patch,
           updMsg.clearedFields,
-          markRemoteLayersSynced
+          markRemoteLayersSynced,
+          updMsg.strokeChange
         );
         markRemoteEdit();
         return;
@@ -917,9 +895,8 @@ export function useCollabSync({
         const target = layersRef.current.find((l) => l.id === layerId);
         if (target?.type === 'vector' && !isPixelOnlyVectorLayer(target)) {
           target.vectorStrokes = [];
-          lastSyncedWireLayersRef.current = lastSyncedWireLayersRef.current.map((wl) =>
-            wl.id === layerId ? { ...wl, vectorStrokes: [] } : wl
-          );
+          markLinesSynced(layerId, []);
+          notifyLinesChanged();
         }
         const docId = useDocumentStore.getState().activeDocumentId;
         if (docId) {
@@ -1100,9 +1077,7 @@ export function useCollabSync({
         markRemoteEdit(docId);
         const target = layersRef.current.find((l) => l.id === layerId);
         if (target?.type === 'vector') {
-          lastSyncedWireLayersRef.current = lastSyncedWireLayersRef.current.map((wl) =>
-            wl.id === layerId ? { ...wl, vectorStrokes: target.vectorStrokes } : wl
-          );
+          markLinesSynced(layerId, target.vectorStrokes ?? []);
         }
       });
     },

@@ -26,6 +26,19 @@ const EXTENSION_TO_MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.avif': 'image/avif',
   '.ico': 'image/x-icon',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.hif': 'image/heif',
+  // Layered files come in as one flat layer
+  '.kra': 'application/x-krita',
+  '.krz': 'application/x-krita',
+  '.ora': 'image/openraster',
+  '.procreate': 'application/x-procreate',
+  '.sai': 'application/x-sai',
+  '.sai2': 'application/x-sai2',
+  '.xcf': 'image/x-xcf',
 };
 
 const MODEL_3D_EXTENSION_TO_MIME: Record<string, string> = {
@@ -33,6 +46,9 @@ const MODEL_3D_EXTENSION_TO_MIME: Record<string, string> = {
   '.gltf': 'model/gltf+json',
   '.obj': 'text/plain',
   '.fbx': 'application/octet-stream',
+  // Poses for the figure on the stage
+  '.bvh': 'text/plain',
+  '.jsmp': 'application/json',
 };
 
 const ALLOWED_MIME_TYPES = new Set<string>([

@@ -6414,6 +6414,17 @@ mod win_impl {
         Ok(status)
     }
 
+    /// Also sends pen samples the engine doesn't take to the page, or stops doing it. Unlike `start`,
+    /// it leaves the tablet itself alone.
+    pub fn listen(channel: Option<Channel<InvokeResponseBody>>) -> bool {
+        let Ok(mut sink) = ACTIVE_SINK.lock() else {
+            return false;
+        };
+        HAS_JS_SINK.store(channel.is_some(), Ordering::Release);
+        *sink = channel.map(|channel| ActiveSink { channel });
+        true
+    }
+
     fn stop_locked() {
         SUBCLASS_HOOK_GEN.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut slot) = WINTAB_LATE_START.lock() {
@@ -7304,6 +7315,20 @@ pub fn start_tablet_input(
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     {
         fallback_impl::start(window, mode, channel)
+    }
+}
+
+/// Pen samples for the page while it draws by itself: through WinTab it sees nothing but a mouse.
+/// Elsewhere the page gets the whole pen anyway, so there is nothing to listen to.
+pub fn listen_to_pen(channel: Option<Channel<InvokeResponseBody>>) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::listen(channel)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = channel;
+        false
     }
 }
 

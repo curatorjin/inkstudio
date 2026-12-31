@@ -12,6 +12,7 @@ import { clampNumber, ratioToValue, valueToRatio } from './ui/sliderMath';
 import { acquireWorkspaceInteractionLock } from '../utils/workspacePointerGuard';
 import { notifyOccludersDirty } from './focus/focusHudUtils';
 import { useI18n } from '../i18n';
+import { useLengthFormat } from '../utils/lengthUnit';
 
 interface FloatingBrushPillProps {
   tool: ToolType;
@@ -69,6 +70,7 @@ export const FloatingBrushPill: React.FC<FloatingBrushPillProps> = React.memo(({
   zoom = 1,
 }) => {
   const { t } = useI18n();
+  const length = useLengthFormat();
   const sliderStyle = useUiStore((s) => s.appSettings.appearance.sliderStyle);
   const leftHandedMode = useWorkspaceStore((s) => s.leftHandedMode);
   const isTrackMode = sliderStyle === 'track';
@@ -158,11 +160,11 @@ export const FloatingBrushPill: React.FC<FloatingBrushPillProps> = React.memo(({
     (nextSize: number) => {
       const clamped = clampNumber(nextSize, minSize, maxSize);
       if (isLiquify) {
-        onUpdateLiquifySettings?.({ size: Math.round(clamped) });
+        onUpdateLiquifySettings?.({ size: length.roundPx(clamped) });
       } else if (isRetouch) {
-        onUpdateRetouchSettings?.({ size: Math.round(clamped) });
+        onUpdateRetouchSettings?.({ size: length.roundPx(clamped) });
       } else if (isFillBrush) {
-        onUpdateFillSettings?.({ brushSize: Math.round(clamped) });
+        onUpdateFillSettings?.({ brushSize: length.roundPx(clamped) });
       } else {
         onUpdateBrushSettings({ size: clamped });
       }
@@ -171,6 +173,7 @@ export const FloatingBrushPill: React.FC<FloatingBrushPillProps> = React.memo(({
       isLiquify,
       isRetouch,
       isFillBrush,
+      length,
       maxSize,
       minSize,
       onUpdateBrushSettings,
@@ -374,7 +377,7 @@ export const FloatingBrushPill: React.FC<FloatingBrushPillProps> = React.memo(({
         aria-valuemin={minSize}
         aria-valuemax={maxSize}
         aria-valuenow={currentSize}
-        aria-valuetext={`${currentSize}px`}
+        aria-valuetext={length.format(currentSize)}
         onPointerEnter={() => setHoveredTrack('size')}
         onPointerLeave={() => setHoveredTrack((prev) => (prev === 'size' ? null : prev))}
         onPointerDown={(e) => startVerticalDrag('size', e)}
@@ -387,8 +390,8 @@ export const FloatingBrushPill: React.FC<FloatingBrushPillProps> = React.memo(({
           applySizeValue(defaultSize);
         }}
         onKeyDown={handleSizeKeyDown}
-        title={t('Brush Size: {size}px (Drag · Shift for fine · Double-click to reset)', {
-          size: currentSize,
+        title={t('Brush Size: {size} (Drag · Shift for fine · Double-click to reset)', {
+          size: length.format(currentSize),
         })}
         className="relative w-4 h-28 flex items-center justify-center cursor-ns-resize touch-none group focus:outline-none"
       >
@@ -447,7 +450,7 @@ export const FloatingBrushPill: React.FC<FloatingBrushPillProps> = React.memo(({
             <div className="px-2 py-1 rounded-ui-sm bg-ui-elevated border border-ui-default shadow-ui-floating whitespace-nowrap flex items-center gap-1.5">
               <span className="text-[10px] text-ui-muted">{t('Size')}</span>
               <span className="text-[11px] font-ui-mono tabular-nums text-ui-primary font-medium">
-                {currentSize}px
+                {length.format(currentSize)}
               </span>
             </div>
             {activeDrag === 'size' && (

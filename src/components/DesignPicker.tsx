@@ -3,7 +3,7 @@ import { Eraser, Folder, Paintbrush, Palette } from '../icons';
 import type { AppearanceConfig, DesignId, IconPackId } from '../types/appearance';
 import { switchDesign } from '../utils/designs';
 import { findFloatingPanelLocation, findPanelLocation } from '../utils/workspacePresets';
-import { useWorkspaceStore, workspaceStoreActions } from '../stores';
+import { isSizeStripQuiet, useWorkspaceStore, workspaceStoreActions } from '../stores';
 import { ToggleSwitch } from './ui';
 import { useI18n } from '../i18n';
 
@@ -47,6 +47,7 @@ const ExtraBars: React.FC<
 > = ({ showSizeStrip, onShowSizeStripChange, testIdPrefix }) => {
   const { t } = useI18n();
   const showStatusBar = useWorkspaceStore((s) => s.showStatusBar);
+  const isStripQuiet = useWorkspaceStore(isSizeStripQuiet);
   const showSizeGrid = useWorkspaceStore((s) =>
     Boolean(findPanelLocation(s.layout, 'brush-size') || findFloatingPanelLocation(s.layout, 'brush-size'))
   );
@@ -63,7 +64,9 @@ const ExtraBars: React.FC<
       <ToggleSwitch
         size="xs"
         label={t('Size and opacity strip')}
-        checked={showSizeStrip}
+        checked={showSizeStrip && !isStripQuiet}
+        disabled={isStripQuiet}
+        title={isStripQuiet ? t('Hidden by Quiet Panels') : undefined}
         onChange={onShowSizeStripChange}
         data-testid={`${testIdPrefix}-show-size-strip`}
       />

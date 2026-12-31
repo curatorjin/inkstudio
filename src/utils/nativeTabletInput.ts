@@ -7,6 +7,7 @@
  */
 
 import { getActiveNativeWebviewZoom } from './interfaceScale';
+import { isNativeCanvasActive } from './nativeEngineBridge';
 
 export type TabletInputMode = 'auto' | 'wintab' | 'windows-ink' | 'off';
 
@@ -102,4 +103,83 @@ export function adjustTabletSamplesForWebviewZoom(
     samples[i].clientY /= zoomFactor;
   }
   return samples;
+}
+
+/** Longest wait for the first sample of a stroke. The mouse event may come before it. */
+const FIRST_SAMPLE_WAIT_MS = 40;
+/** The pen was over the tablet this recently, so a press that looks like the mouse is the pen */
+const PEN_NEAR_MS = 400;
+
+export interface PenState {
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  twist: number;
+  isEraser: boolean;
+}
+
+/**
+ * Pressure and tilt of a pen that reaches the page as a mouse, which it does when the tablet works
+ * through WinTab. For places that draw by themselves instead of leaving the stroke to the engine.
+ */
+export class WintabPen {
+  private last: NativeTabletSample | null = null;
+  private seenAt = -Infinity;
+  private waiting: Array<() => void> = [];
+  private stopped = false;
+
+  /** Does nothing outside of the Windows app. */
+  start(): void {
+    if (!isNativeCanvasActive()) return;
+    void import('@tauri-apps/api/core')
+      .then(({ Channel, invoke }) => {
+        if (this.stopped) return;
+        const channel = new Channel<ArrayBuffer | number[]>();
+        channel.onmessage = (raw) => this.take(unpackTabletSampleBatch(raw));
+        return invoke('tablet_listen', { onSamples: channel });
+      })
+      .catch((err) => console.warn('[Tablet] Pen pressure is not available here:', err));
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.release();
+    if (!isNativeCanvasActive()) return;
+    void import('@tauri-apps/api/core').then(({ invoke }) => invoke('tablet_stop_listening')).catch(() => {});
+  }
+
+  take(samples: readonly NativeTabletSample[]): void {
+    for (const sample of samples) {
+      if (sample.backend !== 1) continue;
+      this.last = sample;
+      this.seenAt = performance.now();
+      if (sample.phase === 1 || sample.phase === 2) this.release();
+    }
+  }
+
+  /** The pen is on or right above the tablet. */
+  get isNear(): boolean {
+    return this.last !== null && this.last.phase !== 4 && performance.now() - this.seenAt < PEN_NEAR_MS;
+  }
+
+  /** What the pen does now, or null if it doesn't touch the tablet. */
+  get contact(): PenState | null {
+    const { last } = this;
+    if (!last || !this.isNear || (last.phase !== 1 && last.phase !== 2)) return null;
+    const { pressure, tiltX, tiltY, twist, buttons } = last;
+    return { pressure, tiltX, tiltY, twist, isEraser: (buttons & 8) !== 0 };
+  }
+
+  /** Waits for the first sample of a stroke that has just begun. */
+  async firstContact(): Promise<void> {
+    if (this.contact) return;
+    await new Promise<void>((resolve) => {
+      this.waiting.push(resolve);
+      setTimeout(resolve, FIRST_SAMPLE_WAIT_MS);
+    });
+  }
+
+  private release(): void {
+    this.waiting.splice(0).forEach((done) => done());
+  }
 }

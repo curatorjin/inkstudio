@@ -140,6 +140,7 @@ export const FINGER_ASSIGNABLE_TOOLS: readonly ToolType[] = [
   'shape',
   'gradient',
   'pen',
+  'edit-lines',
   'object',
   'move',
 ] as const;

@@ -117,7 +117,7 @@ struct StrokePostUniforms {
     grain_strength: f32,
     avg_pressure: f32,
     stroke_angle_rad: f32,
-    _pad0: f32,
+    photoshop_wet_edge: f32,
     _pad1: f32,
     _pad2: f32,
     dual_paper0: [f32; 4],
@@ -3280,9 +3280,9 @@ impl GpuBrushEngine {
             ],
             flags1: [
                 u32::from(apply_per_dab),
-                brush.paper_texture_mode.as_u32(),
+                brush.paper_mode_code(),
                 brush.grain_mapping_mode.as_u32(),
-                u32::from(brush.paper_texture_invert),
+                brush.paper_flag_bits(),
             ],
             flags2: [
                 u32::from(brush.emphasize_density),
@@ -3448,9 +3448,9 @@ impl GpuBrushEngine {
             ],
             flags1: [
                 u32::from(apply_per_dab),
-                brush.paper_texture_mode.as_u32(),
+                brush.paper_mode_code(),
                 brush.grain_mapping_mode.as_u32(),
-                u32::from(brush.paper_texture_invert),
+                brush.paper_flag_bits(),
             ],
             flags2: [
                 u32::from(brush.emphasize_density),
@@ -3636,10 +3636,7 @@ impl GpuBrushEngine {
         let dual_enabled = self.active_brush.is_dual_brush_active();
         let dual_mode = self
             .active_brush
-            .dual_brush_config
-            .as_ref()
-            .map(|d| d.combine_mode.as_u32() as i32)
-            .unwrap_or(0);
+            .dual_mode_code() as i32;
         let dual_blends_color = self
             .active_brush
             .dual_brush_config
@@ -3656,8 +3653,10 @@ impl GpuBrushEngine {
             && !self.active_brush.paper_texture_apply_each_plot;
         // A watercolor wash takes the place of the wet edge: same tiles and buffers, another shader.
         let wash = self.active_brush.wash().copied();
-        let wet_active = wash.is_some() || self.active_brush.wet_edge > 0.01;
-        let need_mid = dual_enabled || apply_stroke_paper;
+        let photoshop_wet = self.active_brush.photoshop_wet_edge();
+        let wet_active =
+            wash.is_some() || (self.active_brush.wet_edge > 0.01 && !photoshop_wet);
+        let need_mid = dual_enabled || apply_stroke_paper || photoshop_wet;
 
         // Step A: Dual Combine & Per-Stroke Paper Grain into `mid_pool` (or directly `resolved_pool` if no wet edge)
         if need_mid {
@@ -3763,7 +3762,7 @@ impl GpuBrushEngine {
                         } else {
                             self.last_stroke_angle_rad
                         },
-                        _pad0: 0.0,
+                        photoshop_wet_edge: if photoshop_wet { 1.0 } else { 0.0 },
                         _pad1: 0.0,
                         _pad2: 0.0,
                         dual_paper0: dual_paper.as_ref().map_or([1.0; 4], |b| {
@@ -3785,10 +3784,9 @@ impl GpuBrushEngine {
                         dual_paper_flags: dual_paper.as_ref().map_or([0; 4], |b| {
                             [
                                 1,
-                                b.paper_texture_mode.as_u32(),
+                                b.paper_mode_code(),
                                 b.grain_mapping_mode.as_u32(),
-                                u32::from(b.paper_texture_invert)
-                                    | u32::from(b.emphasize_density) << 1,
+                                b.paper_flag_bits() & 3 | u32::from(b.emphasize_density) << 8,
                             ]
                         }),
                         slots: [p_slot, s_slot, i32::from(dual_enabled), dual_mode],
@@ -3798,9 +3796,9 @@ impl GpuBrushEngine {
                             } else {
                                 u32::from(apply_stroke_paper)
                             },
-                            self.active_brush.paper_texture_mode.as_u32(),
+                            self.active_brush.paper_mode_code(),
                             self.active_brush.grain_mapping_mode.as_u32(),
-                            u32::from(self.active_brush.paper_texture_invert),
+                            self.active_brush.paper_flag_bits(),
                         ],
                         extra_flags: [
                             u32::from(self.active_brush.emphasize_density),

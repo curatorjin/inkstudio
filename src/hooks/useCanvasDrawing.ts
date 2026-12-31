@@ -10,8 +10,8 @@ import type { QuickShapePreviewState } from '../utils/quickShapeEngine';
 export type { UseCanvasDrawingProps, PushHistoryStepFn } from './drawing';
 
 /**
- * Thin canvas drawing dispatcher coordinating native Rust CoW history, DX12 stroke commits,
- * and vector stroke commit/erase via modular hooks in `src/hooks/drawing/`.
+ * Thin canvas drawing dispatcher coordinating native Rust CoW history and stroke commits via
+ * modular hooks in `src/hooks/drawing/`.
  */
 export function useCanvasDrawing({
   tool,
@@ -139,7 +139,6 @@ export function useCanvasDrawing({
     disabled,
     activeSessionId,
     viewportRef,
-    interactionRef,
     isDrawingRef,
     lastStrokeEndRef,
     panRef,
@@ -181,9 +180,7 @@ export function useCanvasDrawing({
     pushHistoryStep: history.pushHistoryStep,
     flushPendingHistoryTasks: history.flushPendingHistoryTasks,
     runAfterHistory: history.runAfterHistory,
-    handlePointerDown: brushSession.handlePointerDown,
     handlePointerMove: brushSession.handlePointerMove,
-    handlePointerUp: brushSession.handlePointerUp,
     handlePointerEnter: brushSession.handlePointerEnter,
     handlePointerLeave: brushSession.handlePointerLeave,
     undo: history.undo,

@@ -185,6 +185,18 @@ pub struct BrushDynamics {
     /// In `Tilt` mode an upright pen (or a mouse) turns the tip along the stroke.
     #[serde(default)]
     pub tilt_follows_direction: bool,
+    /// Scales the scatter per dab (Photoshop "Control" of the scatter).
+    #[serde(default)]
+    pub scatter_sensor: Option<CspSensorConfig>,
+    /// Random share of `count` left out per dab (Photoshop "Count Jitter").
+    #[serde(default)]
+    pub count_jitter: f32,
+    #[serde(default)]
+    pub count_sensor: Option<CspSensorConfig>,
+    /// `fg_bg_jitter_sensor` fades the color itself toward the second one as it falls, and the
+    /// jitter comes on top (Photoshop), instead of only scaling the random range.
+    #[serde(default)]
+    pub fg_bg_control: bool,
 }
 
 fn default_count() -> u32 {
@@ -221,6 +233,10 @@ impl Default for BrushDynamics {
             color_streak_angle: 0.0,
             tilt_angle_offset: 0.0,
             tilt_follows_direction: false,
+            scatter_sensor: None,
+            count_jitter: 0.0,
+            count_sensor: None,
+            fg_bg_control: false,
         }
     }
 }
@@ -311,6 +327,9 @@ impl Default for CspSpraySettings {
         }
     }
 }
+
+/// First paper mode code that stands for Photoshop's texture math (`photoshop_texture_blend`).
+pub const PHOTOSHOP_PAPER_MODES: u32 = 32;
 
 /// All CSP Paper Texture blending modes (`CspPaperTextureMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1023,6 +1042,13 @@ pub struct NativeBrushConfig {
     /// ceiling of the stroke, and textured tips keep their grays at every anti-aliasing level.
     #[serde(default)]
     pub csp_rules: bool,
+    /// Imported from Photoshop: spacing, soft edges, textures, the dual brush and wet edges follow
+    /// Photoshop's own math (measured on its renders). Comes together with `csp_rules`.
+    #[serde(default)]
+    pub photoshop_rules: bool,
+    /// Photoshop "Noise": grain in the half-transparent parts of the tip.
+    #[serde(default)]
+    pub tip_noise: bool,
     #[serde(default = "default_one")]
     pub hardness: f32,
     /// `0` = crisp 1-bit binary manga inking, `1` = weak AA, `2` = medium AA, `3` = strong AA.
@@ -1233,10 +1259,22 @@ pub struct NativeBrushConfig {
     pub impasto: Option<ImpastoSettings>,
     #[serde(default)]
     pub watercolor: Option<WatercolorSettings>,
+    /// Imported from Krita: the stroke is painted by the port of Krita's own brush engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub krita: Option<Box<crate::krita::KritaBrushSpec>>,
+    /// Imported from Procreate: the stroke is painted by [`crate::procreate`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub procreate: Option<Box<crate::procreate::ProcreateBrushSpec>>,
+    /// Imported from MyPaint: the stroke is painted by [`crate::mypaint`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mypaint: Option<Box<crate::mypaint::MyPaintBrushSpec>>,
     /// Internal marker set by `build_secondary_brush_config`:
     /// `(primary_base_size, dual_link_size, dual_has_own_size_sensor)`.
     #[serde(skip)]
     pub(crate) secondary_size_mode: Option<(f32, bool, bool)>,
+    /// Edited thickness and opacity of the vector line this brush paints.
+    #[serde(skip)]
+    pub(crate) line_profile: Option<std::sync::Arc<crate::stroke::LineProfile>>,
 }
 
 fn default_paint_amount() -> f32 {
@@ -1280,6 +1318,8 @@ impl Default for NativeBrushConfig {
             brush_density: 1.0,
             adjust_density_by_gap: false,
             csp_rules: false,
+            photoshop_rules: false,
+            tip_noise: false,
             hardness: 0.9,
             anti_alias: 2,
             spacing: 0.1,
@@ -1372,7 +1412,11 @@ impl Default for NativeBrushConfig {
             natural_paint: None,
             impasto: None,
             watercolor: None,
+            krita: None,
+            procreate: None,
+            mypaint: None,
             secondary_size_mode: None,
+            line_profile: None,
         }
     }
 }
@@ -1423,7 +1467,73 @@ impl NativeBrushConfig {
     #[inline]
     pub fn effective_spacing(&self) -> f32 {
         let min = if self.csp_rules { 0.01 } else { 0.02 };
-        self.spacing.clamp(min, 4.0)
+        self.spacing.clamp(min, if self.photoshop_rules { 10.0 } else { 4.0 })
+    }
+
+    /// Most dabs one spacing step can hold.
+    #[inline]
+    pub fn max_dab_count(&self) -> u32 {
+        if self.photoshop_rules { 16 } else { 10 }
+    }
+
+    /// Round tips get Photoshop's soft edge, which reaches past the brush size.
+    #[inline]
+    pub fn uses_photoshop_soft_edge(&self) -> bool {
+        self.photoshop_rules
+            && self.tip_key.is_none()
+            && self.sub_tip_keys.is_empty()
+            && !self.is_natural_paint_brush()
+            && !self.is_color_mixing_stamp_brush()
+    }
+
+    /// Paper mode as the shaders read it: from [`PHOTOSHOP_PAPER_MODES`] on they use Photoshop's math.
+    #[inline]
+    pub fn paper_mode_code(&self) -> u32 {
+        let mode = self.paper_texture_mode.as_u32();
+        if self.photoshop_rules { PHOTOSHOP_PAPER_MODES + mode } else { mode }
+    }
+
+    /// Paper flags as the shaders read them: bit 0 inverts, bit 1 samples and tones the paper like
+    /// Photoshop, bit 2 is the tip noise.
+    #[inline]
+    pub fn paper_flag_bits(&self) -> u32 {
+        u32::from(self.paper_texture_invert)
+            | u32::from(self.photoshop_rules) << 1
+            | u32::from(self.photoshop_rules && self.tip_noise) << 2
+    }
+
+    /// Dual brush mode for the post pass. Photoshop combines the second brush with the math of its
+    /// texture modes, so those become paper mode codes.
+    pub fn dual_mode_code(&self) -> u32 {
+        use CspPaperTextureMode as Paper;
+        use DualBrushCompositeMode as Dual;
+        let Some(dual) = self.dual_brush_config.as_ref() else {
+            return 0;
+        };
+        let mode = dual.combine_mode;
+        if !self.photoshop_rules {
+            return mode.as_u32();
+        }
+        let paper = match mode {
+            Dual::Multiply => Paper::Multiply,
+            Dual::Darken | Dual::CompareDensity => Paper::Compare,
+            Dual::Subtract => Paper::Subtract,
+            Dual::LinearBurn => Paper::LinearBurn,
+            Dual::ColorBurn | Dual::ColorBurnPhotoshop => Paper::ColorBurn,
+            Dual::Overlay => Paper::Overlay,
+            Dual::ColorDodge => Paper::ColorDodge,
+            Dual::HardMix => Paper::HardMix,
+            Dual::Height => Paper::Height,
+            Dual::HeightLinear | Dual::HeightPhotoshop => Paper::HeightLinear,
+            _ => return mode.as_u32(),
+        };
+        PHOTOSHOP_PAPER_MODES + paper.as_u32()
+    }
+
+    /// Photoshop wet edges are a tone curve of the finished stroke, not a blurred rim.
+    #[inline]
+    pub fn photoshop_wet_edge(&self) -> bool {
+        self.photoshop_rules && self.wet_edge > 0.01
     }
 
     /// Anti-aliasing level the rasterizer uses. Levels 0 and 1 sharpen a textured tip to (almost)
@@ -1628,6 +1738,7 @@ impl NativeBrushConfig {
             adjust_density_by_gap: dual.adjust_density_by_gap,
             hardness: dual.hardness.clamp(0.0, 1.0),
             csp_rules: self.csp_rules,
+            photoshop_rules: self.photoshop_rules,
             anti_alias: dual.anti_alias.unwrap_or(self.anti_alias),
             spacing: dual.spacing,
             stabilization: self.stabilization,
@@ -1694,6 +1805,11 @@ impl NativeBrushConfig {
             is_ribbon: dual.is_ribbon,
             ribbon_repeat_mode: dual.ribbon_repeat_mode,
             secondary_size_mode: Some((self.size.max(0.25), dual.link_size, has_own_size_sensor)),
+            // A line made thicker by hand must not be cut off by its second tip.
+            line_profile: self.line_profile.as_deref().map(|l| {
+                let points = l.points.iter().map(|p| (p.0, p.1, 1.0)).collect();
+                std::sync::Arc::new(crate::stroke::LineProfile { points, ..l.clone() })
+            }),
             ..Default::default()
         })
     }
@@ -1720,6 +1836,8 @@ impl NativeBrushConfig {
     pub fn natural_pressure_tips(&self) -> bool {
         self.primary_size_pressure_enabled()
             && !self.csp_rules
+            && self.procreate.is_none()
+            && self.mypaint.is_none()
             && self.min_size_factor <= 0.25
             && !self.enable_flick_taper
             && !self.taper.as_ref().is_some_and(|t| t.is_active())
@@ -1733,7 +1851,8 @@ impl NativeBrushConfig {
     /// reshaped by [`Self::natural_pressure_tips`]).
     #[inline]
     pub fn requires_finalize_reraster(&self) -> bool {
-        self.natural_pressure_tips()
+        self.procreate.as_ref().is_some_and(|p| p.needs_length())
+            || self.natural_pressure_tips()
             || self.post_correction > 0
             || self
                 .taper

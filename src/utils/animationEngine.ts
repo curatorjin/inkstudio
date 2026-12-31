@@ -28,7 +28,7 @@ import { GifWriter } from './gifEncoder';
 import { sanitizeAudioClips } from './animationAudioClips';
 import { getActiveCamera, getCameraFlattenView, sanitizeAnimationCamera } from './animationCamera';
 import { getLayerPoses, sanitizeLayerMotions } from './layerMotion';
-import { getDrawingVisibility, isInSymbol, sanitizeLayerSymbols } from './layerSymbols';
+import { getDrawingVisibility, getPath, isInSymbol, sanitizeLayerSymbols } from './layerSymbols';
 import { getMotionBlurMoments } from './motionBlur';
 
 /** Every drawing is a layer, so memory runs out long before a higher limit would be useful. */
@@ -1288,13 +1288,16 @@ export function getOnionSkinFrames(
 export function isActiveLayerHiddenOnEmptyFrame(
   timeline: AnimationTimeline,
   activeLayerId: string | undefined,
-  layers: ReadonlyArray<{ id: string }>
+  layers: LayerItem[]
 ): boolean {
   const celId = timeline.cels[timeline.currentFrame];
   if (!activeLayerId || (celId && layers.some((l) => l.id === celId))) return false;
   const tracks = getAllCelTracks(timeline);
-  if (tracks.some((track) => track.cels[timeline.currentFrame] === activeLayerId)) return false;
-  return getAllCelIds(timeline).has(activeLayerId);
+  // The cel can also be a folder around the layer
+  const path = [activeLayerId, ...getPath(layers, activeLayerId).slice(1)];
+  if (tracks.some((track) => path.includes(track.cels[timeline.currentFrame]))) return false;
+  const cels = getAllCelIds(timeline);
+  return path.some((id) => cels.has(id));
 }
 
 /** The current frame, if it has no cel yet and a stroke may make one */

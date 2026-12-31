@@ -23,11 +23,12 @@ use ink_engine::selection::{
     SelectionCombineMode, SelectionFillResult, SelectionMetaSnapshot, SparseSelectionMask, WandReferMode,
 };
 use ink_engine::tiles::{parse_hex_rgba8, RectI32, TileCoord};
+use ink_engine::engine::{VectorEdit, VectorEditMode, VectorEditResult};
+use ink_engine::tools::vector_lines::VectorEraserMode;
 use ink_engine::tools::{
     apply_image_op_to_document, commit_gradient_to_document, commit_shape_to_document,
     compute_layer_histogram, easy_fill_document, easy_fill_preview, enclose_and_fill_document, flood_fill_document, lasso_fill_document,
     paint_unfilled_document, pick_color_document_for_layer_with_radius, rasterize_bezier_path,
-    rasterize_vector_layer,
     recognize_quick_shape, render_gradient_rgba8, render_image_op_layer_preview_rgba, render_shape_rgba8,
     shape_bounds, BezierPathParams, EasyFillCache, EasyFillParams,
     EasyFillPreviewOptions, EncloseFillParams, FillOutcome, FilterApplyResult,
@@ -35,7 +36,6 @@ use ink_engine::tools::{
     LayerHistogram, LiquifyStepParams, PaintUnfilledParams, PickedColorDto, QuickShapeResult,
     RetouchCommitResult, RetouchStepParams, ShapeCommitResult, ShapeParams, TransformCommitResult,
     TransformMode, TransformSessionSnapshot, TransformUpdatePayload, VectorRasterResult,
-    VectorStrokePath,
 };
 use ink_engine::FlattenOptions;
 use serde::{Deserialize, Serialize};
@@ -1997,40 +1997,86 @@ pub async fn native_layer_histogram(
 // 8. Vector Layer & Bézier Pen Fast Rasterization
 // ============================================================================
 
+/// Changes the lines of a vector layer and paints them with their brushes, see `VectorEdit`.
 #[tauri::command]
-pub async fn native_rasterize_vector_layer(
-    app: tauri::AppHandle,
-    doc_id: Option<String>,
-    layer_id: String,
-    strokes: Vec<VectorStrokePath>,
-    stroke_change: Option<ink_engine::history::StrokeListChange>,
-    record_history: Option<bool>,
-) -> Result<VectorRasterResult, String> {
-    let did = resolve_doc_id(doc_id.as_deref())?;
-    let did_clone = did.clone();
-    let (res, collab) = tokio::task::spawn_blocking(move || -> Result<(VectorRasterResult, Option<CollabLocalPixelsPayload>), String> {
-        let rec = record_history.unwrap_or(true);
-        run_off_lock_single_layer_op(
-            &did_clone,
-            |doc, scratch| {
-                crate::native_docs::edit_layer(doc, rec, |doc| {
-                    rasterize_vector_layer(doc, &layer_id, &strokes, stroke_change.clone(), rec, scratch)
-                })
-            },
-            |r| r.modified.then_some(r.layer_id.as_str()),
-        )
+pub async fn native_vector_edit(app: tauri::AppHandle, edit: VectorEdit) -> Result<VectorEditResult, String> {
+    let (did, layer_id, mode) = (edit.doc_id.clone(), edit.layer_id.clone(), edit.mode);
+    let res = tokio::task::spawn_blocking(move || {
+        // A stroke that is still being drawn comes first.
+        if matches!(mode, VectorEditMode::Commit | VectorEditMode::Silent | VectorEditMode::Redraw)
+            && native_engine::is_stroke_active()
+        {
+            native_engine::barrier_flush_active_stroke(true);
+        }
+        native_engine::vector_edit(edit)
     })
     .await
-    .map_err(|e| format!("Vector raster worker failed: {e}"))??;
-    if res.modified {
-        notify_after_doc_mutation(&app, &did, vec![res.layer_id.clone()]);
-    }
-    // Vector layers reach peers as `vectorStrokes` metadata and every peer rasterizes them
-    // itself (this command also runs for remote vector strokes), so no tiles are mirrored.
-    if let Some(id) = collab.and_then(|c| c.collab_capture_id) {
-        ink_engine::collab::discard_tile_capture(id);
+    .map_err(|e| format!("Vector edit worker failed: {e}"))??;
+    if !matches!(mode, VectorEditMode::Preview | VectorEditMode::Cancel) {
+        crate::raster_journal::notify_history_changed();
+        notify_after_doc_mutation(&app, &did, vec![layer_id]);
     }
     Ok(res)
+}
+
+#[tauri::command]
+pub fn native_set_vector_eraser_mode(mode: VectorEraserMode) {
+    native_engine::set_vector_eraser_mode(mode);
+}
+
+/// Stores a brush so that lines can be drawn with it, and returns its id.
+#[tauri::command]
+pub async fn native_vector_brush_store(config: ink_engine::NativeBrushConfig) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || ink_engine::io::vector_brushes::store_brush(&config))
+        .await
+        .map_err(|e| format!("Brush store worker failed: {e}"))?
+}
+
+/// Ids of the files another computer needs to draw with this brush. Empty when it is not here.
+#[tauri::command]
+pub async fn native_vector_brush_files(id: String) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || ink_engine::io::vector_brushes::asset_ids(&id))
+        .await
+        .map_err(|e| format!("Brush store worker failed: {e}"))
+}
+
+/// Files of these brushes that this computer does not have.
+#[tauri::command]
+pub async fn native_vector_brush_missing(ids: Vec<String>) -> Result<Vec<String>, String> {
+    use ink_engine::io::vector_brushes::{asset, asset_ids};
+    let find = move || {
+        let mut missing = Vec::new();
+        for id in ids {
+            let files = asset_ids(&id);
+            if files.is_empty() {
+                missing.push(id);
+            }
+            missing.extend(files.into_iter().filter(|f| asset(f).is_none()));
+        }
+        missing
+    };
+    tokio::task::spawn_blocking(find).await.map_err(|e| format!("Brush store worker failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn native_vector_brush_file_get(id: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = tokio::task::spawn_blocking(move || ink_engine::io::vector_brushes::asset(&id).map(|b| b.to_vec()))
+        .await
+        .map_err(|e| format!("Brush store worker failed: {e}"))?;
+    Ok(tauri::ipc::Response::new(bytes.unwrap_or_default()))
+}
+
+/// Raw body: the file. Header `x-id`: its id, which has to match the content.
+#[tauri::command]
+pub async fn native_vector_brush_file_put(req: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let id = req.headers().get("x-id").and_then(|v| v.to_str().ok()).ok_or("Missing x-id header")?.to_string();
+    let tauri::ipc::InvokeBody::Raw(data) = req.body() else {
+        return Err("Expected a raw body".to_string());
+    };
+    let data = data.clone();
+    tokio::task::spawn_blocking(move || ink_engine::io::vector_brushes::insert_asset(&id, data))
+        .await
+        .map_err(|e| format!("Brush store worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2947,6 +2993,7 @@ pub async fn native_engine_read_layer_mask_rgba(
 mod tests {
     use super::*;
     use ink_engine::document::{CanvasColorMode, CanvasDimensions, LayerNodeMeta, LayerType};
+    use ink_engine::tools::{rasterize_vector_layer, VectorStrokePath};
 
     #[test]
     fn vector_strokes_reach_the_live_document() {

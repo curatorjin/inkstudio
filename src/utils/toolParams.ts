@@ -1,17 +1,21 @@
 import type {
   FillMethod,
+  LineToolMode,
   LiquifyMode,
   RetouchMode,
   SelectionCombineMode,
   ShapeKind,
   WandSettings,
 } from '../types/editor';
+import type { VectorEraserMode } from './vectorEngine';
 
 /**
  * Ranges, defaults and option lists of tool settings, shared by the Tool Options Bar and the
  * Tool Property panel. Both edit the same store values, so neither may define its own limits.
  */
 export interface ToolSliderSpec {
+  /** A size on the canvas: shown in the length unit of the settings. */
+  isLength?: boolean;
   min: number;
   max: number;
   step: number;
@@ -32,12 +36,12 @@ const OPACITY: ToolSliderSpec = {
 
 export const TOOL_SLIDERS = {
   /** Also the size of Selection Pen / Selection Eraser, which draw with `brushSettings.size`. */
-  brushSize: { min: 0.5, max: 1000, step: 0.5, defaultValue: 12, unit: 'px', variant: 'size', logarithmic: true },
+  brushSize: { min: 0.5, max: 1000, step: 0.5, defaultValue: 12, unit: 'px', isLength: true, variant: 'size', logarithmic: true },
   brushOpacity: OPACITY,
   brushFlow: { ...OPACITY, defaultValue: 85 },
   stabilization: { min: 0, max: 50, step: 1, defaultValue: 0 },
 
-  fillBrushSize: { min: 2, max: 300, step: 1, defaultValue: 24, unit: 'px', variant: 'size', logarithmic: true },
+  fillBrushSize: { min: 2, max: 300, step: 1, defaultValue: 24, unit: 'px', isLength: true, variant: 'size', logarithmic: true },
   fillOpacity: OPACITY,
   fillTolerance: { min: 0, max: 100, step: 1, defaultValue: 32 },
   closeGap: { min: 0, max: 20, step: 1, defaultValue: 0, unit: 'px' },
@@ -55,20 +59,25 @@ export const TOOL_SLIDERS = {
   letterSpacing: { min: -10, max: 40, step: 0.5, defaultValue: 0, unit: 'px' },
   textOutlineWidth: { min: 1, max: 24, step: 1, defaultValue: 3, unit: 'px', variant: 'size' },
 
-  shapeStrokeWidth: { min: 1, max: 120, step: 1, defaultValue: 4, unit: 'px', variant: 'size' },
+  shapeStrokeWidth: { min: 1, max: 120, step: 1, defaultValue: 4, unit: 'px', isLength: true, variant: 'size' },
   shapeOpacity: OPACITY,
-  penStrokeWidth: { min: 1, max: 100, step: 1, defaultValue: 4, unit: 'px', variant: 'size' },
+  penStrokeWidth: { min: 1, max: 100, step: 1, defaultValue: 4, unit: 'px', isLength: true, variant: 'size' },
   penOpacity: OPACITY,
 
-  liquifySize: { min: 4, max: 500, step: 1, defaultValue: 80, unit: 'px', variant: 'size', logarithmic: true },
+  liquifySize: { min: 4, max: 500, step: 1, defaultValue: 80, unit: 'px', isLength: true, variant: 'size', logarithmic: true },
   liquifyStrength: { min: 1, max: 100, step: 1, defaultValue: 50, unit: '%' },
   liquifyHardness: { min: 0, max: 100, step: 1, defaultValue: 50, unit: '%' },
 
-  retouchSize: { min: 2, max: 300, step: 1, defaultValue: 40, unit: 'px', variant: 'size', logarithmic: true },
+  lineToolSize: { min: 4, max: 500, step: 1, defaultValue: 80, unit: 'px', isLength: true, variant: 'size', logarithmic: true },
+  lineToolStrength: { min: 1, max: 100, step: 1, defaultValue: 50, unit: '%' },
+  lineThickness: { min: 0.5, max: 300, step: 0.5, defaultValue: 8, unit: 'px', isLength: true, variant: 'size', logarithmic: true },
+  lineOpacity: OPACITY,
+
+  retouchSize: { min: 2, max: 300, step: 1, defaultValue: 40, unit: 'px', isLength: true, variant: 'size', logarithmic: true },
   retouchStrength: { min: 1, max: 100, step: 1, defaultValue: 50, unit: '%' },
   retouchHardness: { min: 0, max: 100, step: 1, defaultValue: 45, unit: '%' },
 
-  frameThickness: { min: 1, max: 100, step: 1, defaultValue: 4, unit: 'px', variant: 'size' },
+  frameThickness: { min: 1, max: 100, step: 1, defaultValue: 4, unit: 'px', isLength: true, variant: 'size' },
 } satisfies Record<string, ToolSliderSpec>;
 
 export function formatBrushSize(size: number): string {
@@ -141,6 +150,20 @@ export const RETOUCH_MODE_OPTIONS: ReadonlyArray<Option<RetouchMode>> = [
   { value: 'dodge', label: 'Dodge' },
   { value: 'burn', label: 'Burn' },
   { value: 'clone-stamp', label: 'Clone Stamp' },
+];
+
+export const LINE_TOOL_MODE_OPTIONS: ReadonlyArray<Option<LineToolMode>> = [
+  { value: 'points', label: 'Line Points' },
+  { value: 'bend', label: 'Bend' },
+  { value: 'thickness', label: 'Thickness' },
+  { value: 'opacity', label: 'Opacity' },
+  { value: 'smooth', label: 'Smooth' },
+];
+
+export const VECTOR_ERASER_OPTIONS: ReadonlyArray<Option<VectorEraserMode>> = [
+  { value: 'portion', label: 'Touched Part' },
+  { value: 'intersection', label: 'Up to Crossing' },
+  { value: 'touch', label: 'Whole Line' },
 ];
 
 /** What the retouch strength means in the given mode. */

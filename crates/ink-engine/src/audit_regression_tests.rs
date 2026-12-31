@@ -462,6 +462,8 @@ fn test_merge_folder_normalizes_passthrough_and_respects_nested_visibility() {
 
     let mut folder = LayerNodeMeta::new_folder("f-root", "Group");
     folder.blend_mode = BlendMode::PassThrough;
+    let styles = Some(serde_json::json!({ "stroke": { "enabled": true, "size": 4, "color": "#ffffff" } }));
+    folder.styles = styles.clone();
     doc.add_layer(folder, Some(0), false, false);
 
     let mut hidden_sub = LayerNodeMeta::new_folder("f-hidden", "Hidden Sub");
@@ -484,6 +486,7 @@ fn test_merge_folder_normalizes_passthrough_and_respects_nested_visibility() {
     let merged = doc.layer("merged-out").expect("merged layer created");
     assert_eq!(merged.meta.layer_type, LayerType::Raster);
     assert_eq!(merged.meta.blend_mode, BlendMode::Normal);
+    assert_eq!(merged.meta.styles, styles);
     // Child inside hidden subfolder must NOT bleed into merged pixels
     let px = pick_color_document_for_layer(&doc, 4, 4, false, Some("merged-out"), None);
     assert_eq!(px.a, 0);
@@ -509,7 +512,7 @@ fn test_history_plan_jump_skips_selectively_undone_tombstones() {
             canvas_resize_delta: None,
             document_state_delta: None,
             selection_delta: None,
-            stroke_list_delta: None,
+            stroke_list_deltas: Vec::new(),
             content_delta: None,
             peer_id: Some("peer-a".to_string()),
             stroke_id: Some(format!("stroke-{i}")),
@@ -868,6 +871,194 @@ fn test_undo_of_a_canvas_resize_ignores_the_last_bit_of_numbers() {
     assert_eq!(doc.layer("t").unwrap().meta.text_data, place(562.0001));
 }
 
+fn ruler(id: &str, scope: &str, x: f64) -> crate::stroke::LayerRuler {
+    let json = serde_json::json!({ "id": id, "kind": "radial", "scope": scope, "x": x, "y": 50.0 });
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn test_canvas_resize_moves_rulers_and_undo_keeps_later_edits_of_them() {
+    let mut doc = doc_with_placed_content();
+    let place = |doc: &Document| doc.layer("v").unwrap().meta.rulers.as_ref().unwrap()[0].x;
+    let dims = CanvasDimensions { width: doc.dimensions.width + 512, ..doc.dimensions };
+    doc.layer_mut("v").unwrap().meta.rulers = Some(vec![ruler("r", "layer", 50.1)]);
+    let contents = serde_json::from_value(serde_json::json!([
+        { "layerId": "v", "rulers": [ruler("r", "layer", 562.1)] },
+        { "layerId": "t", "rulers": [ruler("none before", "layer", 1.0)] },
+    ]))
+    .unwrap();
+    doc.resize_canvas(dims, 512, 0, false, "#ffffff", true, None, contents, None).unwrap();
+    assert_eq!(doc.layer("t").unwrap().meta.rulers, None);
+    assert_eq!(place(&doc), 562.1);
+    doc.layer_mut("v").unwrap().meta.rulers.as_mut().unwrap()[0].x = 562.1f64.next_up();
+    doc.undo();
+    assert_eq!(place(&doc), 50.1);
+    doc.redo();
+    assert_eq!(place(&doc), 562.1);
+    doc.layer_mut("v").unwrap().meta.rulers.as_mut().unwrap()[0].x = 700.0;
+    doc.undo();
+    assert_eq!(place(&doc), 700.0);
+}
+
+#[test]
+fn test_rulers_apply_by_layer_folder_and_visibility() {
+    let mut doc = doc_with_added_text_layer();
+    let mut add = |id: &str, parent: Option<&str>, scope: Option<&str>| {
+        let mut meta = LayerNodeMeta::new_raster(id, id);
+        if id.starts_with("folder") {
+            meta = LayerNodeMeta::new_folder(id, id);
+        }
+        meta.parent_id = parent.map(String::from);
+        meta.rulers = scope.map(|s| vec![ruler(id, s, 0.0)]);
+        doc.add_layer(meta, None, false, false);
+    };
+    add("folder", None, None);
+    add("folder-in", Some("folder"), None);
+    add("own", Some("folder"), Some("layer"));
+    add("shared", Some("folder"), Some("folder"));
+    add("deep", Some("folder-in"), Some("folder"));
+    add("all", Some("folder-in"), Some("all"));
+    add("root", None, Some("folder"));
+    // Not on this frame of the animation
+    add("cel", None, Some("all"));
+    add("folder-cel", None, None);
+    add("in-cel", Some("folder-cel"), Some("all"));
+    let ids = |doc: &Document, id: &str| {
+        let cels = [("cel".to_string(), false), ("folder-cel".to_string(), false)].into();
+        let mut ids: Vec<_> = doc.rulers_for_layer(id, &cels).into_iter().map(|r| r.id).collect();
+        ids.sort();
+        ids.join(" ")
+    };
+    assert_eq!(ids(&doc, "own"), "all own root shared");
+    assert_eq!(ids(&doc, "shared"), "all root shared");
+    assert_eq!(ids(&doc, "deep"), "all deep root shared");
+    assert_eq!(ids(&doc, "root"), "all root");
+    assert_eq!(ids(&doc, "gone"), "all root");
+    // The ruler of a folder works for everything in it
+    doc.layer_mut("folder").unwrap().meta.rulers = Some(vec![ruler("group", "layer", 0.0)]);
+    assert_eq!(ids(&doc, "own"), "all group own root shared");
+    assert_eq!(ids(&doc, "deep"), "all deep group root shared");
+    assert_eq!(ids(&doc, "root"), "all root");
+    doc.layer_mut("folder").unwrap().meta.rulers = None;
+    // A hidden layer or folder takes its rulers along
+    doc.layer_mut("folder-in").unwrap().meta.visible = false;
+    assert_eq!(ids(&doc, "own"), "own root shared");
+    // The folder of a page of a spread keeps its rulers to the page, and so does a copy of it
+    doc.layer_mut("own").unwrap().meta.id = "spread-left-1".into();
+    let page = &mut doc.layer_mut("spread-left-1").unwrap().meta;
+    page.parent_id = None;
+    page.rulers = Some(["all", "folder", "layer"].map(|scope| ruler(scope, scope, 0.0)).to_vec());
+    doc.layer_mut("shared").unwrap().meta.rulers = None;
+    doc.layer_mut("all").unwrap().meta.rulers = None;
+    assert_eq!(ids(&doc, "root"), "root");
+    doc.duplicate_layer("spread-left-1", "copy", false).unwrap();
+    assert_eq!(ids(&doc, "root"), "root");
+    assert_eq!(ids(&doc, "copy"), "all folder layer root");
+    // A page that was split before can hold a folder of that spread
+    doc.layer_mut("folder").unwrap().meta.parent_id = Some("spread-left-1".into());
+    doc.layer_mut("folder").unwrap().meta.id = "spread-right-0".into();
+    for id in ["folder-in", "shared"] {
+        doc.layer_mut(id).unwrap().meta.parent_id = Some("spread-right-0".into());
+    }
+    doc.layer_mut("shared").unwrap().meta.rulers = Some(vec![ruler("wide", "all", 0.0)]);
+    doc.layer_mut("deep").unwrap().meta.parent_id = Some("spread-left-1".into());
+    assert_eq!(ids(&doc, "deep"), "all deep folder layer root wide");
+    assert_eq!(ids(&doc, "root"), "root");
+}
+
+#[test]
+fn test_rulers_of_locked_folders_stay_and_copies_keep_to_themselves() {
+    let mut doc = doc_with_added_text_layer();
+    let group = |id: &str, parent: Option<&str>| {
+        let mut meta = LayerNodeMeta::new_folder(id, id);
+        meta.parent_id = parent.map(Into::into);
+        meta
+    };
+    for meta in [group("spread-left-1", None), group("in", Some("spread-left-1"))] {
+        doc.layers.push(LayerNode::new(meta, TileFormat::Color32Bit));
+    }
+    let text = &mut doc.layer_mut("t").unwrap().meta;
+    text.parent_id = Some("in".into());
+    text.rulers = Some(["all", "folder", "layer"].map(|scope| ruler(scope, scope, 0.0)).to_vec());
+    let scopes = |doc: &Document, id: &str| {
+        serde_json::to_value(doc.layer(id).unwrap().meta.rulers.as_ref().unwrap())
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["scope"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    doc.duplicate_layer("t", "beside", false).unwrap();
+    assert_eq!(scopes(&doc, "beside"), "all folder layer");
+    // Out of the folder, but still on the page
+    doc.layer_mut("in").unwrap().meta.locked = true;
+    doc.duplicate_layer("t", "on-page", false).unwrap();
+    assert_eq!(doc.layer("on-page").unwrap().meta.parent_id.as_deref(), Some("spread-left-1"));
+    assert_eq!(scopes(&doc, "on-page"), "all layer layer");
+    // Out of the page
+    doc.layer_mut("spread-left-1").unwrap().meta.locked = true;
+    doc.duplicate_layer("t", "off-page", false).unwrap();
+    assert_eq!(doc.layer("off-page").unwrap().meta.parent_id, None);
+    assert_eq!(scopes(&doc, "off-page"), "layer layer layer");
+    // The locked folder protects the rulers in it
+    let patch = serde_json::from_value(serde_json::json!({ "rulers": [] })).unwrap();
+    assert!(doc.update_layer_props("t", patch, None).is_err());
+    assert_eq!(scopes(&doc, "t"), "all folder layer");
+}
+
+#[test]
+fn test_ruler_edits_are_undoable_and_saved() {
+    let mut doc = doc_with_added_text_layer();
+    let set = |doc: &mut Document, rulers: serde_json::Value| {
+        let patch = serde_json::from_value(serde_json::json!({ "rulers": rulers, "recordHistory": true })).unwrap();
+        doc.update_layer_props("t", patch, None).unwrap();
+    };
+    let get = |doc: &Document| doc.layer("t").unwrap().meta.rulers.clone();
+    set(&mut doc, serde_json::json!([ruler("r", "all", 12.5)]));
+    let placed = Some(vec![ruler("r", "all", 12.5)]);
+    assert_eq!(get(&doc), placed);
+
+    let saved = crate::io::ink_format::serialize_ink_document(&doc, 1, None).unwrap();
+    let opened = crate::io::ink_format::parse_ink_document(&saved.bytes, "d2", "n", 10).unwrap();
+    assert_eq!(get(&opened), placed);
+    let (manifest, tiles, _) = crate::io::encode_document_checkpoint(&doc, None).unwrap();
+    let (recovered, ..) =
+        crate::io::replay_recovery_into_document("d3", &manifest, Some(&tiles), &[], 10).unwrap();
+    assert_eq!(get(&recovered), placed);
+
+    set(&mut doc, serde_json::json!([]));
+    assert_eq!(get(&doc), Some(vec![]));
+    doc.undo();
+    assert_eq!(get(&doc), placed);
+    doc.undo();
+    assert_eq!(get(&doc), None);
+}
+
+#[test]
+fn test_strokes_snap_to_layer_rulers_after_the_other_rulers() {
+    use crate::stroke::{ActiveRulerSession, NativeStrokePipeline, StrokePipelineConfig};
+    let layer_rulers = vec![ruler("r", "layer", 0.0)];
+    let begin = |alt: bool, config: StrokePipelineConfig| {
+        let mut pipeline = NativeStrokePipeline::new();
+        pipeline.begin(100.0, 50.0, 0.7, 0.0, 0.0, 0.0, 0.0, alt, None, config);
+        pipeline.ruler.clone()
+    };
+    let config = StrokePipelineConfig { layer_rulers, ..Default::default() };
+    let mut snapping = begin(false, config.clone());
+    assert_eq!(snapping.snap(300.0, 80.0, false), (300.0, 50.0));
+    assert_eq!(snapping.snap(300.0, 80.0, true), (300.0, 80.0), "Alt turns it off for a while");
+    assert!(!begin(true, config.clone()).is_active());
+
+    let straight = serde_json::json!({
+        "enabled": true, "visible": true, "snapEnabled": true, "x": 100.0, "y": 55.0, "angle": 0.0
+    });
+    let straight_ruler = Some(serde_json::from_value(straight).unwrap());
+    let config = StrokePipelineConfig { straight_ruler, ..config };
+    assert!(matches!(begin(false, config), ActiveRulerSession::Straight(_)));
+}
+
 #[test]
 fn test_undo_of_a_canvas_resize_keeps_edits_of_others() {
     let mut doc = doc_with_placed_content();
@@ -904,6 +1095,132 @@ fn test_undo_of_a_canvas_resize_keeps_edits_of_others() {
         assert_eq!(ids, ["a", "b", "theirs"]);
         assert_eq!(strokes[0]["x"].as_f64(), Some(if is_undo { 50.0 } else { 562.0 }));
     }
+}
+
+#[test]
+fn test_strokes_near_a_guide_wait_for_their_direction() {
+    use crate::stroke::{NativeStrokePipeline, StrokePipelineConfig};
+    let mut guide = ruler("g", "layer", 0.0);
+    guide.kind = crate::stroke::LayerRulerKind::Guide;
+    let draw = |rulers: Vec<_>, step: (f64, f64), moves: usize| {
+        let mut pipeline = NativeStrokePipeline::new();
+        let config = StrokePipelineConfig {
+            layer_rulers: rulers,
+            stabilization: 30.0,
+            enable_flick_taper: true,
+            ..Default::default()
+        };
+        pipeline.begin(100.0, 55.0, 0.7, 0.0, 0.0, 0.0, 0.0, false, None, config);
+        for i in 1..=moves {
+            let (x, y) = (100.0 + step.0 * i as f64, 55.0 + step.1 * i as f64);
+            pipeline.push_move(x, y, 0.7, 0.0, 0.0, 0.0, i as f64 * 8.0, false);
+        }
+        let points = pipeline.end(moves as f64 * 8.0 + 8.0).finalized_points.unwrap();
+        points.iter().map(|p| (p.x, p.y, p.width)).collect::<Vec<_>>()
+    };
+    let guides = vec![guide];
+    assert!(draw(guides.clone(), (20.0, 3.0), 12).iter().all(|p| (p.1 - 50.0).abs() < 1e-6));
+    // Across, it is the same stroke as without a guide, with its stabilizer and taper
+    assert_eq!(draw(guides.clone(), (1.0, 20.0), 12), draw(Vec::new(), (1.0, 20.0), 12));
+    // Pressing harder at rest makes the dot larger
+    let widest = |rulers: Vec<_>| {
+        let mut pipeline = NativeStrokePipeline::new();
+        let config = StrokePipelineConfig { layer_rulers: rulers, ..Default::default() };
+        let start = pipeline.begin(100.0, 55.0, 0.05, 0.0, 0.0, 0.0, 0.0, false, None, config);
+        let mut points = vec![start.initial_point];
+        for i in 1..=30 {
+            let p = 0.05 + 0.03 * i as f32;
+            points.push(
+                pipeline.push_move(100.0, 55.0, p, 0.0, 0.0, 0.0, i as f64 * 8.0, false).initial_point,
+            );
+        }
+        assert_eq!(pipeline.is_start_held(), points.iter().all(Option::is_none));
+        points.push(pipeline.release_held_start().initial_point);
+        points.into_iter().flatten().map(|p| p.width).fold(0.0, f32::max)
+    };
+    assert!(widest(Vec::new()) > 1.0);
+    assert_eq!(widest(guides.clone()), widest(Vec::new()));
+    // The first point stays at the start when the pen rests again later
+    let mut pipeline = NativeStrokePipeline::new();
+    let config = StrokePipelineConfig { layer_rulers: guides.clone(), ..Default::default() };
+    pipeline.begin(100.0, 55.0, 0.3, 0.0, 0.0, 0.0, 0.0, false, None, config);
+    for (i, (y, p)) in [(58.0, 0.3), (58.0, 0.6), (58.0, 0.9)].into_iter().enumerate() {
+        pipeline.push_move(100.0, y, p, 0.0, 0.0, 0.0, i as f64 * 8.0 + 8.0, false);
+    }
+    let step = pipeline.push_move(100.0, 90.0, 0.9, 0.0, 0.0, 0.0, 40.0, false);
+    assert_eq!(step.initial_point.map(|p| (p.x, p.y)), Some((100.0, 55.0)));
+    // Alt pauses the ruler, also before it is chosen
+    let config = StrokePipelineConfig { layer_rulers: guides.clone(), ..Default::default() };
+    pipeline.begin(100.0, 55.0, 0.7, 0.0, 0.0, 0.0, 0.0, false, None, config);
+    for i in 1..=10 {
+        pipeline.push_move(100.0 + 9.0 * i as f64, 55.0, 0.7, 0.0, 0.0, 0.0, i as f64 * 8.0, i < 3);
+    }
+    let last = pipeline.end(88.0).finalized_points.unwrap().last().unwrap().y;
+    assert!((last - 50.0).abs() < 1e-6, "{last}");
+    // A dot stays where the pen is, also when it is held for a while
+    assert_eq!(draw(guides.clone(), (0.0, 0.0), 0), draw(Vec::new(), (0.0, 0.0), 0));
+    assert_eq!(draw(guides, (0.1, 0.1), 9), draw(Vec::new(), (0.1, 0.1), 9));
+}
+
+#[test]
+fn test_merging_down_or_a_folder_keeps_the_rulers() {
+    let build = || {
+        let mut doc = doc_with_added_text_layer();
+        let mut add = |mut meta: LayerNodeMeta, parent: Option<&str>, scope: Option<&str>| {
+            meta.parent_id = parent.map(String::from);
+            meta.rulers = scope.map(|s| vec![ruler("same", s, 0.0)]);
+            doc.add_layer(meta, Some(usize::MAX), false, false);
+        };
+        add(LayerNodeMeta::new_folder("f", "f"), None, None);
+        add(LayerNodeMeta::new_raster("a", "a"), Some("f"), Some("folder"));
+        add(LayerNodeMeta::new_raster("b", "b"), Some("f"), Some("all"));
+        doc
+    };
+    use crate::stroke::LayerRulerScope::{All, Folder, Layer};
+    let rulers = |doc: &Document, id: &str| -> Vec<_> {
+        let list = doc.layer(id).unwrap().meta.rulers.clone().unwrap();
+        list.into_iter().map(|r| (r.id, r.scope, r.visible)).collect()
+    };
+
+    let mut doc = build();
+    doc.merge_down("a", None).unwrap();
+    let kept = [("a-ruler-0".to_string(), Folder, true), ("b-ruler-0".to_string(), All, true)];
+    assert_eq!(rulers(&doc, "b"), kept);
+    doc.undo();
+    assert_eq!(rulers(&doc, "b"), [("same".to_string(), All, true)]);
+
+    // Outside of all folders, a ruler for the folder is one for all layers
+    let mut doc = build();
+    let mut top = LayerNodeMeta::new_raster("top", "top");
+    top.rulers = Some(vec![ruler("same", "folder", 0.0)]);
+    let above_folder = doc.layers.iter().position(|l| l.meta.id == "f").unwrap();
+    doc.add_layer(top, Some(above_folder), false, false);
+    doc.merge_down("top", None).unwrap();
+    assert_eq!(rulers(&doc, "a")[0], ("top-ruler-0".to_string(), All, true));
+    // The page of a spread keeps its rulers to itself
+    let mut doc = build();
+    for layer in &mut doc.layers {
+        let meta = &mut layer.meta;
+        if meta.id == "f" {
+            meta.id = "spread-left-1".into();
+        } else if meta.parent_id.as_deref() == Some("f") {
+            meta.parent_id = Some("spread-left-1".into());
+        }
+    }
+    let count = |doc: &Document, id: &str| doc.rulers_for_layer(id, &Default::default()).len();
+    assert_eq!((count(&doc, "a"), count(&doc, "t")), (2, 0));
+    doc.layer_mut("spread-left-1").unwrap().meta.rulers = Some(vec![ruler("page", "folder", 0.0)]);
+    doc.merge_folder("spread-left-1", "m", None).unwrap();
+    assert_eq!((count(&doc, "m"), count(&doc, "t")), (3, 0));
+
+    // At the root, a ruler for the folder would apply to every layer
+    let mut doc = build();
+    doc.layer_mut("b").unwrap().meta.visible = false;
+    // The new layer is hidden like the folder, its rulers need not be
+    doc.layer_mut("f").unwrap().meta.visible = false;
+    doc.merge_folder("f", "m", None).unwrap();
+    let kept = [("a-ruler-0".to_string(), Layer, true), ("b-ruler-0".to_string(), All, false)];
+    assert_eq!(rulers(&doc, "m"), kept);
 }
 
 #[test]

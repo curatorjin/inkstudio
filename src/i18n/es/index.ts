@@ -9,6 +9,7 @@ import { ES_MANGA_AND_3D } from './mangaAnd3d';
 import { ES_SETTINGS } from './settings';
 import { ES_PROJECT } from './project';
 import { ES_MESSAGES } from './messages';
+import { ES_IMPORTS } from './imports';
 
 export const ES_DICTIONARY_DOMAINS: Readonly<Record<string, TranslationDictionary>> = {
   common: ES_COMMON,
@@ -21,6 +22,7 @@ export const ES_DICTIONARY_DOMAINS: Readonly<Record<string, TranslationDictionar
   settings: ES_SETTINGS,
   project: ES_PROJECT,
   messages: ES_MESSAGES,
+  imports: ES_IMPORTS,
 };
 
 export const ES_DICTIONARY: TranslationDictionary = Object.assign(
@@ -34,7 +36,8 @@ export const ES_DICTIONARY: TranslationDictionary = Object.assign(
   ES_MANGA_AND_3D,
   ES_SETTINGS,
   ES_PROJECT,
-  ES_MESSAGES
+  ES_MESSAGES,
+  ES_IMPORTS
 );
 
 export {
@@ -48,4 +51,5 @@ export {
   ES_SETTINGS,
   ES_PROJECT,
   ES_MESSAGES,
+  ES_IMPORTS,
 };

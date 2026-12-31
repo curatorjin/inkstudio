@@ -28,7 +28,7 @@ import type { LassoFillPreview } from '../../hooks/drawing/useShapeAndFillTools'
 import type { QuickShapePreviewState } from '../../utils/quickShapeEngine';
 import type { FrameEditOverlay } from '../../utils/frameEditGeometry';
 import { ROTATE_CURSOR_CSS, CanvasNavigationHandle } from '../../hooks/useCanvasNavigation';
-import { PerspectiveRuler, StraightRuler, ConstraintAxis } from '../../types/perspective';
+import { LayerRuler, PerspectiveRuler, StraightRuler, ConstraintAxis } from '../../types/perspective';
 import { ModifierAction, ResizeCanvasOptions } from '../../types/settings';
 import { ExternalFileDropPayloadKind } from '../../utils/fileDropImport';
 import type { AnimationCelInsertMode } from '../../utils/animationEngine';
@@ -217,6 +217,7 @@ export interface CanvasAreaProps {
   onUpdatePerspectiveRuler?: (ruler: PerspectiveRuler | null) => void;
   straightRuler?: StraightRuler | null;
   onUpdateStraightRuler?: (ruler: StraightRuler | null) => void;
+  onChangeLayerRulers?: (layerId: string, change: (rulers: LayerRuler[]) => LayerRuler[]) => void;
   activeLockedAxis?: ConstraintAxis | null;
   isDrawing?: boolean;
   is3DLayerOpen?: boolean;
@@ -262,6 +263,7 @@ export interface CanvasAreaProps {
   onSymbolAction?: (action: SymbolAction) => string | null;
   onCollectCels?: () => void;
   onAddCelTrack?: () => void;
+  onMakeCelFromLayers?: () => void;
   onDeleteAnimationCel?: (frameIndex: number) => void;
   onSelectCelLayer?: (layerId: string) => void;
   onRenameCelLayer?: (layerId: string, name: string) => void;
@@ -635,6 +637,7 @@ export function getCursorStyle({
       tool === 'gradient' ||
       tool === 'shape' ||
       tool === 'pen' ||
+      tool === 'edit-lines' ||
       tool === 'retouch' ||
       tool === 'text' ||
       tool === 'frame' ||
@@ -675,7 +678,8 @@ export function getCursorStyle({
     tool === 'gradient' ||
     tool === 'frame' ||
     tool === 'shape' ||
-    tool === 'pen'
+    tool === 'pen' ||
+    tool === 'edit-lines'
   ) {
     return { cursor: 'crosshair' };
   }

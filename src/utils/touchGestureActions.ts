@@ -159,6 +159,11 @@ export function applyTouchBrushSizeScrub(startSize: number, totalDeltaX: number)
     toolStoreActions.updatePenSettings({ strokeWidth: next });
     return next;
   }
+  if (toolState.tool === 'edit-lines') {
+    const next = Math.max(4, Math.min(500, Math.round(safeStart * factor)));
+    toolStoreActions.updateLineToolSettings({ size: next });
+    return next;
+  }
   const next = Math.max(1, Math.min(1000, Math.round(safeStart * factor * 10) / 10));
   toolStoreActions.updateBrushSettings({ size: next });
   return next;
@@ -173,6 +178,7 @@ export function getActiveTouchScrubBaseSize(): number {
   }
   if (toolState.tool === 'shape') return toolState.shapeSettings.strokeWidth;
   if (toolState.tool === 'pen') return toolState.penSettings.strokeWidth;
+  if (toolState.tool === 'edit-lines') return toolState.lineToolSettings.size;
   return toolState.brushSettings.size;
 }
 

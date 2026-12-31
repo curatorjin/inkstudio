@@ -8,7 +8,10 @@ import { useI18n } from '../i18n';
 const choiceId = (c: Preset3DChoice) => (c.side ? `${c.kind}-${c.side}` : c.kind);
 
 /** Saves the selected model's pose, hand, body, face, or all of it to the 3D Materials panel. */
-export const SavePreset3D: React.FC = () => {
+export const SavePreset3D: React.FC<{
+  /** Saves all of the model, without asking what to save */
+  wholeModel?: boolean;
+}> = ({ wholeModel = false }) => {
   const { t } = useI18n();
   const mannequin = use3DStore((s) => s.mannequin);
   const hands = use3DStore((s) => s.mannequinHands);
@@ -18,7 +21,7 @@ export const SavePreset3D: React.FC = () => {
   const [picked, setPicked] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const choices = presetChoices({ isBuiltin: Boolean(mannequin), hands, hasFace });
+  const choices: Preset3DChoice[] = wholeModel ? [{ kind: 'model' }] : presetChoices({ isBuiltin: Boolean(mannequin), hands, hasFace });
   const choice = choices.find((c) => choiceId(c) === picked) ?? choices[0];
   const label = (c: Preset3DChoice): string => {
     switch (c.kind) {
@@ -43,7 +46,10 @@ export const SavePreset3D: React.FC = () => {
     if (!captured || saving) return;
     setSaving(true);
     try {
-      await addPreset3D(name.trim() || label(choice), captured.data, captured.thumbnail);
+      const { paint, modelFile } = captured;
+      const file = modelFile && { name: modelFile.name, data: await modelFile.arrayBuffer() };
+      await addPreset3D(name.trim() || label(choice), captured.data, captured.thumbnail, paint && { ...paint, file });
+      captured.onSaved?.();
       uiStoreActions.showToast(t('Saved to My Presets in 3D Materials.'));
       setName('');
       setOpen(false);
@@ -69,7 +75,7 @@ export const SavePreset3D: React.FC = () => {
         className={`${button} ${idle} w-full flex items-center justify-center gap-1`}
       >
         <Save className="w-3 h-3 shrink-0" />
-        {t('Save as Preset...')}
+        {wholeModel ? t('Save Painted Model...') : t('Save as Preset...')}
       </button>
       {open && (
         <form
@@ -79,7 +85,7 @@ export const SavePreset3D: React.FC = () => {
             void save();
           }}
         >
-          <div className="grid grid-cols-2 gap-1">
+          {choices.length > 1 && <div className="grid grid-cols-2 gap-1">
             {choices.map((c) => (
               <button
                 key={choiceId(c)}
@@ -91,7 +97,7 @@ export const SavePreset3D: React.FC = () => {
                 {label(c)}
               </button>
             ))}
-          </div>
+          </div>}
           <div className="flex gap-1">
             <input
               type="text"

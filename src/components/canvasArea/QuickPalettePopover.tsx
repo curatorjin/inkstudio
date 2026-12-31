@@ -38,6 +38,7 @@ import { getEffectiveBrushGroupId, getOrderedSubToolIdsForTab } from '../../util
 import { resolveAppearanceTokens } from '../../utils/themeEngine';
 import { notifyOccludersDirty } from '../focus/focusHudUtils';
 import { useI18n } from '../../i18n';
+import { useLengthFormat } from '../../utils/lengthUnit';
 
 const MAX_QUICK_PALETTE_COLORS = 18;
 const MAX_QUICK_PALETTE_ACTIONS = 12;
@@ -116,7 +117,7 @@ export const QuickPaletteEditor: React.FC<QuickPaletteEditorProps> = ({
   compact = false,
 }) => {
   const { t, td } = useI18n();
-  const primaryColor = useToolStore((s) => s.primaryColor);
+  const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
   const [draftColor, setDraftColor] = useState<string>(primaryColor || '#3b82f6');
 
   const catalogById = useMemo(
@@ -450,6 +451,7 @@ export const QuickPalettePopover: React.FC<QuickPalettePopoverProps> = ({
   hasOpenDocument = true,
 }) => {
   const { t, td } = useI18n();
+  const length = useLengthFormat();
   const [isEditing, setIsEditing] = useState(false);
 
   const storedConfig = useUiStore((s) => s.appSettings.quickPalette);
@@ -598,7 +600,7 @@ export const QuickPalettePopover: React.FC<QuickPalettePopoverProps> = ({
               <div className="flex items-center justify-between text-[10px] text-ui-muted">
                 <span>{t('Size')}</span>
                 <span className="font-ui-mono tabular-nums text-ui-primary">
-                  {Math.round(brushSettings.size)}px
+                  {length.format(brushSettings.size)}
                 </span>
               </div>
               <input

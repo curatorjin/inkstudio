@@ -349,8 +349,8 @@ export const PagesPanel: React.FC<PagesPanelProps> = React.memo(({ onOpenFile })
   return (
     <div data-testid="pages-panel" className="flex flex-col h-full min-h-0 bg-ui-panel text-ui-primary select-none">
       <div className="px-2 py-1.5 space-y-1 border-b border-ui-subtle bg-ui-header shrink-0">
-        <div className="flex items-center gap-1">
-          <span className="flex-1 truncate text-[11px] font-medium" title={project.path}>
+        <div className="flex flex-wrap items-center gap-x-1">
+          <span className="flex-1 min-w-10 truncate text-[11px] font-medium" title={project.path}>
             {project.title}
           </span>
           <span className="text-[10px] font-ui-mono tabular-nums text-ui-muted">{pages.length}</span>
@@ -410,14 +410,14 @@ export const PagesPanel: React.FC<PagesPanelProps> = React.memo(({ onOpenFile })
           <BookOpen className="w-3 h-3" />
           {t('Read')}
         </button>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(70px,1fr))] gap-1">
-          <div className="col-span-full flex items-center gap-1">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(70px,100%),1fr))] gap-1">
+          <div className="col-span-full flex flex-wrap items-center gap-1">
             <select
               aria-label={t('Page View')}
               value={layout.facing ? 'facing' : 'single'}
               disabled={isBusy}
               onChange={(e) => changeLayout({ facing: e.target.value === 'facing' })}
-              className={`${SELECT} flex-1`}
+              className={`${SELECT} flex-1 basis-14`}
             >
               <option value="facing">{t('Facing Pages')}</option>
               <option value="single">{t('Single Pages')}</option>

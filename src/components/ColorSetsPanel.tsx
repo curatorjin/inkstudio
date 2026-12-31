@@ -15,12 +15,12 @@ import {
   X,
 } from '../icons';
 import { CanvasColorMode } from '../types/editor';
-import { enforceColorMode } from '../utils/colorUtils';
 import {
   useColorSetsStore,
   colorSetsStoreActions,
   SWATCH_COLUMN_OPTIONS,
   SwatchColumnCount,
+  swatchGridColumns,
   ColorSwatch,
   useToolStore,
   toolStoreActions,
@@ -49,7 +49,7 @@ export interface ColorSetsPanelProps {
 const ACTIVE_SWATCH_SHADOW = 'inset 0 0 0 1.5px #ffffff, inset 0 0 0 2.5px #111111';
 
 function getSwatchHeightClass(columns: SwatchColumnCount): string {
-  if (columns >= 5) return 'aspect-square min-h-[16px] max-h-[34px]';
+  if (columns >= 5) return 'aspect-square min-h-[10px] max-h-[34px]';
   if (columns >= 3) return 'h-7';
   return 'h-6';
 }
@@ -73,7 +73,7 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
     const sets = useColorSetsStore((s) => s.sets);
     const activeSetId = useColorSetsStore((s) => s.activeSetId);
     const columns = useColorSetsStore((s) => s.setsColumns);
-    const primaryColor = useToolStore((s) => s.primaryColor);
+    const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
 
     const activeSet = sets.find((s) => s.id === activeSetId) ?? sets[0];
     const isNarrow = containerWidth < 138;
@@ -101,11 +101,11 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
     const [dragIndex, setDragIndex] = useState<number | null>(null);
     const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-    // External file drop state (.json, .cls, .png)
+    // External file drop state
     const panelRef = useRef<HTMLDivElement | null>(null);
     const [isDragOverFiles, setIsDragOverFiles] = useState(false);
 
-    // Hidden file input for color set import (.json, .cls, .png)
+    // Hidden file input for color set import
     const fileInputRef = useRef<HTMLInputElement | null>(null);
 
     // Auto-focus inline input when entering create/rename mode
@@ -244,25 +244,6 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
     const importColorSetFiles = useCallback(async (files: File[]) => {
       if (files.length === 0) return;
 
-      if (files.length === 1) {
-        try {
-          const result = await colorSetsStoreActions.importSetFile(files[0]);
-          if (result.ok) {
-            uiStoreActions.showToast(
-              t('Imported "{name}" ({count} colors)', {
-                name: td(result.set.name),
-                count: result.set.swatches.length,
-              })
-            );
-          } else {
-            uiStoreActions.showToast(localizeColorSetError(result.error));
-          }
-        } catch {
-          uiStoreActions.showToast(t('Failed to read color set file.'));
-        }
-        return;
-      }
-
       let importedCount = 0;
       let lastImportedName = '';
       let lastSwatchCount = 0;
@@ -273,7 +254,8 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
         try {
           const result = await colorSetsStoreActions.importSetFile(file);
           if (result.ok) {
-            importedCount += 1;
+            importedCount += result.count ?? 1;
+            failedCount += result.left ?? 0;
             lastImportedName = result.set.name;
             lastSwatchCount = result.set.swatches.length;
           } else {
@@ -416,14 +398,15 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
                   if (!isSupportedColorSetFilename(filename)) {
                     failedCount += 1;
                     lastError =
-                      'Unsupported color set format. Use .json, Clip Studio .cls, or .png palette files.';
+                      'Unsupported color set format. Use .json, .cls, .png, .swatches, .aco, .ase, .gpl, .kpl or .act files.';
                     continue;
                   }
                   try {
                     const bytes = await readTauriFileBytes(filePath);
                     const result = colorSetsStoreActions.importSetBytes(bytes, filename);
                     if (result.ok) {
-                      importedCount += 1;
+                      importedCount += result.count ?? 1;
+                      failedCount += result.left ?? 0;
                       lastImportedName = result.set.name;
                       lastSwatchCount = result.set.swatches.length;
                     } else {
@@ -487,12 +470,8 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
 
     const handleAddCurrentColor = useCallback(() => {
       if (!activeSet) return;
-      const effective =
-        colorMode && colorMode !== 'color'
-          ? enforceColorMode(primaryColor, colorMode)
-          : primaryColor;
-      colorSetsStoreActions.addSwatch(effective, { setId: activeSet.id });
-    }, [activeSet, colorMode, primaryColor]);
+      colorSetsStoreActions.addSwatch(primaryColor, { setId: activeSet.id });
+    }, [activeSet, primaryColor]);
 
     const handleSwatchClick = useCallback(
       (e: React.MouseEvent, swatch: ColorSwatch) => {
@@ -553,7 +532,7 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
           isDragOverFiles ? 'ring-2 ring-inset ring-ui-accent bg-ui-accent-subtle' : ''
         }`}
       >
-        {/* Hidden color set import input (.json, .cls, .png) */}
+        {/* Hidden color set import input */}
         <input
           ref={fileInputRef}
           data-testid="color-sets-import-input"
@@ -667,7 +646,7 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
 
           <label
             className="flex items-center gap-1 shrink-0 text-ui-muted"
-            title={t('Swatches per row (1–8)')}
+            title={t('Swatches per row (1–20)')}
           >
             {!isNarrow && <LayoutGrid className="w-2.5 h-2.5 text-ui-icon-muted shrink-0" />}
             <select
@@ -707,7 +686,7 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
             <div
               data-testid="color-sets-grid"
               data-columns={columns}
-              style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+              style={{ gridTemplateColumns: swatchGridColumns(columns) }}
               className="grid w-full border-t border-l border-ui-subtle"
             >
               {activeSet.swatches.map((swatch, idx) => {
@@ -830,11 +809,11 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
                 type="button"
                 data-testid="color-sets-action-import"
                 onClick={handleTriggerImport}
-                title={t('Import Color Set (.json, Clip Studio .cls, or .png palette)')}
+                title={t('Import colors from Ink Studio, Clip Studio, Procreate, Photoshop, GIMP, Krita or a .png palette')}
                 className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover cursor-pointer text-left"
               >
                 <Upload className="w-3 h-3 text-ui-icon-muted shrink-0" />
-                <span>{t('Import Set (.json, .cls, .png)...')}</span>
+                <span>{t('Import Set...')}</span>
               </button>
 
               <button
@@ -912,14 +891,10 @@ export const ColorSetsPanel: React.FC<ColorSetsPanelProps> = React.memo(
                 type="button"
                 data-testid="swatch-ctx-replace"
                 onClick={() => {
-                  const effective =
-                    colorMode && colorMode !== 'color'
-                      ? enforceColorMode(primaryColor, colorMode)
-                      : primaryColor;
                   colorSetsStoreActions.replaceSwatch(
                     activeSet.id,
                     swatchMenu.swatch.id,
-                    effective
+                    primaryColor
                   );
                   setSwatchMenu(null);
                 }}

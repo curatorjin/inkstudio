@@ -9,12 +9,13 @@
 //! - `tiles/<safeKey>/<tx>_<ty>.bin` (`[format:u8][version:u32 LE][dataLen:u32 LE][rawTileBytes]`)
 //! - `masks/<safeKey>.bin` (`[width:u32 LE][height:u32 LE][alpha8Bytes]`)
 //! - `audio/<sha-256>.bin` (sound files of the animation timeline, stored as they are)
+//! - `vector_brushes/<sha-256>.bin` (brushes of the lines on vector layers and their pictures)
 
 use crate::document::{
     CanvasColorMode, CanvasDimensions, CanvasTextureConfig, Document, LayerNode, LayerNodeMeta,
 };
 use crate::history::unix_now_ms;
-use crate::io::audio_sources;
+use crate::io::{audio_sources, vector_brushes};
 use crate::io::png_codec;
 use crate::memory::ScratchBackend;
 use crate::tiles::{
@@ -845,6 +846,13 @@ fn write_ink_to_writer<W: Write>(
         }
     }
 
+    let stroke_lists = doc.layers.iter().filter_map(|l| l.meta.vector_strokes.as_ref());
+    for id in vector_brushes::referenced_ids(stroke_lists) {
+        if let (Some(path), Some(bytes)) = (vector_brushes::zip_path(&id), vector_brushes::asset(&id)) {
+            zip.write_entry(prepare_zip_entry(path, &bytes, Some(level))?)?;
+        }
+    }
+
     // 3. Stream compact manifest.json (no base64 thumbnail bloat)
     let manifest = InkProjectManifest {
         format: "ink-v2".to_string(),
@@ -1094,6 +1102,10 @@ pub fn parse_ink_document(
             // A damaged sound must not keep the drawings from opening
             if let Ok(bytes) = inflate_zip_entry(entry, audio_sources::MAX_AUDIO_SOURCE_BYTES) {
                 let _ = audio_sources::insert_audio_source(&id, bytes);
+            }
+        } else if let Some(id) = vector_brushes::id_from_zip_path(&entry.name) {
+            if let Ok(bytes) = inflate_zip_entry(entry, vector_brushes::max_asset_bytes()) {
+                let _ = vector_brushes::insert_asset(&id, bytes);
             }
         }
     }

@@ -483,8 +483,8 @@ export const Studio3DPanel: React.FC<Studio3DPanelProps> = ({
       </div>
 
       {/* Row 2: Shading Pills | Persp/Ortho | Grid | Undo/Redo | Send */}
-      <div className="flex items-center justify-between gap-1 min-w-0">
-        <div className="flex items-center gap-1 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-1 min-w-0">
           <div
             role="group"
             aria-label={t('Quick Shading Mode')}
@@ -591,7 +591,7 @@ export const Studio3DPanel: React.FC<Studio3DPanelProps> = ({
   );
 
   const renderInspectorBar = (showCollapseBtn: boolean) => (
-    <div className="px-1.5 py-1 bg-ui-header border-y border-ui-subtle flex items-center gap-1 shrink-0">
+    <div className="px-1.5 py-1 bg-ui-header border-y border-ui-subtle flex flex-wrap items-center gap-1 shrink-0">
       {showCollapseBtn && (
         <button
           type="button"
@@ -611,7 +611,7 @@ export const Studio3DPanel: React.FC<Studio3DPanelProps> = ({
       <div
         role="tablist"
         aria-label={t('3D Studio Controls')}
-        className="flex-1 grid grid-cols-4 gap-0.5 min-w-0"
+        className="grow shrink basis-20 grid grid-cols-[repeat(auto-fit,minmax(24px,1fr))] gap-0.5 min-w-0"
       >
         {inspectorTabItems.map((tab) => {
           const isActive = activeTab === tab.id && (!showCollapseBtn || !inspectorCollapsed);

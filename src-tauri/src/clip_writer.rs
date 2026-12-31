@@ -13,6 +13,7 @@ use crate::clip_parser::{
     get_table_names, parse_clip_assembled, parse_offscreen_attribute, query_table, SqlRow,
 };
 use crate::native_docs::hydrate_assembled_document;
+use ink_engine::document::doc::same_json;
 use ink_engine::io::{compositor_cpu::composite_document_downscaled_rgba, decode_png_rgba8};
 use flate2::{write::ZlibEncoder, Compression};
 use ink_engine::memory::ScratchBackend;
@@ -401,6 +402,15 @@ fn layer_settings(meta: &LayerNodeMeta) -> Result<serde_json::Map<String, serde_
             map.retain(|key, value| {
                 !VIEW_KEYS.contains(&key.as_str()) && !value.is_null() && *value != false
             });
+            // How rulers are shown is a working setting, their place is not
+            if let Some(serde_json::Value::Array(rulers)) = map.get_mut("rulers") {
+                for ruler in rulers.iter_mut().filter_map(|r| r.as_object_mut()) {
+                    ruler.retain(|key, _| !matches!(key.as_str(), "visible" | "snapEnabled" | "locked"));
+                }
+                if rulers.is_empty() {
+                    map.remove("rulers");
+                }
+            }
             // An effect that was tried and turned off again leaves its values behind
             if map.get("colorLabel").is_some_and(|label| label == "none") {
                 map.remove("colorLabel");
@@ -421,6 +431,13 @@ fn layer_settings(meta: &LayerNodeMeta) -> Result<serde_json::Map<String, serde_
                 key if key.starts_with("toneTexture") => shape == "texture" || (is_mixed && shape != "noise"),
                 _ => true,
             });
+            // The panel keeps the settings of a style that is off
+            if let Some(serde_json::Value::Object(styles)) = map.get_mut("styles") {
+                styles.retain(|_, style| style["enabled"] == true);
+                if styles.is_empty() {
+                    map.remove("styles");
+                }
+            }
             if !map.contains_key("layerColorEnabled") {
                 map.retain(|key, _| !matches!(key.as_str(), "layerColor" | "layerSubColor"));
             }
@@ -488,7 +505,10 @@ fn check_supported(
         let name = &layer.meta.name;
         let (now, old) = (layer_settings(&layer.meta)?, layer_settings(&before.meta)?);
         let keys: BTreeSet<_> = now.keys().chain(old.keys()).collect();
-        if let Some(key) = keys.into_iter().find(|k| now.get(*k) != old.get(*k)) {
+        if let Some(key) = keys.into_iter().find(|k| match (now.get(*k), old.get(*k)) {
+            (Some(a), Some(b)) => !same_json(a, b),
+            _ => true,
+        }) {
             return unsupported(&format!("the changed setting \"{key}\" of layer \"{name}\""));
         }
         if layer.grid.has_impasto() {
@@ -1377,7 +1397,11 @@ pub(crate) mod tests {
         meta.expression_color = Some(ink_engine::ExpressionColor::Color);
         meta.mono_threshold = Some(128);
         meta.mono_express_black = Some(true);
+        meta.styles = Some(serde_json::json!({ "stroke": { "enabled": false, "size": 4 } }));
         assert!(save(&file, &doc, None).unwrap() == file);
+        let mut bordered = open_original(&file).unwrap();
+        bordered.layers[0].meta.styles = Some(serde_json::json!({ "stroke": { "enabled": true, "size": 4 } }));
+        assert!(save(&file, &bordered, None).unwrap_err().contains("\"styles\""));
         // The parts of a tone that is still on
         doc.layers[0].meta.tone_enabled = Some(true);
         doc.layers[0].meta.tone_posterize = Some(Vec::new());
@@ -1495,8 +1519,33 @@ pub(crate) mod tests {
             layer.meta.thumbnail_url = None;
             layer.meta.is_reference = Some(true);
             layer.meta.mask_version = Some(7);
+            layer.meta.rulers = Some(Vec::new());
         }
         assert!(save(&file, &doc, None).unwrap() == file);
+
+        // Numbers can come back from the app with another last bit
+        let mut original = open_original(&file).unwrap();
+        original.layers[0].meta.rulers = serde_json::from_value(
+            serde_json::json!([{ "id": "r", "kind": "radial", "x": 1234.567, "y": 2 }]),
+        )
+        .unwrap();
+        doc.layers[0].meta.rulers = original.layers[0].meta.rulers.clone();
+        let x = &mut doc.layers[0].meta.rulers.as_mut().unwrap()[0].x;
+        *x = x.next_up();
+        check_supported(&doc, &original, None).unwrap();
+        doc.layers[0].meta.rulers.as_mut().unwrap()[0].x += 0.01;
+        assert!(check_supported(&doc, &original, None).is_err());
+        doc.layers[0].meta.rulers = None;
+
+        let mut with_rulers = doc.layers[0].meta.clone();
+        let ruler = serde_json::json!([{ "id": "r", "kind": "radial", "x": 1, "y": 2 }]);
+        with_rulers.rulers = serde_json::from_value(ruler).unwrap();
+        let before = layer_settings(&with_rulers).unwrap();
+        let ruler = &mut with_rulers.rulers.as_mut().unwrap()[0];
+        (ruler.visible, ruler.snap_enabled, ruler.locked) = (false, false, true);
+        assert_eq!(layer_settings(&with_rulers).unwrap(), before);
+        with_rulers.rulers.as_mut().unwrap()[0].x = 3.0;
+        assert_ne!(layer_settings(&with_rulers).unwrap(), before);
 
         let mut meta = doc.layers[0].meta.clone();
         meta.thumbnail_url = Some("t".into());
@@ -1518,6 +1567,39 @@ pub(crate) mod tests {
         assert_eq!(at(&saved, "L2", 152, 12), RED);
         paint(&mut doc, "L2", RectI32::new(50, 10, 5, 5), RED);
         assert!(save(&file, &doc, None).unwrap_err().contains("moved"));
+    }
+
+    #[test]
+    fn correction_layers_stay_in_the_file_and_cannot_be_changed() {
+        // Above everything: an inversion, and one of an unknown kind that the app leaves out
+        let sql = "ALTER TABLE Layer ADD COLUMN FilterLayerInfo BLOB;
+            UPDATE Layer SET LayerNextIndex = 20 WHERE MainId = 9;
+            INSERT INTO Layer VALUES (20, 'Invert', 0, 0, 21, 4098, 0, 0, 0, 0, x'0000000600000000');
+            INSERT INTO Layer VALUES (21, 'Unknown', 0, 0, 0, 4098, 0, 0, 0, 0, x'000000FF00000000');";
+        let file = build(&[raster(2, COLOR, (0, 0))], sql);
+        let settings = |file: &[u8]| {
+            let chunks = read_chunks(file).unwrap();
+            let db = open_database(&chunks[chunks.len() - 2].data).unwrap();
+            let rows = query_table(&db, &get_table_names(&db), "Layer");
+            rows.iter()
+                .filter_map(|r| Some((get_i64(r, &["LayerNextIndex"], -1), get_bytes(r, &["FilterLayerInfo"])?.to_vec())))
+                .collect::<Vec<_>>()
+        };
+        let mut document = open_original(&file).unwrap();
+        assert_eq!(document.layers[0].meta.name, "Invert");
+        assert_eq!(document.layers[0].meta.layer_type, LayerType::Adjustment);
+        paint(&mut document, "L2", RectI32::new(300, 300, 8, 8), RED);
+        let saved = save(&file, &document, None).unwrap();
+        assert_ne!(saved, file);
+        assert_eq!(settings(&saved), settings(&file));
+        assert_eq!(settings(&saved).len(), 2);
+        let reopened = open_original(&saved).unwrap();
+        assert_eq!(at(&reopened, "L2", 303, 303), RED);
+        assert_eq!(reopened.layers[0].meta.adjustment_data, document.layers[0].meta.adjustment_data);
+
+        let brightness = serde_json::json!({ "type": "brightness-contrast", "brightness": 10, "contrast": 0 });
+        document.layers[0].meta.adjustment_data = Some(brightness);
+        assert!(save(&file, &document, None).unwrap_err().contains("adjustmentData"));
     }
 
     #[test]

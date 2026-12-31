@@ -74,9 +74,17 @@ export interface StatusBarModulesConfig {
   cursorCoords: boolean;
   pressureMeter: boolean;
   rotationZoom: boolean;
+  /** Switched off by quiet panels and not by hand, so they come back without them */
+  hiddenByQuiet?: StatusBarModuleId[];
 }
 
-export type StatusBarModuleId = keyof StatusBarModulesConfig;
+export type StatusBarModuleId =
+  | 'toolInfo'
+  | 'canvasInfo'
+  | 'valueCheck'
+  | 'cursorCoords'
+  | 'pressureMeter'
+  | 'rotationZoom';
 
 export const DEFAULT_STATUS_BAR_MODULES: StatusBarModulesConfig = {
   toolInfo: true,
@@ -87,6 +95,13 @@ export const DEFAULT_STATUS_BAR_MODULES: StatusBarModulesConfig = {
   rotationZoom: true,
 };
 
+/** The Navigator and Info panels show these as well. */
+export const QUIET_HIDDEN_MODULES: StatusBarModuleId[] = [
+  'valueCheck',
+  'cursorCoords',
+  'pressureMeter',
+];
+
 export interface SavedWorkspaceProfile {
   id: string;
   name: string;
@@ -95,6 +110,8 @@ export interface SavedWorkspaceProfile {
   layout: WorkspaceLayout;
   leftHandedMode: boolean;
   showToolOptionsBar: boolean;
+  /** Panels and bars show a value or button only once */
+  quietPanels?: boolean;
   showStatusBar: boolean;
   showDocumentTabs: boolean;
   showCommandBar: boolean;
@@ -116,6 +133,8 @@ export interface InkWorkspaceBundleFile {
   layout: WorkspaceLayout;
   leftHandedMode: boolean;
   showToolOptionsBar: boolean;
+  /** Panels and bars show a value or button only once */
+  quietPanels?: boolean;
   showStatusBar: boolean;
   showDocumentTabs: boolean;
   showCommandBar: boolean;
@@ -342,6 +361,7 @@ export interface PersistedWorkspaceState {
   showDocumentTabs: boolean;
   showCommandBar: boolean;
   showToolOptionsBar?: boolean;
+  quietPanels?: boolean;
   statusBarModules?: StatusBarModulesConfig;
   workspaceLocks?: WorkspaceLocks;
   navigatorPreviewMode?: NavigatorPreviewMode;
@@ -360,7 +380,6 @@ export interface DockPanelMeta {
   shortTitle: string;
   defaultSide: DockSide;
   defaultWidth: number;
-  minWidth: number;
   maxWidth: number;
   defaultFloatWidth: number;
   defaultFloatHeight: number;
@@ -396,7 +415,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Tool',
     defaultSide: 'left',
     defaultWidth: 46,
-    minWidth: 44,
     maxWidth: 96,
     defaultFloatWidth: 108,
     defaultFloatHeight: 380,
@@ -408,7 +426,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Sub',
     defaultSide: 'left',
     defaultWidth: 196,
-    minWidth: 140,
     maxWidth: 340,
     defaultFloatWidth: 240,
     defaultFloatHeight: 340,
@@ -420,7 +437,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Prop',
     defaultSide: 'left',
     defaultWidth: 196,
-    minWidth: 148,
     maxWidth: 340,
     defaultFloatWidth: 256,
     defaultFloatHeight: 380,
@@ -432,7 +448,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Size',
     defaultSide: 'left',
     defaultWidth: 196,
-    minWidth: 72,
     maxWidth: 340,
     defaultFloatWidth: 236,
     defaultFloatHeight: 280,
@@ -444,7 +459,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Nav',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 380,
     defaultFloatWidth: 268,
     defaultFloatHeight: 250,
@@ -456,7 +470,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Refs',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 440,
     defaultFloatWidth: 360,
     defaultFloatHeight: 380,
@@ -468,7 +481,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: '3D',
     defaultSide: 'right',
     defaultWidth: 280,
-    minWidth: 176,
     maxWidth: 540,
     defaultFloatWidth: 360,
     defaultFloatHeight: 620,
@@ -480,7 +492,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: '3D Layers',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 440,
     defaultFloatWidth: 260,
     defaultFloatHeight: 320,
@@ -492,7 +503,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Materials',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 440,
     defaultFloatWidth: 280,
     defaultFloatHeight: 420,
@@ -504,7 +514,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Info',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 380,
     defaultFloatWidth: 248,
     defaultFloatHeight: 220,
@@ -516,7 +525,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Color',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 168,
     maxWidth: 360,
     defaultFloatWidth: 264,
     defaultFloatHeight: 320,
@@ -528,7 +536,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Sliders',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 168,
     maxWidth: 380,
     defaultFloatWidth: 264,
     defaultFloatHeight: 272,
@@ -540,7 +547,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Sets',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 96,
     maxWidth: 400,
     defaultFloatWidth: 248,
     defaultFloatHeight: 300,
@@ -552,7 +558,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Recent',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 72,
     maxWidth: 380,
     defaultFloatWidth: 236,
     defaultFloatHeight: 240,
@@ -564,7 +569,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Layer',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 380,
     defaultFloatWidth: 272,
     defaultFloatHeight: 420,
@@ -576,7 +580,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Hist',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 160,
     maxWidth: 340,
     defaultFloatWidth: 248,
     defaultFloatHeight: 320,
@@ -588,7 +591,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Quick',
     defaultSide: 'right',
     defaultWidth: 184,
-    minWidth: 136,
     maxWidth: 320,
     defaultFloatWidth: 228,
     defaultFloatHeight: 300,
@@ -600,7 +602,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Actions',
     defaultSide: 'right',
     defaultWidth: 224,
-    minWidth: 176,
     maxWidth: 360,
     defaultFloatWidth: 256,
     defaultFloatHeight: 310,
@@ -612,7 +613,6 @@ export const DOCK_PANEL_META: Record<DockPanelId, DockPanelMeta> = {
     shortTitle: 'Pages',
     defaultSide: 'left',
     defaultWidth: 160,
-    minWidth: 96,
     maxWidth: 440,
     defaultFloatWidth: 280,
     defaultFloatHeight: 480,

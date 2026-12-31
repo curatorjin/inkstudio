@@ -230,8 +230,8 @@ const ColorSliderDockedContent: React.FC<{
   containerWidth: number;
   containerHeight?: number;
 }> = React.memo(({ colorMode, containerWidth, containerHeight }) => {
-  const primaryColor = useToolStore((s) => s.primaryColor);
-  const secondaryColor = useToolStore((s) => s.secondaryColor);
+  const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
+  const secondaryColor = useToolStore((s) => s.pickedSecondaryColor);
   const tool = useToolStore((s) => s.tool);
 
   const handlePrimaryChange = useCallback(
@@ -264,7 +264,6 @@ const ColorSliderDockedContent: React.FC<{
         onPrimaryColorChange={handlePrimaryChange}
         onSecondaryColorChange={handleSecondaryChange}
         onSwapColors={handleSwapColors}
-        colorMode={colorMode}
         currentTool={tool}
         onSelectTool={handleSelectTool}
         recentColors={[]}
@@ -312,6 +311,24 @@ export interface DockWorkspaceProps {
   onTransformBlocked?: () => void;
   // Center canvas area (DocumentTabBar + CanvasArea)
   children: React.ReactNode;
+}
+
+/** Panels side by side: the narrowest column without the line between them. */
+const MIN_CELL_WIDTH = 68;
+const CELL_SPLITTER_WIDTH = 4;
+
+/** Widths of panels side by side, shared out like the browser does it with the minimum above. */
+export function getCellWidths(rowWidth: number, ratios: number[]): number[] {
+  if (ratios.length < 2) return ratios.map(() => rowWidth);
+  const atMinimum = new Set<number>();
+  const free = rowWidth - CELL_SPLITTER_WIDTH * (ratios.length - 1);
+  for (;;) {
+    const total = ratios.reduce((sum, r, i) => (atMinimum.has(i) ? sum : sum + r), 0) || 1;
+    const perRatio = (free - MIN_CELL_WIDTH * atMinimum.size) / total;
+    const narrow = ratios.findIndex((r, i) => !atMinimum.has(i) && r * perRatio < MIN_CELL_WIDTH);
+    if (narrow < 0) return ratios.map((r, i) => (atMinimum.has(i) ? MIN_CELL_WIDTH : r * perRatio));
+    atMinimum.add(narrow);
+  }
 }
 
 interface DockCellPanelProps {
@@ -376,11 +393,14 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
   const cellRootRef = useRef<HTMLDivElement>(null);
   const tabStripRef = useRef<HTMLDivElement>(null);
 
+  // Only the options menu fits beside the tabs. It can switch and collapse the panels instead.
+  const isNarrow = !isCompactToolOnly && estimatedWidth < 132;
+
   const clampMenuCoordinates = useCallback(
     (rawLeft: number, rawTop: number, anchorTop?: number) => {
       if (typeof window === 'undefined') return { top: rawTop, left: rawLeft };
       const menuWidth = 196;
-      const estMenuHeight = 276;
+      const estMenuHeight = 276 + (isNarrow ? (cell?.panelIds?.length ?? 0) * 25 : 0);
       const pad = 8;
 
       let left = rawLeft;
@@ -402,7 +422,7 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
 
       return { top, left };
     },
-    []
+    [cell?.panelIds?.length, isNarrow]
   );
 
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
@@ -570,7 +590,7 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
           ? { flexGrow: cell.widthRatio, flexBasis: 0 }
           : undefined
       }
-      className={`flex flex-col min-w-0 overflow-hidden bg-ui-panel ${
+      className={`flex flex-col ${isSplitRow ? 'min-w-[68px]' : 'min-w-0'} overflow-hidden bg-ui-panel ${
         isSplitRow || side === 'bottom' ? 'h-full' : 'flex-1 min-h-0'
       }`}
     >
@@ -605,7 +625,7 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
           if ((e.target as HTMLElement)?.closest?.('button')) return;
           onCollapseRowOrDock();
         }}
-        className={`h-7 flex items-center justify-between gap-1 px-1.5 shrink-0 select-none touch-none relative transition-colors ${
+        className={`h-7 flex items-center justify-between gap-1 ${isNarrow ? 'px-0.5' : 'px-1.5'} shrink-0 select-none touch-none relative transition-colors ${
           lockMove ? '' : 'cursor-grab active:cursor-grabbing'
         } ${
           isDragOverTab
@@ -706,11 +726,14 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
           })}
         </div>
 
-        <div
-          ref={setHeaderSlot}
-          data-panel-header-slot
-          className="shrink-0 min-w-0 max-w-[60%] empty:hidden"
-        />
+        {/* Without room for it the panel shows the control below */}
+        {!isNarrow && (
+          <div
+            ref={setHeaderSlot}
+            data-panel-header-slot
+            className="shrink-0 min-w-0 max-w-[60%] empty:hidden"
+          />
+        )}
 
         {/* Upper-right Palette Controls: Compact Tool Detach OR simplified Minimize (-) + Options Menu (...) */}
         {isCompactToolOnly ? (
@@ -727,7 +750,7 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
           </button>
         ) : (
           <div className="flex items-center gap-0.5 shrink-0" ref={menuRef}>
-            <button
+            {!isNarrow && <button
               type="button"
               data-testid={`dock-collapse-group-btn-${activePanelId}`}
               onClick={onCollapseRowOrDock}
@@ -745,7 +768,7 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
               }`}
             >
               <Minus className="w-3 h-3" />
-            </button>
+            </button>}
 
             <button
               ref={triggerBtnRef}
@@ -782,6 +805,40 @@ const DockCellPanel: React.FC<DockCellPanelProps> = React.memo(({
                   <div className="px-2 py-0.5 text-[10px] text-ui-muted truncate">
                     {td(DOCK_PANEL_META[activePanelId].title)}
                   </div>
+                  {isNarrow && (
+                    <>
+                      {safePanelIds
+                        .filter((pid) => pid !== activePanelId)
+                        .map((pid) => (
+                          <button
+                            key={pid}
+                            type="button"
+                            data-testid={`dock-menu-show-${pid}`}
+                            onClick={() => {
+                              workspaceStoreActions.setGroupActivePanel(colId, rowId, pid, cell.id);
+                              setMenuOpen(false);
+                            }}
+                            className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover cursor-pointer text-left"
+                          >
+                            {renderPanelIcon(pid, 'w-3 h-3 shrink-0 text-ui-muted')}
+                            <span className="truncate">{td(DOCK_PANEL_META[pid].title)}</span>
+                          </button>
+                        ))}
+                      <div className="my-0.5 border-t border-ui-subtle" />
+                      <button
+                        type="button"
+                        data-testid={`dock-menu-collapse-${activePanelId}`}
+                        onClick={() => {
+                          onCollapseRowOrDock();
+                          setMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover cursor-pointer text-left"
+                      >
+                        <Minus className="w-3 h-3 text-ui-muted" />
+                        <span>{isRowCollapsed ? t('Expand Panel') : t('Hide / Collapse Panel')}</span>
+                      </button>
+                    </>
+                  )}
                   <div className="my-0.5 border-t border-ui-subtle" />
 
                   <button
@@ -1106,7 +1163,10 @@ export const DockGroupView: React.FC<DockGroupViewProps> = React.memo(({
 
       const computePair = (clientX: number) => {
         const deltaRatio = ((clientX - startX) / totalWidth) * totalRatioSum;
-        const minRatio = Math.min(0.16 * totalRatioSum, pairSum * 0.25);
+        const minRatio = Math.min(
+          Math.max(0.16, MIN_CELL_WIDTH / totalWidth) * totalRatioSum,
+          pairSum * 0.5
+        );
         const nextLeft = Math.max(minRatio, Math.min(pairSum - minRatio, startLeftRatio + deltaRatio));
         return { nextLeft, nextRight: pairSum - nextLeft };
       };
@@ -1166,7 +1226,7 @@ export const DockGroupView: React.FC<DockGroupViewProps> = React.memo(({
     [cells, col.id, group.id, lockWidth]
   );
 
-  const totalWidthRatio = cells.reduce((acc, c) => acc + c.widthRatio, 0) || 1;
+  const cellWidths = getCellWidths(col.width, cells.map((c) => c.widthRatio));
 
   return (
     <div
@@ -1185,10 +1245,7 @@ export const DockGroupView: React.FC<DockGroupViewProps> = React.memo(({
       }`}
     >
       {cells.map((cell, cellIdx) => {
-        const estWidth = Math.max(
-          96,
-          Math.round((col.width * cell.widthRatio) / totalWidthRatio)
-        );
+        const estWidth = Math.round(cellWidths[cellIdx]);
         return (
           <React.Fragment key={cell.id}>
             <DockCellPanel
@@ -1430,6 +1487,9 @@ const DockColumnView: React.FC<DockColumnViewProps> = React.memo(({
     onEndDragPanel();
   };
 
+  // The resize handle and the popover reach over the next column towards the canvas
+  const zIndex = side === 'left' ? 40 - colIndex : 1 + colIndex;
+
   // Collapsed CSP Tab Strip mode
   if (col.collapsed) {
     const panelOwners: Array<{
@@ -1461,7 +1521,8 @@ const DockColumnView: React.FC<DockColumnViewProps> = React.memo(({
         data-dock-side={side}
         data-collapsed="true"
         data-drop-collapsed-col={`${side}|${col.id}|${firstGroupId}`}
-        className="relative w-[30px] h-full flex flex-col items-center py-1 gap-1 shrink-0 select-none z-20 bg-ui-header border-x border-ui-subtle"
+        style={{ zIndex }}
+        className="relative w-[30px] h-full flex flex-col items-center py-1 gap-1 shrink-0 select-none bg-ui-header border-x border-ui-subtle"
       >
         {/* Expand Column Button */}
         <button
@@ -1592,8 +1653,8 @@ const DockColumnView: React.FC<DockColumnViewProps> = React.memo(({
       data-dock-side={side}
       data-collapsed="false"
       data-drop-col={`${side}|${col.id}|${colIndex}`}
-      style={{ width: col.width }}
-      className={`relative h-full flex flex-col shrink-0 overflow-visible z-10 bg-ui-void ${
+      style={{ width: col.width, zIndex }}
+      className={`relative h-full flex flex-col shrink-0 overflow-visible bg-ui-void ${
         side === 'left' ? 'border-r border-ui-subtle' : 'border-l border-ui-subtle'
       }`}
     >
@@ -3200,7 +3261,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
           );
         case 'subtool':
           return (
-            <div className="flex flex-col h-full min-h-0 overflow-hidden bg-ui-panel">
+            <div className="@container flex flex-col h-full min-h-0 overflow-hidden bg-ui-panel">
               <SubToolList
                 customBrushes={customBrushes}
                 setCustomBrushes={setCustomBrushes}
@@ -3304,6 +3365,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
               {...layerSidebarProps}
               hideColorPanel
               dockedMode="layers"
+              isNarrow={containerWidth < 144}
             />
           );
         case 'history':

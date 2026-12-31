@@ -397,8 +397,8 @@ describe('External stores (useToolStore, useDocumentStore, useUiStore)', () => {
     expect(useToolStore.getState().primaryColor).toBe('#000000');
 
     // Quick modifiers
-    toolStoreActions.setQuickModifiers({ isAltActive: true });
-    expect(useToolStore.getState().quickModifiers.isAltActive).toBe(true);
+    toolStoreActions.setQuickModifiers({ toolBeforeHold: 'brush' });
+    expect(useToolStore.getState().quickModifiers.toolBeforeHold).toBe('brush');
   });
 
   it('preserves selected builtin and custom brush presets across tool switches instead of resetting', () => {

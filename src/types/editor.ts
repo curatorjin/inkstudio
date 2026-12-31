@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
-import { PerspectiveRuler, StraightRuler } from './perspective';
+import type { KritaBrushSpec } from './kritaBrush';
+import type { MyPaintBrushSpec } from './mypaintBrush';
+import type { ProcreateBrushSpec } from './procreateBrush';
+import { LayerRuler, PerspectiveRuler, StraightRuler } from './perspective';
 import type { TileSnapshotEntry } from '../utils/tauriEnv';
 export type {
   ShapeKind,
@@ -42,6 +45,7 @@ export type ToolType =
   | 'retouch'
   | 'shape'
   | 'pen'
+  | 'edit-lines'
   | 'text'
   | 'frame'
   | 'object'
@@ -496,7 +500,10 @@ export interface BrushDynamics {
   roundnessJitter: number; // 0.0 to 1.0 (random flattening)
   scatter: number; // 0.0 to 5.0 (perpendicular offset from stroke normal)
   scatterBothAxes: boolean;
-  count: number; // 1 to 10 (number of dabs emitted per spacing interval)
+  count: number; // 1 to 10, Photoshop brushes up to 16 (dabs emitted per spacing interval)
+  countJitter?: number; // 0.0 to 1.0 (random share of the count left out)
+  countSensor?: CspSensorConfig;
+  scatterSensor?: CspSensorConfig;
   flowJitter: number; // 0.0 to 1.0
   // Color Dynamics
   colorJitterEnabled: boolean;
@@ -507,6 +514,8 @@ export interface BrushDynamics {
   temperatureJitter?: number; // 0.0 to 1.0 (warm-cool pigment shift)
   foregroundBackgroundJitter: number; // 0.0 to 1.0 (mix with secondary color)
   subColorMixSensor?: CspSensorConfig;
+  /** The sensor fades the color itself toward the second one, the jitter comes on top (Photoshop). */
+  foregroundBackgroundControl?: boolean;
   hueJitterSensor?: CspSensorConfig;
   saturationJitterSensor?: CspSensorConfig;
   luminanceJitterSensor?: CspSensorConfig;
@@ -609,6 +618,18 @@ export interface CspBrush {
    * opacity only limits the stroke, and textured tips keep their grays at every anti-aliasing level.
    */
   cspRules?: boolean;
+  /**
+   * Imported from Photoshop: spacing, soft edges, textures, the second brush and wet edges follow
+   * Photoshop's own math. Comes together with `cspRules`.
+   */
+  photoshopRules?: boolean;
+  tipNoise?: boolean; // Photoshop Noise: grain in the half-transparent parts of the tip
+  /** Imported from Krita: painted by the port of Krita's own brush engine. */
+  krita?: KritaBrushSpec;
+  /** Imported from Procreate: painted by the engine's own Procreate strokes. */
+  procreate?: ProcreateBrushSpec;
+  /** Imported from MyPaint: painted by the engine's own MyPaint strokes. */
+  mypaint?: MyPaintBrushSpec;
   blendTipsMode?: CspBlendTipsMode; // normal | darken | compare
   brushCombineMode?: CspBrushCombineMode;
   sizeSensor?: CspSensorConfig;
@@ -717,6 +738,18 @@ export interface BrushSettings {
    * opacity only limits the stroke, and textured tips keep their grays at every anti-aliasing level.
    */
   cspRules?: boolean;
+  /**
+   * Imported from Photoshop: spacing, soft edges, textures, the second brush and wet edges follow
+   * Photoshop's own math. Comes together with `cspRules`.
+   */
+  photoshopRules?: boolean;
+  tipNoise?: boolean; // Photoshop Noise: grain in the half-transparent parts of the tip
+  /** Imported from Krita: painted by the port of Krita's own brush engine. */
+  krita?: KritaBrushSpec;
+  /** Imported from Procreate: painted by the engine's own Procreate strokes. */
+  procreate?: ProcreateBrushSpec;
+  /** Imported from MyPaint: painted by the engine's own MyPaint strokes. */
+  mypaint?: MyPaintBrushSpec;
   blendTipsMode?: CspBlendTipsMode; // CSP Blend brush tips with darken / compare
   brushCombineMode?: CspBrushCombineMode;
   spacing: number; // Spacing between stamps (0.01 to 1.0)
@@ -1366,8 +1399,17 @@ export interface VectorKnot {
   y: number;
   pressure: number;
   width: number;
-  angle?: number;
   timestamp: number;
+  tiltX?: number;
+  tiltY?: number;
+  twist?: number;
+  velocity?: number;
+  /** The line has a corner here instead of a curve. */
+  corner?: boolean;
+  /** Thickness factor from editing, already part of `width`; 1 when missing. */
+  thick?: number;
+  /** Opacity factor from editing; 1 when missing. */
+  alpha?: number;
   handleIn?: Point2D | null;
   handleOut?: Point2D | null;
   handleType?: BezierHandleType;
@@ -1386,6 +1428,29 @@ export interface VectorStroke {
   opacity: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   deleted?: boolean;
+  /** Stored brush the line is painted with. Without one it is a plain round line. */
+  brushId?: string;
+  /** Hex seed of the brush's randomness: painting the line again gives the same texture. */
+  seed?: string;
+  /** Canvas zoom while drawing, which some brushes depend on. */
+  zoom?: number;
+  /** Place of a cut piece on the whole line, so that its tapers stay where they were. */
+  arcStart?: number;
+  arcTotal?: number;
+  /** How much farther than usual the brush paints. */
+  reach?: number;
+}
+
+/** What the Edit Lines tool does with the lines of a vector layer. */
+export type LineToolMode = 'points' | 'bend' | 'thickness' | 'opacity' | 'smooth';
+
+export interface LineToolSettings {
+  mode: LineToolMode;
+  /** Diameter of the brush of every mode but points. */
+  size: number;
+  strength: number;
+  /** Makes lines thinner or more transparent instead of the opposite. */
+  isLess: boolean;
 }
 
 export type PenToolMode = 'draw' | 'edit';
@@ -1810,6 +1875,7 @@ export interface LayerItem {
   comicFrames?: ComicFrame[];
   // Non-destructive Text Layer Data
   textData?: TextLayerData;
+  rulers?: LayerRuler[];
   // Collaborative Layer Ownership & Owner-Locking
   ownerPeerId?: string | number;
   ownerPeerName?: string;
@@ -1966,6 +2032,16 @@ export interface InkTimelapseMetadata {
   frames?: InkTimelapseFrameMetadata[];
 }
 
+/** Something of another program's file that could not be brought over as it was */
+export interface ImportNote {
+  code: string;
+  /** Name of the mode, filter or fill it is about */
+  detail?: string | null;
+  /** The first few layers it happened to, empty if it concerns the whole file */
+  layers: string[];
+  count: number;
+}
+
 export interface LoadedDocument {
   id?: string;
   name: string;
@@ -1980,8 +2056,10 @@ export interface LoadedDocument {
   previewDataUrl?: string;
   /** Persisted active work time in milliseconds (restored from .ink, .sora, .psd/.psb). */
   workTimeMs?: number;
-  /** Visible Clip Studio correction layers that the import left out. */
+  /** Visible Clip Studio correction layers that the import left out or that act on fewer layers. */
   skippedCorrectionLayers?: number;
+  /** What a file of another program lost when it was opened. */
+  importNotes?: ImportNote[];
 }
 
 export type CmykStandard = 'japan-color-2001' | 'us-web-coated-swop' | 'iso-coated-v2';

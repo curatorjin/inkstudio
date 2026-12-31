@@ -84,7 +84,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
     const activeMeta = activePanelId ? DOCK_PANEL_META[activePanelId] : undefined;
     const isMultiTab = safePanelIds.length > 1;
     const isNarrow = panel.width < 150;
-    // Only the menu, which can collapse the panel too, and the close button fit
+    // Only the menu and the close button, or the menu and the tabs fit. The menu can do the rest.
     const isTiny = panel.width < 96;
     useTabStripTouchAction(tabStripRef, 'x', safePanelIds.join('|'));
     const panelShortcutLabel = useDockPanelShortcutLabel(activePanelId);
@@ -94,7 +94,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
       if (!btn || typeof window === 'undefined') return null;
       const rect = btn.getBoundingClientRect();
       const menuWidth = 184;
-      const estMenuHeight = 230;
+      const estMenuHeight = 230 + (isNarrow ? safePanelIds.length * 25 : 0);
       const pad = 8;
 
       let left = rect.left;
@@ -110,7 +110,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
         top = Math.max(pad, Math.min(window.innerHeight - estMenuHeight - pad, top));
       }
       return { top, left };
-    }, []);
+    }, [isNarrow, safePanelIds.length]);
 
     useEffect(() => {
       if (!menuOpen) return;
@@ -313,7 +313,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               ? t('Position locked — Double-click to collapse/expand')
               : t('Drag to move or dock — Double-click to collapse/expand')
           }
-          className={`h-7 px-1.5 flex items-center justify-between gap-1 shrink-0 bg-ui-header ${
+          className={`h-7 ${isTiny ? 'px-0.5' : 'px-1.5'} flex items-center justify-between gap-1 shrink-0 bg-ui-header ${
             lockMove ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           } ${
             panel.collapsed ? 'rounded-ui-md' : 'rounded-t-ui-md border-b border-ui-subtle'
@@ -374,8 +374,9 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
             >
               {safePanelIds.map((pid, idx) => {
                 const meta = DOCK_PANEL_META[pid];
-                if (!meta) return null;
                 const isActive = pid === activePanelId;
+                // Room to grab the window. The menu switches to the other panels.
+                if (!meta || (isTiny && !isActive)) return null;
                 const showLabel =
                   floatTabDensity === 'full' ||
                   (floatTabDensity === 'active-label' && isActive);
@@ -477,7 +478,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
                 <Minus className="w-3 h-3" />
               </button>
             )}
-            <button
+            {!(isTiny && isMultiTab) && <button
               type="button"
               data-testid={`floating-close-btn-${activePanelId}`}
               onClick={() => workspaceStoreActions.closeFloatingPanel(panel.id)}
@@ -486,7 +487,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               className="w-5 h-5 rounded-ui-xs flex items-center justify-center text-ui-muted hover:text-ui-primary hover:bg-ui-control-hover transition-colors cursor-pointer"
             >
               <X className="w-3 h-3" />
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -593,6 +594,24 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               <div className="px-2 py-0.5 text-[10px] text-ui-muted truncate">
                 {td(activeMeta.title)}
               </div>
+              {isNarrow &&
+                safePanelIds
+                  .filter((pid) => pid !== activePanelId)
+                  .map((pid) => (
+                    <button
+                      key={pid}
+                      type="button"
+                      data-testid={`floating-menu-show-${pid}`}
+                      onClick={() => {
+                        workspaceStoreActions.setFloatingActivePanel(panel.id, pid);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover cursor-pointer text-left"
+                    >
+                      {renderPanelIcon(pid, 'w-3 h-3 shrink-0 text-ui-muted')}
+                      <span className="truncate">{td(DOCK_PANEL_META[pid].title)}</span>
+                    </button>
+                  ))}
               <div className="my-0.5 border-t border-ui-subtle" />
 
               <button

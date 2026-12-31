@@ -1,16 +1,17 @@
 import { useCallback } from 'react';
-import type { CanvasDimensions, LayerItem } from '../../types/editor';
+import type { CanvasDimensions, LayerItem, VectorStroke } from '../../types/editor';
 import { documentStoreActions, useDocumentStore } from '../../stores';
 import { insertLayerFromSnapshot } from '../../utils/layerSnapshot';
 import {
   fromNativeLayerNodeMeta,
   markEngineLayerSeen,
-  nativeRasterizeVectorLayer,
+  nativeEditVectorLayer,
+  nativeRedrawVectorLayer,
   requestNativeThumbnails,
   syncNativeLayers,
   type NativeDocumentMetaSnapshot,
 } from '../../utils/nativeEngineBridge';
-import { toNativeVectorStrokes } from '../drawing/useVectorDrawing';
+import { fetchMissingLineBrushes } from '../../utils/vectorLineSync';
 import { drawText } from './drawText';
 import type { LayerManagerContext } from './types';
 
@@ -53,9 +54,12 @@ export function useLiveLayers({
     [liveDocument]
   );
 
-  /** Draws the text or the strokes of a layer. A failure, as on a locked one, only gets logged. */
+  /**
+   * Draws the text or the strokes of a layer. With `strokesBefore`, strokes that did not change
+   * stay as they are on the canvas. A failure, as on a locked layer, only gets logged.
+   */
   const drawLiveLayer = useCallback(
-    async (docId: string, layerId: string) => {
+    async (docId: string, layerId: string, strokesBefore?: VectorStroke[]) => {
       const live = liveDocument(docId);
       const layer = live?.layers.find((l) => l.id === layerId);
       if (!live || !layer) return;
@@ -63,8 +67,13 @@ export function useLiveLayers({
         if (layer.type === 'text' && layer.textData) {
           await drawText({ layersRef, dimensionsRef, activeSessionIdRef }, layer, live.dimensions, docId);
         } else if (layer.type === 'vector') {
-          const paths = toNativeVectorStrokes(layer.vectorStrokes ?? []);
-          await nativeRasterizeVectorLayer(layerId, paths, false, docId);
+          const after = layer.vectorStrokes ?? [];
+          fetchMissingLineBrushes(docId, layerId, after);
+          if (strokesBefore) {
+            await nativeEditVectorLayer({ docId, layerId, before: strokesBefore, after, isStep: false });
+          } else {
+            await nativeRedrawVectorLayer(docId, layerId, after);
+          }
         }
       } catch (err) {
         console.warn(`[Layers] Drawing "${layer.name}" failed:`, err);

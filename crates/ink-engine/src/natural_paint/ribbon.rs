@@ -15,7 +15,7 @@ use crate::brush::{
     resolve_tip_flip_signs, select_sub_tip_index, CompiledSensorLuts, CspPaperTextureMode,
     GpuPaperTexture, GpuTipArray, NativeBrushConfig, RibbonRepeatMode, Xoshiro256StarStar,
 };
-use crate::stroke::{evaluate_csp_taper_factors, CompiledCurveLut, StrokePoint};
+use crate::stroke::{evaluate_line_taper, CompiledCurveLut, StrokePoint};
 use crate::tiles::{TileCoord, TILE_SIZE};
 use bytemuck::{Pod, Zeroable};
 use std::borrow::Cow;
@@ -525,18 +525,13 @@ impl RibbonMeshBuilder {
                 size_f *= spread;
             }
 
-            let taper_factors = config
-                .taper
-                .as_ref()
-                .map(|t| {
-                    evaluate_csp_taper_factors(
-                        t,
-                        self.total_arc_len as f64,
-                        total_length,
-                        exit_vel_screen,
-                    )
-                })
-                .unwrap_or_default();
+            let taper_factors = evaluate_line_taper(
+                config.taper.as_ref(),
+                config.line_profile.as_deref(),
+                self.total_arc_len as f64,
+                total_length,
+                exit_vel_screen,
+            );
 
             let op_f = if let Some(ref s) = config.opacity_sensor {
                 evaluate_csp_sensor_channels(

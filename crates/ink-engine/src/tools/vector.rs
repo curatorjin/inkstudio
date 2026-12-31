@@ -5,10 +5,10 @@
 //! `Document`'s sparse tile grid with Rayon parallelism, 4×4 supersampled AA, active
 //! `SparseSelectionMask`, and atomic Copy-on-Write Undo!
 
-use crate::history::{StrokeListChange, StrokeListDelta};
 use crate::document::{Document, LayerId};
+use crate::history::{StrokeListChange, StrokeListDelta};
 use crate::memory::ScratchBackend;
-use crate::tiles::{parse_hex_rgba8, CowTileDelta, RectI32, TileKind};
+use crate::tiles::{parse_hex_rgba8, CowTileDelta, RectI32, SparseLayerGrid, TileKind};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -272,37 +272,15 @@ pub(crate) fn tessellate_vector_stroke(path: &VectorStrokePath) -> Vec<[f32; 6]>
     caps
 }
 
-/// Rasterizes a vector layer's complete `strokes` list cleanly onto the layer's sparse tiles
-/// (replacing existing vector layer pixels with an atomic CoW Undo entry!).
-///
-/// `stroke_change` is what changed in the editable stroke list of the layer. It is applied to the
-/// list in the document, so that saving, undo and crash recovery keep it in step with the pixels.
-pub fn rasterize_vector_layer(
-    doc: &mut Document,
-    layer_id: &str,
+/// Draws lines that have no brush (they were made before vector layers knew brushes, or with the
+/// pen tool) onto `grid`: plain round strokes of varying width.
+pub(crate) fn draw_plain_lines(
+    grid: &mut SparseLayerGrid,
+    doc_rect: RectI32,
     strokes: &[VectorStrokePath],
-    stroke_change: Option<StrokeListChange>,
-    record_history: bool,
+    mono_thresh: u8,
     scratch: Option<&dyn ScratchBackend>,
-) -> Result<VectorRasterResult, String> {
-    let (mono_thresh, locked) = {
-        let l = doc
-            .layer(layer_id)
-            .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
-        if !l.meta.layer_type.has_tiles() {
-            return Err("Target layer cannot store rasterized vector tiles".to_string());
-        }
-        (
-            l.meta.mono_threshold.unwrap_or(128),
-            doc.is_layer_effectively_locked(layer_id),
-        )
-    };
-    if locked {
-        return Err("Target layer is locked".to_string());
-    }
-
-    let doc_rect = RectI32::new(0, 0, doc.dimensions.width, doc.dimensions.height);
-
+) -> Result<(), String> {
     // Pre-tessellate all vector strokes and compute union bounding box
     type PreparedVectorStroke = ([u8; 4], f32, f32, Vec<[f32; 6]>, [f32; 4]);
     let mut prepared: Vec<PreparedVectorStroke> =
@@ -342,12 +320,6 @@ pub fn rasterize_vector_layer(
         ));
     }
 
-    let before_snap = doc
-        .layer(layer_id)
-        .ok_or_else(|| format!("Layer not found: {layer_id}"))?
-        .grid
-        .snapshot_all_cow(TileKind::Raster);
-
     let work_rect = if prepared.is_empty() || !min_x.is_finite() {
         RectI32::empty()
     } else {
@@ -363,7 +335,7 @@ pub fn rasterize_vector_layer(
     if !work_rect.is_empty() {
         let w = work_rect.width as usize;
         let h = work_rect.height as usize;
-        let mut out = vec![0u8; w * h * 4];
+        let mut out = grid.read_rgba8_rect(work_rect, false, scratch)?;
 
         // Spatial 32×32 tile-bin acceleration: bin `(stroke_idx, cap_idx)` into every touched cell
         // in exact stroke draw order so sparse strokes skip empty cells in O(1) and test only local capsules.
@@ -488,14 +460,51 @@ pub fn rasterize_vector_layer(
             }
         });
 
-        if let Some(layer) = doc.layer_mut(layer_id) {
-            layer.grid.clear_all();
-            layer
-                .grid
-                .write_rgba8_rect(&out, work_rect, mono_thresh, scratch)?;
+        grid.write_rgba8_rect(&out, work_rect, mono_thresh, scratch)?;
+    }
+    Ok(())
+}
+
+/// Rasterizes a vector layer's complete list of plain `strokes` onto the layer's sparse tiles
+/// (replacing existing vector layer pixels with an atomic CoW Undo entry!).
+///
+/// `stroke_change` is what changed in the editable stroke list of the layer. It is applied to the
+/// list in the document, so that saving, undo and crash recovery keep it in step with the pixels.
+pub fn rasterize_vector_layer(
+    doc: &mut Document,
+    layer_id: &str,
+    strokes: &[VectorStrokePath],
+    stroke_change: Option<StrokeListChange>,
+    record_history: bool,
+    scratch: Option<&dyn ScratchBackend>,
+) -> Result<VectorRasterResult, String> {
+    let (mono_thresh, locked) = {
+        let l = doc
+            .layer(layer_id)
+            .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
+        if !l.meta.layer_type.has_tiles() {
+            return Err("Target layer cannot store rasterized vector tiles".to_string());
         }
-    } else if let Some(layer) = doc.layer_mut(layer_id) {
+        (
+            l.meta.mono_threshold.unwrap_or(128),
+            doc.is_layer_effectively_locked(layer_id),
+        )
+    };
+    if locked {
+        return Err("Target layer is locked".to_string());
+    }
+
+    let doc_rect = RectI32::new(0, 0, doc.dimensions.width, doc.dimensions.height);
+
+    let before_snap = doc
+        .layer(layer_id)
+        .ok_or_else(|| format!("Layer not found: {layer_id}"))?
+        .grid
+        .snapshot_all_cow(TileKind::Raster);
+
+    if let Some(layer) = doc.layer_mut(layer_id) {
         layer.grid.clear_all();
+        draw_plain_lines(&mut layer.grid, doc_rect, strokes, mono_thresh, scratch)?;
     }
 
     let deltas = {
@@ -540,7 +549,7 @@ pub fn rasterize_vector_layer(
     Ok(VectorRasterResult {
         modified,
         layer_id: layer_id.to_string(),
-        dirty_rect: work_rect,
+        dirty_rect: doc_rect,
     })
 }
 

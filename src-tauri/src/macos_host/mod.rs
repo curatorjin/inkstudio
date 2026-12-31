@@ -529,6 +529,13 @@ fn spawn_event_bridge(
                     EngineEvent::ThumbnailsUpdated { doc_id, updates } => {
                         let _ = app_handle.emit(EVENT_THUMBNAILS, NativeThumbnailsEventPayload { doc_id, updates });
                     }
+                    EngineEvent::VectorLinesChanged { doc_id, layer_id, stroke_id, result } => {
+                        crate::raster_journal::notify_history_changed();
+                        let _ = app_handle.emit(
+                            EVENT_VECTOR_LINES_CHANGED,
+                            VectorLinesChangedPayload { doc_id, layer_id, stroke_id, result },
+                        );
+                    }
                     EngineEvent::StrokeCommitted {
                         doc_id,
                         layer_id,
@@ -1028,6 +1035,14 @@ pub fn get_diagnostics() -> EngineDiagnostics {
 
 pub fn retouch_session() -> Arc<Mutex<RetouchSession>> {
     engine().map(|e| e.retouch_session()).unwrap_or_else(|| Arc::clone(&FALLBACK_RETOUCH_SESSION))
+}
+
+pub fn vector_edit(edit: VectorEdit) -> Result<VectorEditResult, String> {
+    request(60, "VectorEdit", |reply| EngineCommand::VectorEdit { edit, reply })
+}
+
+pub fn set_vector_eraser_mode(mode: VectorEraserMode) {
+    send(EngineCommand::SetVectorEraserMode(mode));
 }
 
 pub fn liquify_begin(multi_layer: bool, layer_ids: Option<Vec<String>>) -> Result<Vec<String>, String> {

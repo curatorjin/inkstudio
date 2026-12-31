@@ -11,7 +11,7 @@ import { decodePng, encodePng } from './png.mjs';
 import { REFERENCE_STROKES, TEST_STROKES, TEST_VIEW, VIEW, toStrokeInput } from './strokes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const HELP = `Usage: npm run brush-sheet -- <pack.sut|pack.sutg|pack.mokobrushes> --out <folder> [options]
+const HELP = `Usage: npm run brush-sheet -- <pack.sut|pack.sutg|pack.abr|pack.kpp|pack.bundle|pack.gbr|pack.gih|pack.brush|pack.brushset|pack.mokobrushes> --out <folder> [options]
 
   --reference <file.png>  screenshot to put on the left of sheet.png
   --crop <x,y>            top-left corner of the canvas in that screenshot (default 6,90)
@@ -57,7 +57,10 @@ const cargo = (pkg, example, ...args) =>
 
 const wireFile = opt.wire ? resolve(opt.wire) : join(out, 'wire.bin');
 const isMoko = /\.mokobrushes$/i.test(pack);
-if (!opt.wire && !isMoko) cargo('ink-studio', 'sutg_wire', pack, wireFile);
+const isAbr = /\.abr$/i.test(pack);
+const isProcreate = /\.(brush|brushset)$/i.test(pack);
+const isKrita = /\.(kpp|bundle|gbr|gih)$/i.test(pack);
+if (!opt.wire && !isMoko && !isAbr && !isKrita && !isProcreate) cargo('ink-studio', 'sutg_wire', pack, wireFile);
 
 const textures = [];
 installBrowserShim(async (command, payload, options) => {
@@ -100,7 +103,13 @@ try {
   const bridge = await load('/src/utils/nativeEngineBridge.ts');
   if (!(await bridge.initNativeEngineBridge())) throw new Error('the engine bridge stayed off');
   const bytes = Uint8Array.from(readFileSync(pack));
-  const parsed = isMoko
+  const parsed = isAbr
+    ? (await (await load('/src/utils/abrParser.ts')).parseAbrFile(bytes, basename(pack))).flatMap((g) => g.brushes)
+    : isKrita
+    ? (await (await load('/src/utils/kritaParser.ts')).parseKritaFile(bytes, basename(pack))).flatMap((g) => g.brushes)
+    : isProcreate
+    ? (await (await load('/src/utils/procreateParser.ts')).parseProcreateFile(bytes, basename(pack))).flatMap((g) => g.brushes)
+    : isMoko
     ? (await load('/src/utils/mokoParser.ts')).parseMokoBrushes(bytes, basename(pack)).flatMap((g) => g.brushes)
     : /\.sut$/i.test(pack)
     ? [await parseSutFile(bytes, basename(pack))]

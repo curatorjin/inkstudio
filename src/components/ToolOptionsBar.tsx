@@ -23,6 +23,7 @@ import {
   PaintRoller,
   Paintbrush,
   PenTool,
+  Spline,
   Pipette,
   RotateCcw,
   Move,
@@ -46,6 +47,7 @@ import {
   GradientBlendMode,
   GradientRepeatMode,
   GradientType,
+  LineToolMode,
   LiquifyMode,
   LiquifyTarget,
   LIQUIFY_TARGET_OPTIONS,
@@ -97,6 +99,7 @@ import { isOpenShape } from '../utils/shapeEngine';
 import { isSelectionCombineTool } from '../utils/shortcutManager';
 import {
   FILL_METHOD_LABELS,
+  LINE_TOOL_MODE_OPTIONS,
   LIQUIFY_MODE_OPTIONS,
   RETOUCH_MODE_OPTIONS,
   SHAPE_KIND_OPTIONS,
@@ -110,6 +113,7 @@ import { BRUSH_COMBINE_OPTIONS } from './brushCombineOptions';
 import { SelectionModeControl } from './SelectionModeControl';
 import { TATE_CHU_YOKO_HINT } from './TateChuYokoControl';
 import { isImeComposing, useI18n } from '../i18n';
+import { useLineEditControls } from '../hooks/useLineEditControls';
 import { EYEDROPPER_AREA_OPTIONS, useEyedropperOptions } from '../hooks/useEyedropperOptions';
 
 export {
@@ -1666,6 +1670,86 @@ const PenOptionsSegment: React.FC = React.memo(() => {
 });
 PenOptionsSegment.displayName = 'PenOptionsSegment';
 
+const LineOptionsSegment: React.FC = React.memo(() => {
+  const { t } = useI18n();
+  const { mode, size, strength, isLess } = useToolStore((s) => s.lineToolSettings);
+  const lines = useLineEditControls();
+  return (
+    <>
+      <ToolLabelBadge icon={<Spline className="w-3 h-3" />} label={t('Edit Lines')} />
+      <select
+        aria-label={t('Edit Lines')}
+        value={mode}
+        onChange={(e) =>
+          toolStoreActions.updateLineToolSettings({ mode: e.target.value as LineToolMode })
+        }
+        className={compactSelectClass}
+      >
+        {LINE_TOOL_MODE_OPTIONS.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {t(opt.label)}
+          </option>
+        ))}
+      </select>
+      {mode !== 'points' && (
+        <div className="w-[110px] shrink-0">
+          <ScrubSlider
+            label={t('Size')}
+            {...TOOL_SLIDERS.lineToolSize}
+            size="xs"
+            value={size}
+            onChange={(v) => toolStoreActions.updateLineToolSettings({ size: v })}
+          />
+        </div>
+      )}
+      {mode !== 'points' && mode !== 'bend' && (
+        <div className="w-[110px] shrink-0">
+          <ScrubSlider
+            label={t('Strength')}
+            {...TOOL_SLIDERS.lineToolStrength}
+            size="xs"
+            value={strength}
+            onChange={(v) => toolStoreActions.updateLineToolSettings({ strength: v })}
+          />
+        </div>
+      )}
+      {(mode === 'thickness' || mode === 'opacity') && (
+        <ToggleChip
+          active={isLess}
+          label={mode === 'thickness' ? t('Thinner') : t('Fainter')}
+          onClick={() => toolStoreActions.updateLineToolSettings({ isLess: !isLess })}
+        />
+      )}
+      {lines.count > 0 && (
+        <>
+          <BarDivider />
+          <div className="w-[110px] shrink-0">
+            <ScrubSlider
+              label={t('Thickness')}
+              {...TOOL_SLIDERS.lineThickness}
+              size="xs"
+              value={lines.thickness}
+              onChange={lines.setThickness}
+            />
+          </div>
+          <div className="w-[110px] shrink-0">
+            <ScrubSlider
+              label={t('Opacity')}
+              {...TOOL_SLIDERS.lineOpacity}
+              size="xs"
+              value={lines.opacity}
+              onChange={lines.setOpacity}
+            />
+          </div>
+          <ActionChip label={t('Smooth')} onClick={lines.smooth} />
+          <ActionChip label={t('Use Current Brush')} onClick={lines.useBrush} />
+        </>
+      )}
+    </>
+  );
+});
+LineOptionsSegment.displayName = 'LineOptionsSegment';
+
 const LiquifyOptionsSegment: React.FC = React.memo(() => {
   const { t } = useI18n();
   const ls = useToolStore((s) => s.liquifySettings);
@@ -1691,7 +1775,7 @@ const LiquifyOptionsSegment: React.FC = React.memo(() => {
           {...TOOL_SLIDERS.liquifySize}
           size="xs"
           value={ls.size}
-          onChange={(v) => toolStoreActions.updateLiquifySettings({ size: Math.round(v) })}
+          onChange={(v) => toolStoreActions.updateLiquifySettings({ size: v })}
         />
       </div>
       <div className="w-[104px] shrink-0">
@@ -1759,7 +1843,7 @@ const RetouchOptionsSegment: React.FC = React.memo(() => {
           {...TOOL_SLIDERS.retouchSize}
           size="xs"
           value={rs.size}
-          onChange={(v) => toolStoreActions.updateRetouchSettings({ size: Math.round(v) })}
+          onChange={(v) => toolStoreActions.updateRetouchSettings({ size: v })}
         />
       </div>
       <div className="w-[104px] shrink-0">
@@ -2054,6 +2138,9 @@ const ToolOptionsBarInner: React.FC<Omit<ToolOptionsBarProps, 'forceVisible'>> =
       }
       if (tool === 'pen') {
         return <PenOptionsSegment />;
+      }
+      if (tool === 'edit-lines') {
+        return <LineOptionsSegment />;
       }
       if (tool === 'liquify') {
         return <LiquifyOptionsSegment />;

@@ -9,14 +9,14 @@ const native = vi.hoisted(() => ({
   finish: [] as Array<{ ok: () => void; fail: () => void }>,
 }));
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: (cmd: string, args: { strokes?: unknown[]; strokeChange?: unknown }) => {
-    if (cmd !== 'native_rasterize_vector_layer') {
+  invoke: (cmd: string, args: { edit?: { strokes?: unknown[]; change?: unknown } }) => {
+    if (cmd !== 'native_vector_edit') {
       native.log.push(cmd.replace('native_engine_', ''));
       if (cmd.endsWith('_undo')) return Promise.resolve({ strokeChanges: native.undone });
       return Promise.resolve(cmd.endsWith('is_active') ? true : null);
     }
-    native.log.push(`start ${args.strokes!.length}`);
-    native.changes.push(args.strokeChange);
+    native.log.push(`start ${args.edit!.strokes?.length}`);
+    native.changes.push(args.edit!.change);
     return new Promise((resolve, reject) => {
       native.finish.push({ ok: () => resolve(null), fail: () => reject(new Error('locked')) });
     });
@@ -29,7 +29,8 @@ import {
   duplicateNativeLayer,
   ensureNativeStrokeFlushedBeforeHistory,
   initNativeEngineBridge,
-  nativeRasterizeVectorLayer,
+  nativeEditVectorLayer,
+  nativeRedrawVectorLayer,
   nativeSelectionFillColor,
   nativeUndo,
   resizeNativeCanvas,
@@ -39,9 +40,11 @@ import {
   updateNativeLayer,
 } from '../nativeEngineBridge';
 
-const paths = (n: number) =>
-  Array.from({ length: n }, (_, i) => ({ id: `s${i}`, points: [], color: '#000000', size: 1 }));
 const stroke = (id: string, baseWidth = 1) => ({ id, baseWidth, knots: [] }) as unknown as VectorStroke;
+const redraw = (strokes: number) =>
+  nativeRedrawVectorLayer('doc', 'v', Array.from({ length: strokes }, (_, i) => stroke(`s${i}`)));
+const edit = (layerId: string, before: VectorStroke[], after: VectorStroke[]) =>
+  nativeEditVectorLayer({ docId: 'doc', layerId, before, after });
 
 beforeEach(() => {
   native.log = [];
@@ -52,8 +55,8 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 it('draws vector strokes in order and lets undo and saving wait for them', async () => {
-  const first = nativeRasterizeVectorLayer('v', paths(1)).catch(() => native.log.push('failed'));
-  void nativeRasterizeVectorLayer('v', paths(2));
+  const first = redraw(1).catch(() => native.log.push('failed'));
+  void redraw(2);
   const flushed = ensureNativeStrokeFlushedBeforeHistory().then(() => native.log.push('undo'));
   const saved = saveNativeInkDocument('doc', '/a.ink');
 
@@ -69,14 +72,14 @@ it('draws vector strokes in order and lets undo and saving wait for them', async
 
 it('sends the change of a failed stroke with the next one', async () => {
   const [a, b, c] = [stroke('a'), stroke('b'), stroke('c')];
-  const failed = nativeRasterizeVectorLayer('v', paths(2), true, 'doc', { before: [a], after: [a, b] });
+  const failed = edit('v', [a], [a, b]);
   await vi.waitFor(() => expect(native.finish).toHaveLength(1));
   native.finish[0].fail();
   await expect(failed).rejects.toThrow('locked');
 
   for (const [before, after] of [[[a, b], [a, b, c]], [[a, b, c], [a, b]]]) {
     const n = native.finish.length;
-    const drawn = nativeRasterizeVectorLayer('v', paths(3), true, 'doc', { before, after });
+    const drawn = edit('v', before, after);
     await vi.waitFor(() => expect(native.finish).toHaveLength(n + 1));
     native.finish[n].ok();
     await drawn;
@@ -102,7 +105,7 @@ it('undoes and redoes changes of strokes with missing and doubled ids', () => {
 it('keeps clearing, copying, resizing and locking between the strokes around them', async () => {
   await initNativeEngineBridge();
   native.log = [];
-  void nativeRasterizeVectorLayer('v', paths(1));
+  void redraw(1);
   const ops = [
     clearNativeLayer('doc', 'v'),
     duplicateNativeLayer('doc', 'v', 'copy'),
@@ -112,7 +115,7 @@ it('keeps clearing, copying, resizing and locking between the strokes around the
   ];
   await new Promise((done) => setTimeout(done, 20));
   expect(native.log).toEqual(['start 1']);
-  void nativeRasterizeVectorLayer('v', paths(2));
+  void redraw(2);
   native.finish[0].ok();
   await Promise.all(ops);
   await vi.waitFor(() => expect(native.finish).toHaveLength(2));
@@ -126,13 +129,13 @@ it('keeps clearing, copying, resizing and locking between the strokes around the
 it('keeps the remembered strokes of a failed drawing in step with an undo', async () => {
   await initNativeEngineBridge();
   const [a, b, c] = [stroke('a'), stroke('b'), stroke('c')];
-  const failed = nativeRasterizeVectorLayer('w', paths(2), true, 'doc', { before: [a], after: [a, b] });
+  const failed = edit('w', [a], [a, b]);
   await vi.waitFor(() => expect(native.finish).toHaveLength(1));
   native.finish[0].fail();
   await expect(failed).rejects.toThrow();
   native.undone = [{ layerId: 'w', change: strokeListChange([a], []) }];
   await nativeUndo('doc');
-  const drawn = nativeRasterizeVectorLayer('w', paths(2), true, 'doc', { before: [b], after: [b, c] });
+  const drawn = edit('w', [b], [b, c]);
   await vi.waitFor(() => expect(native.finish).toHaveLength(2));
   native.finish[1].ok();
   await drawn;
@@ -158,7 +161,7 @@ it('keeps the order of steps that follow each other at once', async () => {
 
   // Behind a stroke they keep their order too
   native.log = [];
-  void nativeRasterizeVectorLayer('v', paths(1));
+  void redraw(1);
   const behind = Promise.all(steps());
   await vi.waitFor(() => expect(native.finish).toHaveLength(1));
   native.finish[0].ok();

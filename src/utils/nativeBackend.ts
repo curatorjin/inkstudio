@@ -70,6 +70,8 @@ export interface NativeSutExtract {
   nodeInitVariantId?: number | null;
   /** False for fill, selection, text and other tools. Only known for the tools of a pack. */
   isBrush?: boolean;
+  /** Set when the file says that the brush erases; see `sut_brush_category` in Rust. */
+  category?: 'eraser';
   variantValues: Map<string, unknown>;
   dualVariantValues?: Map<string, unknown>;
   materials: NativeSutMaterial[];
@@ -93,6 +95,7 @@ interface WireSutBrush {
   variantId: number | null;
   nodeInitVariantId?: number | null;
   isBrush?: boolean;
+  category?: NativeSutExtract['category'];
   variantScalars: Record<string, unknown>;
   variantBlobs: Record<string, WireBlobRef>;
   dualVariantScalars?: Record<string, unknown>;
@@ -162,6 +165,7 @@ function readSutBrush(
     variantId: brush.variantId,
     nodeInitVariantId: brush.nodeInitVariantId ?? null,
     isBrush: brush.isBrush,
+    category: brush.category,
     variantValues: readVariantValues(brush.variantScalars, brush.variantBlobs, blobs),
     dualVariantValues: dual.size > 0 ? dual : undefined,
     materials,

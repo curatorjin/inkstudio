@@ -13,6 +13,10 @@ import type { TrackedHand } from '../utils/handTracking';
 import type { Preset3DChoice, Preset3DData } from '../utils/presets3D';
 import { DEFAULT_CAMERA_VIEW, type Camera3DView } from '../utils/camera3D';
 import type { Primitive3DType } from '../utils/primitives3D';
+import type { PoseImport } from '../utils/poseImport';
+import type { ModelPaint, PaintLayer, PaintSize } from '../utils/paint3D/paintState';
+import type { ModelPainter, PaintPackage } from '../utils/paint3D/modelPainter';
+import { DEFAULT_STRAND_STYLE, type StrandStyle } from '../utils/paint3D/strandStyle';
 import { LTConversionSettings } from '../types/editor';
 
 export interface Model3DTransformState {
@@ -42,6 +46,19 @@ export interface Stage3DObjectInfo {
   visible: boolean;
   posable: boolean;
   primitiveType: Primitive3DType | null;
+}
+
+export interface Paint3DSettings {
+  /** Strokes become strands with a volume of their own instead of paint on the surface */
+  volume: boolean;
+  symmetry: boolean;
+  /** See `PaintOptions.angleLimit` */
+  angleLimit: number;
+  /** Texture size of models that aren't painted yet */
+  size: PaintSize;
+  /** Shows the colors as they were picked, without light and shadow */
+  unlit: boolean;
+  strands: StrandStyle;
 }
 
 export interface Scene3DStoreState {
@@ -75,6 +92,13 @@ export interface Scene3DStoreState {
   /** Hands it poses, as picked on the Hands tab */
   handScannerSide: HandSide | 'both';
   isBaking: boolean;
+  /** Brushes and erasers paint on the models instead of the layer */
+  isPainting3D: boolean;
+  paint3D: Paint3DSettings;
+  /** Paint of every model that was painted on, by model */
+  paints: Record<string, ModelPaint>;
+  /** Model that is being laid out for painting */
+  preparingPaintId: string | null;
   canUndo3D: boolean;
   canRedo3D: boolean;
   modelTransform: Model3DTransformState;
@@ -123,6 +147,17 @@ const createInitial3DState = (): Scene3DStoreState => ({
   isHandScannerOpen: false,
   handScannerSide: 'right',
   isBaking: false,
+  isPainting3D: false,
+  paint3D: {
+    volume: false,
+    symmetry: false,
+    angleLimit: 85,
+    size: 2048,
+    unlit: false,
+    strands: { ...DEFAULT_STRAND_STYLE },
+  },
+  paints: {},
+  preparingPaintId: null,
   canUndo3D: false,
   canRedo3D: false,
   modelTransform: {
@@ -240,6 +275,27 @@ export const store3DActions = {
     use3DStore.setState({ isBaking });
   },
 
+  setPainting3D(isPainting3D: boolean): void {
+    use3DStore.setState({ isPainting3D });
+  },
+
+  updatePaint3D(patch: Partial<Paint3DSettings>): void {
+    use3DStore.setState((prev) => ({ paint3D: { ...prev.paint3D, ...patch } }));
+  },
+
+  setModelPaint(id: string, paint: ModelPaint | null): void {
+    use3DStore.setState((prev) => {
+      const paints = { ...prev.paints };
+      if (paint) paints[id] = paint;
+      else delete paints[id];
+      return { paints };
+    });
+  },
+
+  setPreparingPaint(preparingPaintId: string | null): void {
+    use3DStore.setState({ preparingPaintId });
+  },
+
   setHistoryFlags(canUndo3D: boolean, canRedo3D: boolean): void {
     use3DStore.setState({ canUndo3D, canRedo3D });
   },
@@ -325,6 +381,9 @@ export const store3DActions = {
       activeIKHandle: null,
       isHandScannerOpen: false,
       isBaking: false,
+      isPainting3D: false,
+      paints: {},
+      preparingPaintId: null,
       canUndo3D: false,
       canRedo3D: false,
       isReferenceVisible: true,
@@ -348,9 +407,42 @@ export interface Load3DModelOptions {
   copyOf?: Object3DSnapshot;
   /** Saved pose, body, face, or whole model to give the new model */
   preset?: Preset3DData;
+  /** Saved paint for the new model */
+  paint?: PaintPackage;
+  /** Pose from a file for the new model */
+  pose?: { source: PoseImport; frame: number };
+}
+
+export interface Captured3DPreset {
+  data: Preset3DData;
+  thumbnail: string;
+  /** Paint of a whole model */
+  paint?: PaintPackage;
+  /** The user's own model, which has to be kept with the paint */
+  modelFile?: File;
+  /** Call after it was saved: closing the stage then asks no more about this paint */
+  onSaved?: () => void;
+}
+
+/** What the panels do with paint on models. Models are painted on once `prepare` is done. */
+export interface Paint3DBridge {
+  prepare: (id: string) => Promise<boolean>;
+  addLayer: (id: string, kind: PaintLayer['kind']) => void;
+  selectLayer: (id: string, layerId: string) => void;
+  /** `done` is false while a slider still moves */
+  updateLayer: (id: string, layerId: string, patch: Parameters<ModelPainter['updateLayer']>[2], done?: boolean) => void;
+  moveLayer: (id: string, layerId: string, to: number) => void;
+  duplicateLayer: (id: string, layerId: string) => void;
+  clearLayer: (id: string, layerId: string) => void;
+  removeLayer: (id: string, layerId: string) => void;
+  restyleStrands: (id: string, layerId: string) => void;
+  setSize: (id: string, size: PaintSize) => void;
+  exportTexture: (id: string) => Promise<void>;
+  exportModel: (id: string) => Promise<void>;
 }
 
 export interface Scene3DCommandBridge {
+  paint?: Paint3DBridge;
   triggerFilePicker?: () => void;
   loadFile?: (file: File, options?: Load3DModelOptions) => void;
   /** One-shot callbacks waiting for the stage to take models, see `whenStageReady` */
@@ -361,9 +453,11 @@ export interface Scene3DCommandBridge {
   duplicateObject?: (id: string) => void;
   removeObject?: (id: string) => void;
   updateMannequin?: (next: MannequinState) => void;
-  capturePreset?: (choice: Preset3DChoice) => { data: Preset3DData; thumbnail: string } | null;
+  capturePreset?: (choice: Preset3DChoice) => Captured3DPreset | null;
   /** False if no model on the stage can take the preset: the selected one, or the one under `dropAt` */
   applyPreset?: (data: Preset3DData, dropAt?: Load3DModelOptions['dropAt']) => boolean;
+  /** Poses the selected figure, or another one on the stage. False if there is none to pose. */
+  applyPoseImport?: (pose: PoseImport, frame: number) => boolean;
   applyNumericTransform?: (next: Model3DTransformState) => void;
   applyTransformDelta?: (mode: Tool3DMode, dx: number, dy: number, snap?: boolean) => void;
   rotateModelYaw?: (degrees: number) => void;
@@ -390,5 +484,14 @@ export interface Scene3DCommandBridge {
   canUndo?: () => boolean;
   canRedo?: () => boolean;
 }
+
+/** Tools that work on the models themselves while painting is on */
+const PAINT_3D_TOOLS: ReadonlySet<string> = new Set(['brush', 'decoration', 'eraser', 'pipette']);
+
+export const isPaintingOnModels = (tool: string, isPainting = use3DStore.getState().isPainting3D): boolean =>
+  isPainting && PAINT_3D_TOOLS.has(tool);
+
+/** Undo and redo belong to the 3D stage while its models are posed or painted. */
+export const uses3DHistory = (tool: string): boolean => tool === '3d' || isPaintingOnModels(tool);
 
 export const scene3DBridge: Scene3DCommandBridge = {};

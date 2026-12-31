@@ -158,10 +158,13 @@ export function useLayerManager({
     }
     const sId = activeSessionId || recoveryService.getCurrentSessionId();
     if (sId && layers.length > 0) {
+      // A preview is no change of the document
+      const preview = propertiesAndMasks.stylesPreviewRef.current;
+      const stylesOf = (l: LayerItem) => (preview?.layerId === l.id ? preview.original : l.styles);
       const structSig = layers
         .map(
           (l) =>
-            `${l.id}:${l.name}:${l.visible ? 1 : 0}:${l.opacity}:${l.blendMode}:${l.locked ? 1 : 0}:${l.clipped ? 1 : 0}:${l.alphaLocked ? 1 : 0}:${l.colorLabel || ''}:${l.backgroundColor || ''}:${l.parentId || ''}:${l.expressionColor || ''}:${l.toneEnabled ? 1 : 0}:${l.hasMask || l.maskCanvas ? 1 : 0}:${l.maskEnabled === false ? 0 : 1}:${l.maskLinked === false ? 0 : 1}`
+            `${l.id}:${l.name}:${l.visible ? 1 : 0}:${l.opacity}:${l.blendMode}:${l.locked ? 1 : 0}:${l.clipped ? 1 : 0}:${l.alphaLocked ? 1 : 0}:${l.colorLabel || ''}:${l.backgroundColor || ''}:${l.parentId || ''}:${l.expressionColor || ''}:${l.toneEnabled ? 1 : 0}:${l.hasMask || l.maskCanvas ? 1 : 0}:${l.maskEnabled === false ? 0 : 1}:${l.maskLinked === false ? 0 : 1}:${JSON.stringify(stylesOf(l) ?? '')}:${l.rulers ? JSON.stringify(l.rulers) : ''}`
         )
         .join(';');
 
@@ -468,6 +471,7 @@ export function useLayerManager({
     updateAdjustmentData: propertiesAndMasks.updateAdjustmentData,
     updateLayerStyles: propertiesAndMasks.updateLayerStyles,
     previewLayerStyles: propertiesAndMasks.previewLayerStyles,
+    changeLayerRulers: propertiesAndMasks.changeLayerRulers,
     upsertTextLayer: specialLayers.upsertTextLayer,
     createFrameFolder: specialLayers.createFrameFolder,
     divideFrameFolder: specialLayers.divideFrameFolder,

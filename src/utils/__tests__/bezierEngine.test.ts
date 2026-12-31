@@ -11,7 +11,7 @@ import {
   splitCubicBezier,
   toggleBezierAnchorSmooth,
 } from '../bezierEngine';
-import { computeStrokeBounds, tessellateStroke } from '../vectorEngine';
+import { computeStrokeBounds, sampleLine } from '../vectorEngine';
 import type { VectorKnot, VectorStroke } from '../../types/editor';
 
 describe('True Cubic Bézier Pen Engine & VectorStroke Integration', () => {
@@ -186,7 +186,7 @@ describe('True Cubic Bézier Pen Engine & VectorStroke Integration', () => {
       bounds,
     };
 
-    const tess = tessellateStroke(stroke, 8);
+    const tess = sampleLine(stroke);
     expect(tess.length).toBeGreaterThan(8);
     const maxY = Math.max(...tess.map((p) => p.y));
     expect(maxY).toBeGreaterThan(72);

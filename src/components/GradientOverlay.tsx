@@ -11,6 +11,7 @@ import {
   getSelectedMeshNodeIndices,
 } from '../utils/toolConfigs';
 import { useI18n } from '../i18n';
+import { useLengthFormat } from '../utils/lengthUnit';
 
 export interface GradientOverlayProps {
   dimensions: CanvasDimensions;
@@ -43,6 +44,7 @@ export const GradientOverlay: React.FC<GradientOverlayProps> = React.memo(
     onStartRotateMesh,
   }) => {
     const { t } = useI18n();
+    const length = useLengthFormat();
     const invZoom = 1 / Math.max(0.05, zoom);
 
     if (!dragPreview && !mesh) return null;
@@ -118,7 +120,7 @@ export const GradientOverlay: React.FC<GradientOverlayProps> = React.memo(
                   transformOrigin: 'top left',
                 }}
               >
-                {Math.round(dist)}px · {Math.round(angleDeg)}°
+                {length.format(Math.round(dist))} · {Math.round(angleDeg)}°
               </div>
             </>
           );

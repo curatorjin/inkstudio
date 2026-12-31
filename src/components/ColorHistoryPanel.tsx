@@ -9,6 +9,7 @@ import {
   colorSetsStoreActions,
   SWATCH_COLUMN_OPTIONS,
   SwatchColumnCount,
+  swatchGridColumns,
   uiStoreActions,
 } from '../stores';
 import { isImeComposing, useI18n } from '../i18n';
@@ -21,7 +22,7 @@ export interface ColorHistoryPanelProps {
 const ACTIVE_SWATCH_SHADOW = 'inset 0 0 0 1.5px #ffffff, inset 0 0 0 2.5px #111111';
 
 function getSwatchHeightClass(columns: SwatchColumnCount): string {
-  if (columns >= 5) return 'aspect-square min-h-[16px] max-h-[34px]';
+  if (columns >= 5) return 'aspect-square min-h-[10px] max-h-[34px]';
   if (columns >= 3) return 'h-7';
   return 'h-6';
 }
@@ -43,7 +44,7 @@ export const ColorHistoryPanel: React.FC<ColorHistoryPanelProps> = React.memo(
   ({ colorMode = 'color', containerWidth = 224 }) => {
     const { t, td } = useI18n();
     const recentColors = useToolStore((s) => s.recentColors);
-    const primaryColor = useToolStore((s) => s.primaryColor);
+    const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
     const columns = useColorSetsStore((s) => s.historyColumns);
     const activeSetName = useColorSetsStore(
       (s) => s.sets.find((set) => set.id === s.activeSetId)?.name ?? s.sets[0]?.name ?? 'Color Set'
@@ -131,7 +132,7 @@ export const ColorHistoryPanel: React.FC<ColorHistoryPanelProps> = React.memo(
           <div className="flex items-center gap-1 shrink-0">
             <label
               className="flex items-center gap-1 shrink-0 text-ui-muted"
-              title={t('Swatches per row (1–8)')}
+              title={t('Swatches per row (1–20)')}
             >
               {!isNarrow && <LayoutGrid className="w-2.5 h-2.5 text-ui-icon-muted shrink-0" />}
               <select
@@ -184,7 +185,7 @@ export const ColorHistoryPanel: React.FC<ColorHistoryPanelProps> = React.memo(
             <div
               data-testid="color-history-grid"
               data-columns={columns}
-              style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+              style={{ gridTemplateColumns: swatchGridColumns(columns) }}
               className="grid w-full border-t border-l border-ui-subtle"
             >
               {recentColors.map((hex, idx) => {

@@ -9,14 +9,9 @@ import {
   DirtyRect,
   LayerItem,
   VectorStroke,
-  isPixelOnlyVectorLayer,
 } from '../../types/editor';
 import { PerspectiveRuler, StraightRuler, ConstraintAxis } from '../../types/perspective';
-import {
-  QUICK_SHAPE_HOLD_MS,
-  QUICK_SHAPE_HOLD_TOLERANCE_SCREEN_PX,
-  QuickShapePreviewState,
-} from '../../utils/quickShapeEngine';
+import { QuickShapePreviewState } from '../../utils/quickShapeEngine';
 import { useToolStore, useUiStore, uiStoreActions } from '../../stores';
 import { multiplayerService } from '../../services/multiplayerService';
 import { recoveryService } from '../../services/recoveryService';
@@ -26,7 +21,6 @@ import {
   evaluatePenPressureCurve,
   resolveEffectiveBrushPressureCurve,
 } from '../../utils/pressureCurve';
-import { enforceColorMode } from '../../utils/colorUtils';
 import {
   NativeCommittedStrokePoint,
   NativeStrokeCommittedEvent,
@@ -35,18 +29,13 @@ import {
   subscribeNativeCollabLiveStrokeStart,
   subscribeNativeStrokeCommitted,
 } from '../../utils/nativeEngineBridge';
-import { QuickShapeStroke, listenQuickShapeKeys } from './quickShapeStroke';
 import { useNativeQuickShape } from './useNativeQuickShape';
-import { commitVectorStrokeOrErase } from './useVectorDrawing';
 import {
   CollabStrokeFinishOptions,
   CollabStrokeStartExtras,
   LastStrokeEndState,
   PushHistoryStepFn,
 } from './types';
-
-/** Vector-layer live strokes stream their points to peers this often (ms). */
-export const VECTOR_LIVE_CHUNK_INTERVAL_MS = 30;
 
 function nativePointToPoint(p: NativeCommittedStrokePoint): Point {
   return {
@@ -113,7 +102,6 @@ export interface UseBrushStrokeSessionParams {
   disabled: boolean;
   activeSessionId?: string | null;
   viewportRef: React.RefObject<HTMLDivElement | null>;
-  interactionRef: React.MutableRefObject<HTMLDivElement | null>;
   isDrawingRef: React.MutableRefObject<boolean>;
   lastStrokeEndRef: React.MutableRefObject<LastStrokeEndState | null>;
   panRef: React.MutableRefObject<{ x: number; y: number }>;
@@ -178,23 +166,16 @@ export interface UseBrushStrokeSessionParams {
 
 export interface UseBrushStrokeSessionResult {
   abortActiveStroke: () => void;
-  handlePointerDown: (e: React.PointerEvent<HTMLElement>, coalescedEvents?: PointerEvent[]) => void;
-  handlePointerMove: (
-    e: React.PointerEvent<HTMLElement>,
-    coalescedEvents?: PointerEvent[],
-    predictedEvents?: PointerEvent[]
-  ) => void;
-  handlePointerUp: (e: React.PointerEvent<HTMLElement>) => void;
+  handlePointerMove: (e: React.PointerEvent<HTMLElement>) => void;
   handlePointerEnter: () => void;
   handlePointerLeave: () => void;
 }
 
 /**
  * Phase 5 Stroke Session Coordinator:
- * - 100% of raster & layer-mask brush strokes execute natively in Rust + wgpu (`crates/ink-engine`).
+ * - 100% of raster, vector & layer-mask brush strokes execute natively in Rust + wgpu (`crates/ink-engine`).
  * - This hook bridges native Rust stroke commits (`native-engine://stroke-committed`) into
  *   artwork time tracking, Shift+click anchor memory, and collaborative multiplayer sync.
- * - Handles lightweight DOM pointer capture strictly for Vector layers (`layer.type === 'vector'`).
  */
 export function useBrushStrokeSession(
   params: UseBrushStrokeSessionParams
@@ -203,7 +184,6 @@ export function useBrushStrokeSession(
     disabled,
     activeSessionId,
     viewportRef,
-    interactionRef,
     isDrawingRef,
     panRef,
     zoomRef,
@@ -220,57 +200,11 @@ export function useBrushStrokeSession(
   const paramsRef = useRef<UseBrushStrokeSessionParams>(params);
   paramsRef.current = params;
 
-  const vectorStateRef = useRef<{
-    activePointerId: number | null;
-    strokeId: string | null;
-    points: Point[];
-    minX: number;
-    minY: number;
-    maxX: number;
-    maxY: number;
+  const pointerRef = useRef<{
     cachedRect: DOMRect | null;
     statRaf: number | null;
     pendingStat: { x: number | null; y: number | null; pressure: number } | null;
-    /** The vector stroke was announced to peers (STROKE_START sent). */
-    liveAnnounced: boolean;
-    liveLayerId: string | null;
-    livePending: Point[];
-    liveLastFlush: number;
-  }>({
-    activePointerId: null,
-    strokeId: null,
-    points: [],
-    minX: Infinity,
-    minY: Infinity,
-    maxX: -Infinity,
-    maxY: -Infinity,
-    cachedRect: null,
-    statRaf: null,
-    pendingStat: null,
-    liveAnnounced: false,
-    liveLayerId: null,
-    livePending: [],
-    liveLastFlush: 0,
-  });
-
-  /** QuickShape of the current vector stroke (native strokes use `useNativeQuickShape`). */
-  const vectorShapeRef = useRef<{
-    timer: ReturnType<typeof setTimeout> | null;
-    anchor: { x: number; y: number } | null;
-    stroke: QuickShapeStroke | null;
-    stopKeys: (() => void) | null;
-  }>({ timer: null, anchor: null, stroke: null, stopKeys: null });
-
-  const endVectorShape = useCallback(() => {
-    const q = vectorShapeRef.current;
-    if (q.timer !== null) clearTimeout(q.timer);
-    q.stopKeys?.();
-    if (q.stroke) onQuickShapePreviewChangeRef?.current?.(null);
-    q.timer = null;
-    q.anchor = null;
-    q.stroke = null;
-    q.stopKeys = null;
-  }, [onQuickShapePreviewChangeRef]);
+  }>({ cachedRect: null, statRaf: null, pendingStat: null });
 
   /**
    * Native strokes announced live (STROKE_START already sent from the engine's live-stroke
@@ -298,7 +232,7 @@ export function useBrushStrokeSession(
 
   const dispatchPointerStat = useCallback(
     (x: number | null, y: number | null, pressure: number) => {
-      const s = vectorStateRef.current;
+      const s = pointerRef.current;
       s.pendingStat = { x, y, pressure };
       if (s.statRaf !== null) return;
       if (typeof requestAnimationFrame === 'function') {
@@ -316,7 +250,7 @@ export function useBrushStrokeSession(
 
   const getCanvasPoint = useCallback(
     (e: React.PointerEvent<HTMLElement> | PointerEvent): Point => {
-      const s = vectorStateRef.current;
+      const s = pointerRef.current;
       const vp = viewportRef.current;
       const rect = s.cachedRect ?? vp?.getBoundingClientRect() ?? null;
       const dims = dimensionsRef.current;
@@ -371,54 +305,12 @@ export function useBrushStrokeSession(
   );
 
   const abortActiveStroke = useCallback(() => {
-    endVectorShape();
-    const s = vectorStateRef.current;
-    if (s.liveAnnounced && s.strokeId && s.liveLayerId) {
-      // Peers already show this vector stroke live: tell them to drop it.
-      const last = s.points[s.points.length - 1];
-      if (last) {
-        paramsRef.current.onCollabStrokeFinishRef.current?.(
-          s.strokeId,
-          s.liveLayerId,
-          last,
-          undefined,
-          undefined,
-          { expectedTileCount: 0, cancelled: true }
-        );
-      }
-    }
-    s.liveAnnounced = false;
-    s.liveLayerId = null;
-    s.livePending = [];
-    if (
-      s.activePointerId !== null &&
-      interactionRef.current?.hasPointerCapture?.(s.activePointerId)
-    ) {
-      try {
-        interactionRef.current.releasePointerCapture(s.activePointerId);
-      } catch {
-        // Ignore release errors
-      }
-    }
-    s.activePointerId = null;
-    s.strokeId = null;
-    s.points = [];
-    s.minX = Infinity;
-    s.minY = Infinity;
-    s.maxX = -Infinity;
-    s.maxY = -Infinity;
     isDrawingRef.current = false;
     onActiveConstraintAxisChangeRef.current?.(null);
     onQuickShapePreviewChangeRef?.current?.(null);
     recoveryService.setDrawingActive(false);
     uiStoreActions.setIsDrawing(false);
-  }, [
-    endVectorShape,
-    interactionRef,
-    isDrawingRef,
-    onActiveConstraintAxisChangeRef,
-    onQuickShapePreviewChangeRef,
-  ]);
+  }, [isDrawingRef, onActiveConstraintAxisChangeRef, onQuickShapePreviewChangeRef]);
 
   useEffect(() => {
     if (disabled) {
@@ -428,7 +320,7 @@ export function useBrushStrokeSession(
 
   useEffect(() => {
     const handleResize = () => {
-      vectorStateRef.current.cachedRect = null;
+      pointerRef.current.cachedRect = null;
     };
     window.addEventListener('resize', handleResize);
     window.addEventListener('scroll', handleResize, true);
@@ -441,7 +333,7 @@ export function useBrushStrokeSession(
   useEffect(() => {
     return () => {
       abortActiveStroke();
-      const s = vectorStateRef.current;
+      const s = pointerRef.current;
       if (s.statRaf !== null) {
         cancelAnimationFrame(s.statRaf);
         s.statRaf = null;
@@ -473,8 +365,10 @@ export function useBrushStrokeSession(
       if (curDocId && ev.docId && ev.docId !== curDocId) return;
       artworkTimeTracker.recordArtworkAction();
       const rawPts = ev.points;
-      if (rawPts && rawPts.length > 0) {
-        const rawLast = rawPts[rawPts.length - 1];
+      const newLine = ev.lineChange?.removed.length === 0 ? ev.lineChange.added[0]?.stroke : null;
+      const drawn = newLine?.knots ?? rawPts;
+      if (drawn && drawn.length > 0) {
+        const rawLast = drawn[drawn.length - 1];
         paramsRef.current.lastStrokeEndRef.current = {
           x: rawLast.x,
           y: rawLast.y,
@@ -495,6 +389,17 @@ export function useBrushStrokeSession(
       const onFinish = paramsRef.current.onCollabStrokeFinishRef.current;
 
       const live = liveStartedStrokeIdsRef.current.get(strokeId);
+      if (ev.lineChange) {
+        liveStartedStrokeIdsRef.current.delete(strokeId);
+        // `useDrawingHistory` sends the lines. The draft of an eraser leaves nothing behind.
+        if (live && ev.lineChange.removed.length > 0) {
+          onFinish?.(strokeId, layerId, live.last, undefined, undefined, {
+            expectedTileCount: 0,
+            cancelled: true,
+          });
+        }
+        return;
+      }
       if (live) {
         // Already announced (and streamed) live: no second STROKE_START. STROKE_FINISH follows
         // the stroke's tiles on the wire so peers can hand the draft over to them atomically.
@@ -569,240 +474,26 @@ export function useBrushStrokeSession(
     };
   }, [getBrushSettings, getTool]);
 
-  /** Restarts the hold timer when the pen of a vector stroke moved on. */
-  const watchVectorHold = useCallback(
-    (pt: Point, shiftKey: boolean, altKey: boolean) => {
-      const q = vectorShapeRef.current;
-      if (!useUiStore.getState().appSettings.quickShapeEnabled || getTool() === 'eraser') return;
-      const tolerance = QUICK_SHAPE_HOLD_TOLERANCE_SCREEN_PX / Math.max(0.1, zoomRef.current || 1);
-      if (q.anchor && Math.hypot(pt.x - q.anchor.x, pt.y - q.anchor.y) <= tolerance) return;
-      q.anchor = { x: pt.x, y: pt.y };
-      if (q.timer !== null) clearTimeout(q.timer);
-      q.timer = setTimeout(() => {
-        q.timer = null;
-        const s = vectorStateRef.current;
-        const last = s.points[s.points.length - 1];
-        if (!isDrawingRef.current || !last) return;
-        q.stroke = QuickShapeStroke.recognize(
-          s.points,
-          { x: last.x, y: last.y, shiftKey, altKey },
-          getBrushSettings().size || 10,
-          zoomRef.current || 1
-        );
-        if (!q.stroke) return;
-        const show = () => onQuickShapePreviewChangeRef?.current?.(q.stroke?.preview() ?? null);
-        q.stopKeys = listenQuickShapeKeys((shift, alt) => {
-          if (q.stroke?.setModifiers(shift, alt, zoomRef.current || 1)) show();
-        }, abortActiveStroke);
-        show();
-      }, QUICK_SHAPE_HOLD_MS);
-    },
-    [abortActiveStroke, getBrushSettings, getTool, isDrawingRef, onQuickShapePreviewChangeRef, zoomRef]
-  );
-
-  const handlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const p = paramsRef.current;
-      if (p.disabled || e.button !== 0) return;
-      const tool = getTool();
-      if (tool !== 'brush' && tool !== 'decoration' && tool !== 'eraser') return;
-      if (p.activeLayerLockedRef.current || !p.activeLayerVisibleRef.current) return;
-
-      const activeLayer = p.layersRef.current?.find((l) => l.id === p.activeLayerIdRef.current);
-      // Raster & mask-mode strokes are owned 100% by native Rust DX12 `ink-engine`.
-      // DOM pointer capture here handles ONLY vector layers.
-      if (!activeLayer || activeLayer.type !== 'vector' || isPixelOnlyVectorLayer(activeLayer)) return;
-
-      e.preventDefault();
-      const s = vectorStateRef.current;
-      s.cachedRect = viewportRef.current?.getBoundingClientRect() ?? null;
-      const pt = getCanvasPoint(e);
-      s.activePointerId = e.pointerId;
-      s.strokeId = `vec-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      s.points = [pt];
-      s.minX = pt.x - pt.width;
-      s.minY = pt.y - pt.width;
-      s.maxX = pt.x + pt.width;
-      s.maxY = pt.y + pt.width;
-      isDrawingRef.current = true;
-      recoveryService.setDrawingActive(true);
-      uiStoreActions.setIsDrawing(true);
-
-      // Live vector stroke for peers (the vector eraser removes whole strokes: no live draft).
-      s.liveAnnounced = false;
-      s.liveLayerId = null;
-      s.livePending = [];
-      s.liveLastFlush = performance.now();
-      const onStart = p.onCollabStrokeStartRef.current;
-      if (tool !== 'eraser' && onStart && multiplayerService.isConnected()) {
-        onStart(s.strokeId, activeLayer.id, getBrushSettings(), tool, pt);
-        s.liveAnnounced = true;
-        s.liveLayerId = activeLayer.id;
-      }
-
-      try {
-        interactionRef.current?.setPointerCapture?.(e.pointerId);
-      } catch {
-        // Ignore pointer capture errors
-      }
-    },
-    [getBrushSettings, getCanvasPoint, getTool, interactionRef, isDrawingRef, viewportRef]
-  );
-
   const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLElement>, coalescedEvents?: PointerEvent[]) => {
-      const p = paramsRef.current;
-      const s = vectorStateRef.current;
+    (e: React.PointerEvent<HTMLElement>) => {
       const pt = getCanvasPoint(e);
       dispatchPointerStat(
         Number.isFinite(pt.x) ? Math.round(pt.x) : null,
         Number.isFinite(pt.y) ? Math.round(pt.y) : null,
         pt.pressure
       );
-      p.onCollabCursorMoveRef.current?.(pt.x, pt.y, isDrawingRef.current, getTool());
-
-      if (!isDrawingRef.current || e.pointerId !== s.activePointerId) return;
-      const shape = vectorShapeRef.current.stroke;
-      if (shape) {
-        shape.drag({ x: pt.x, y: pt.y, shiftKey: e.shiftKey, altKey: e.altKey }, zoomRef.current || 1);
-        onQuickShapePreviewChangeRef?.current?.(shape.preview());
-        return;
-      }
-      watchVectorHold(pt, e.shiftKey, e.altKey);
-      const samples =
-        coalescedEvents && coalescedEvents.length > 0
-          ? coalescedEvents.map((ce) => getCanvasPoint(ce))
-          : [pt];
-
-      for (const sample of samples) {
-        s.points.push(sample);
-        s.minX = Math.min(s.minX, sample.x - sample.width);
-        s.minY = Math.min(s.minY, sample.y - sample.width);
-        s.maxX = Math.max(s.maxX, sample.x + sample.width);
-        s.maxY = Math.max(s.maxY, sample.y + sample.width);
-      }
-      if (s.liveAnnounced && s.strokeId) {
-        for (const sample of samples) s.livePending.push(sample);
-        const now = performance.now();
-        if (now - s.liveLastFlush >= VECTOR_LIVE_CHUNK_INTERVAL_MS && s.livePending.length > 0) {
-          const pts = s.livePending;
-          s.livePending = [];
-          s.liveLastFlush = now;
-          p.onCollabStrokeChunkRef.current?.(s.strokeId, pts);
-        }
-      }
-    },
-    [
-      dispatchPointerStat,
-      getCanvasPoint,
-      getTool,
-      isDrawingRef,
-      onQuickShapePreviewChangeRef,
-      watchVectorHold,
-      zoomRef,
-    ]
-  );
-
-  const handlePointerUp = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const p = paramsRef.current;
-      const s = vectorStateRef.current;
-      if (!isDrawingRef.current || e.pointerId !== s.activePointerId) return;
-
-      e.preventDefault();
-      if (interactionRef.current?.hasPointerCapture?.(e.pointerId)) {
-        try {
-          interactionRef.current.releasePointerCapture(e.pointerId);
-        } catch {
-          // Ignore release errors
-        }
-      }
-
-      const shape = vectorShapeRef.current.stroke;
-      if (shape) {
-        s.points = shape.points();
-        // The live points of the freehand stroke are not part of the shape
-        s.livePending = [];
-        s.minX = Math.min(...s.points.map((pt) => pt.x - pt.width));
-        s.minY = Math.min(...s.points.map((pt) => pt.y - pt.width));
-        s.maxX = Math.max(...s.points.map((pt) => pt.x + pt.width));
-        s.maxY = Math.max(...s.points.map((pt) => pt.y + pt.width));
-      }
-      endVectorShape();
-
-      const activeLayer = p.layersRef.current?.find((l) => l.id === p.activeLayerIdRef.current);
-      const bs = getBrushSettings();
-      const tool = getTool();
-      const isEraser = tool === 'eraser';
-      const isMonochrome =
-        p.colorModeRef.current === 'monochrome' || activeLayer?.expressionColor === 'monochrome';
-      const strokeColor = enforceColorMode(
-        bs.color,
-        isMonochrome ? 'monochrome' : p.colorModeRef.current
+      paramsRef.current.onCollabCursorMoveRef.current?.(
+        pt.x,
+        pt.y,
+        isDrawingRef.current,
+        getTool()
       );
-
-      try {
-        if (activeLayer && activeLayer.type === 'vector' && s.points.length > 0) {
-          const vecStroke = commitVectorStrokeOrErase({
-            activeLayer,
-            currentLayerId: p.activeLayerIdRef.current,
-            allPoints: s.points,
-            bs,
-            isEraser,
-            isPencil: Boolean(!isEraser && bs.preset?.startsWith('pencil')),
-            isMonochrome,
-            strokeColor,
-            dims: p.dimensionsRef.current,
-            mergedDirty: {
-              minX: s.minX,
-              minY: s.minY,
-              maxX: s.maxX,
-              maxY: s.maxY,
-            },
-            strokeId: s.strokeId,
-            pushHistoryStep: p.pushHistoryStep,
-          });
-          artworkTimeTracker.recordArtworkAction();
-          p.onUpdateLayerThumbnail(p.activeLayerIdRef.current);
-          const last = s.points[s.points.length - 1];
-          p.lastStrokeEndRef.current = {
-            x: last.x,
-            y: last.y,
-            pressure: last.pressure,
-            width: last.width,
-            layerId: p.activeLayerIdRef.current,
-          };
-          if (s.liveAnnounced && s.strokeId && s.livePending.length > 0) {
-            p.onCollabStrokeChunkRef.current?.(s.strokeId, s.livePending);
-          }
-          s.livePending = [];
-          p.onCollabStrokeFinishRef.current?.(
-            s.strokeId || `vec-${Date.now()}`,
-            p.activeLayerIdRef.current,
-            last,
-            undefined,
-            vecStroke,
-            // Announced live but nothing was committed: peers drop the draft.
-            s.liveAnnounced && !vecStroke ? { expectedTileCount: 0, cancelled: true } : undefined
-          );
-        }
-      } finally {
-        s.liveAnnounced = false;
-        s.liveLayerId = null;
-        s.livePending = [];
-        s.activePointerId = null;
-        s.strokeId = null;
-        s.points = [];
-        isDrawingRef.current = false;
-        recoveryService.setDrawingActive(false);
-        uiStoreActions.setIsDrawing(false);
-      }
     },
-    [endVectorShape, getBrushSettings, getTool, interactionRef, isDrawingRef]
+    [dispatchPointerStat, getCanvasPoint, getTool, isDrawingRef]
   );
 
   const handlePointerEnter = useCallback(() => {
-    vectorStateRef.current.cachedRect = viewportRef.current?.getBoundingClientRect() ?? null;
+    pointerRef.current.cachedRect = viewportRef.current?.getBoundingClientRect() ?? null;
   }, [viewportRef]);
 
   const handlePointerLeave = useCallback(() => {
@@ -818,9 +509,7 @@ export function useBrushStrokeSession(
 
   return {
     abortActiveStroke,
-    handlePointerDown,
     handlePointerMove,
-    handlePointerUp,
     handlePointerEnter,
     handlePointerLeave,
   };

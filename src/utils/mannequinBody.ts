@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createSkeleton, shapeSkeleton, showSkinOrBones, type FigureShift, type FigureSkeleton } from './figureSkeleton';
 import { boneFace, faceShapeWeights, type FaceValues } from './faceShape';
 import { resetJoint } from './jointHandles3D';
+import { computeNormalsAcrossSplits, followSplits } from './paint3D/paintLayout';
 
 /** Body sliders, each 0..1. 0.5 everywhere is the model's rest shape. */
 export interface BodyShape {
@@ -149,10 +150,11 @@ export function applyBodyShape(body: MannequinBody, shape: BodyShape, face: Face
   for (const { name, deltas } of body.shapeDeltas) {
     const w = weights.get(name);
     if (!w) continue;
-    for (let i = 0; i < out.length; i++) out[i] += w * deltas[i];
+    for (let i = 0; i < body.restPositions.length; i++) out[i] += w * deltas[i];
   }
+  followSplits(mesh.geometry, 'position');
   position.needsUpdate = true;
-  mesh.geometry.computeVertexNormals();
+  computeNormalsAcrossSplits(mesh.geometry);
   mesh.geometry.computeBoundingBox();
   mesh.geometry.computeBoundingSphere();
 

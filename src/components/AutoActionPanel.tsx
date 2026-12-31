@@ -114,11 +114,11 @@ export const AutoActionPanel: React.FC<AutoActionPanelProps> = React.memo(
       <div className="flex flex-col h-full w-full bg-ui-panel text-ui-primary select-none overflow-hidden">
         {/* Set Selector & Toolbar */}
         <div className="p-2 border-b border-ui-subtle space-y-1.5 shrink-0">
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <select
               value={activeSet?.id ?? ''}
               onChange={(e) => autoActionStoreActions.selectSet(e.target.value)}
-              className="flex-1 bg-ui-input text-[11px] text-ui-primary px-1.5 py-1 rounded-ui-sm border border-ui-default min-w-0"
+              className="flex-1 bg-ui-input text-[11px] text-ui-primary px-1.5 py-1 rounded-ui-sm border border-ui-default min-w-0 basis-14"
             >
               {sets.map((s) => (
                 <option key={s.id} value={s.id}>

@@ -12,11 +12,12 @@
 //! Simplified compared to the GPU: paper texture / grain, dual brush, wet edge, natural paint,
 //! colour mixing and ribbons are painted as plain stamps.
 
+use crate::brush::dynamics::{photoshop_edge, photoshop_edge_reach, PHOTOSHOP_HARDNESS};
 use crate::brush::mipmap::halve_mip;
 use crate::brush::tip_cache::downscale_tip_rgba8_for_upload;
 use crate::brush::{BrushTextureKind, CspBlendTipsMode, GpuBrushDab, NativeBrushConfig};
 use crate::document::BlendMode;
-use crate::io::compositor_cpu::blend_channel;
+use crate::io::compositor_cpu::blend_color;
 use crate::io::png_codec::decode_png_rgba8;
 use crate::memory::ScratchBackend;
 use crate::natural_paint::merge_pigment_stroke_pixel;
@@ -174,6 +175,15 @@ impl CpuTipStore {
 
     /// `UploadBrushTexture` handler. Paper textures are accepted and ignored (no paper grain on
     /// the CPU path).
+    pub fn contains(&self, hash: &str, kind: BrushTextureKind) -> bool {
+        match kind {
+            BrushTextureKind::Tip => self.tips.contains_key(hash),
+            BrushTextureKind::Krita => crate::krita::resources::contains(hash),
+            // Paper grain is not painted on the CPU.
+            BrushTextureKind::Paper => true,
+        }
+    }
+
     pub fn upload(
         &mut self,
         hash: String,
@@ -201,6 +211,10 @@ impl CpuTipStore {
             }
             (width, height, data)
         };
+        if kind == BrushTextureKind::Krita {
+            crate::krita::resources::insert(&hash, w as usize, h as usize, &rgba);
+            return Ok(());
+        }
         let (w, h, rgba) = downscale_tip_rgba8_for_upload(w, h, rgba);
         let img = TipImage {
             w,
@@ -239,7 +253,9 @@ impl CpuTipStore {
 
     /// Hashes evicted since the last call (the UI re-uploads them when needed).
     pub fn drain_evicted(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.evicted)
+        let mut evicted = std::mem::take(&mut self.evicted);
+        evicted.retain(|h| !h.starts_with(crate::io::vector_brushes::PREFIX));
+        evicted
     }
 
     /// Resolves the brush's tip set (`None` = analytical round/elliptical tip).
@@ -441,9 +457,44 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// `photoshop_round_tip` from `brush::shaders`.
+fn photoshop_round_tip(ux: f32, uy: f32, hw: f32, hh: f32, hardness: f32, crisp: bool) -> f32 {
+    let (start, width) = photoshop_edge(hardness);
+    let reach = photoshop_edge_reach(hardness);
+    let (ux, uy) = (ux * reach, uy * reach);
+    let r = ux.hypot(uy);
+    if crisp {
+        return if r <= 1.0 { 1.0 } else { 0.0 };
+    }
+    let (hw, hh) = ((hw / reach).max(0.125), (hh / reach).max(0.125));
+    let long_half = hw.max(hh);
+    let grad_len = (ux / hw).hypot(uy / hh);
+    let edge_px = if r > 1e-5 {
+        (r - 1.0) * r / grad_len.max(1e-5)
+    } else {
+        -hw.min(hh)
+    };
+    let size = long_half * 2.0;
+    let diagonal = 2.0 * (ux * uy).abs() / (r * r).max(1e-6);
+    let inset = 0.14
+        + 0.22 * ((size - 20.0) / 80.0).clamp(0.0, 1.0)
+        + 0.24 * ((size - 200.0) / 100.0).clamp(0.0, 1.0)
+        - 0.1 * ((size - 60.0) / 120.0).clamp(0.0, 1.0) * diagonal * diagonal;
+    let squeeze = (r / (long_half * grad_len).max(1e-5)).clamp(0.0, 1.0);
+    let blur = (0.28 + 0.21 * squeeze * squeeze).sqrt();
+    let z = ((edge_px + inset * squeeze) / blur).clamp(-4.0, 4.0);
+    let hard = 1.0 / (1.0 + (z * (1.5976 + 0.07056 * z * z)).exp());
+    let fall = (r - start).max(0.0) / width.max(1e-4);
+    let soft = (-fall * fall).exp();
+    hard + (soft - hard) * (width * hw.min(hh) / 1.2).clamp(0.0, 1.0)
+}
+
 /// `eval_analytical_ellipse_shape` from `brush::shaders`.
 #[inline(always)]
 fn ellipse_shape(ux: f32, uy: f32, hw: f32, hh: f32, hardness: f32, aa: u32, mono: bool) -> f32 {
+    if hardness >= PHOTOSHOP_HARDNESS {
+        return photoshop_round_tip(ux, uy, hw, hh, hardness - PHOTOSHOP_HARDNESS, aa == 0 || mono);
+    }
     let r = (ux * ux + uy * uy).sqrt();
     if aa == 0 || mono {
         return if r <= 1.0 { 1.0 } else { 0.0 };
@@ -1339,11 +1390,7 @@ fn commit_tile(cfg: &CommitCfg, acc: Option<&[u16]>, base: Option<&[u8]>, sel: O
                 let blended = if plain {
                     src_rgb
                 } else {
-                    [
-                        blend_channel(blend_mode, dst_rgb[0], src_rgb[0]),
-                        blend_channel(blend_mode, dst_rgb[1], src_rgb[1]),
-                        blend_channel(blend_mode, dst_rgb[2], src_rgb[2]),
-                    ]
+                    blend_color(blend_mode, dst_rgb, src_rgb)
                 };
                 if cfg.alpha_locked {
                     if dst_a > 0.0005 {
@@ -1430,6 +1477,37 @@ mod tests {
         assert_eq!(px(100, 125)[3], 0, "outside the 20 px radius");
         let edge = px(119, 100)[3];
         assert!(edge > 0, "anti-aliased edge keeps coverage");
+    }
+
+    #[test]
+    fn photoshop_round_tip_matches_photoshop_edges() {
+        use crate::brush::dynamics::{compute_photoshop_tip_dimensions, photoshop_edge, photoshop_edge_reach};
+
+        // Fully soft: 1/e at 0.659 of the radius, still painting outside the nominal circle.
+        let (start, width) = photoshop_edge(0.0);
+        assert!(start.abs() < 1e-6 && (width - 0.659).abs() < 1e-6);
+        assert!(photoshop_edge_reach(0.0) > 1.5);
+        assert_eq!(photoshop_edge_reach(1.0), 1.0);
+
+        for hardness in [0.0, 0.5, 1.0] {
+            let half = 50.0 * photoshop_edge_reach(hardness);
+            let at = |px: f32| photoshop_round_tip(px / half, 0.0, half, half, hardness, false);
+            assert!(at(0.0) > 0.99, "hardness {hardness}: solid middle");
+            let mut last = 1.0;
+            for px in 0..half as usize {
+                let a = at(px as f32);
+                assert!(a <= last + 1e-4, "hardness {hardness}: rises at {px}");
+                last = a;
+            }
+            assert!(at(half) < 0.4, "hardness {hardness}: fades out");
+        }
+        // A hard edge is only a few pixels wide.
+        let hard = |px: f32| photoshop_round_tip(px / 50.0, 0.0, 50.0, 50.0, 1.0, false);
+        assert!(hard(47.5) > 0.98 && hard(52.0) < 0.02);
+
+        // Roundness only squeezes the height.
+        let (w, h) = compute_photoshop_tip_dimensions(100.0, 0.3, 1.0);
+        assert!((w - 50.0).abs() < 1e-4 && (h - 15.0).abs() < 1e-4);
     }
 
     #[test]

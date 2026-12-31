@@ -896,11 +896,99 @@ pub fn parse_psd_assembled(bytes: &[u8]) -> Result<crate::doc_wire::ParsedDocume
     // 5. Image Data (composite fallback)
     let image_data_bytes = &bytes[cur.pos..];
 
+    let doc_w_i32 = width as i32;
+    let doc_h_i32 = height as i32;
+    let mut assembled = assemble_layers(&records, (width, height), depth, color_mode, is_psb)?;
+
+    // Flattened single-layer fallback when PSD has no layer records
+    if assembled.is_empty() && !image_data_bytes.is_empty() {
+        if let Ok(rgba) = decode_merged_composite(
+            image_data_bytes,
+            width as usize,
+            height as usize,
+            channels_count,
+            depth,
+            color_mode,
+            is_psb,
+        ) {
+            let tiles = slice_rgba_rect_to_tiles(
+                &rgba,
+                width as usize,
+                height as usize,
+                0,
+                0,
+                doc_w_i32,
+                doc_h_i32,
+            );
+            assembled.push(AssembledLayer {
+                id: "psd-layer-base-1".to_string(),
+                name: "Background".to_string(),
+                layer_type: "raster".to_string(),
+                visible: true,
+                opacity: 1.0,
+                blend_mode: "normal".to_string(),
+                locked: false,
+                alpha_locked: false,
+                clipped: false,
+                collapsed: false,
+                parent_id: None,
+                solid_fill_hex: None,
+                expression_color: None,
+                mono_express_black: None,
+                mono_express_white: None,
+                layer_color_enabled: None,
+                layer_color: None,
+                layer_sub_color: None,
+                tiles,
+                mask: None,
+                comic_frames: None,
+                text_data: None,
+                adjustment_data: None,
+                tone: None,
+                color_label: None,
+                is_reference: false,
+                styles: None,
+            });
+        }
+    }
+
     let ink_color_mode = if color_mode == 0 || color_mode == 1 {
         "grayscale"
     } else {
         "color"
     };
+
+    Ok(crate::doc_wire::ParsedDocumentAssembled {
+        width,
+        height,
+        dpi,
+        color_mode: ink_color_mode.to_string(),
+        preview: None,
+        layers: assembled,
+        rulers: Default::default(),
+    })
+}
+
+/// The layers that Photoshop saves inside a TIFF: a layer info section with its length in front.
+pub fn parse_layer_section(
+    section: &[u8],
+    is_psb: bool,
+    size: (u32, u32),
+    depth: u16,
+    color_mode: u16,
+) -> Result<Vec<AssembledLayer>, String> {
+    assemble_layers(&parse_layer_records(section, is_psb)?, size, depth, color_mode, is_psb)
+}
+
+fn assemble_layers(
+    records: &[PsdLayerRecord<'_>],
+    (width, height): (u32, u32),
+    depth: u16,
+    color_mode: u16,
+    is_psb: bool,
+) -> Result<Vec<AssembledLayer>, String> {
+    let doc_w_i32 = width as i32;
+    let doc_h_i32 = height as i32;
 
     // Build top-to-bottom Ink Studio layer hierarchy from PSD bottom-to-top records.
     // In PSD, records are bottom-to-top:
@@ -962,10 +1050,8 @@ pub fn parse_psd_assembled(bytes: &[u8]) -> Result<crate::doc_wire::ParsedDocume
     }
 
     // Parallel decode of all layers & masks via Rayon
-    let doc_w_i32 = width as i32;
-    let doc_h_i32 = height as i32;
 
-    let mut assembled: Vec<AssembledLayer> = plans
+    plans
         .into_par_iter()
         .map(|plan| -> Result<AssembledLayer, String> {
             let rec = plan.rec;
@@ -1046,9 +1132,11 @@ pub fn parse_psd_assembled(bytes: &[u8]) -> Result<crate::doc_wire::ParsedDocume
                     mask,
                     comic_frames: None,
                     text_data: None,
+                    adjustment_data: None,
                     tone: None,
                     color_label: None,
                     is_reference: false,
+                    styles: None,
                 });
             }
 
@@ -1093,71 +1181,14 @@ pub fn parse_psd_assembled(bytes: &[u8]) -> Result<crate::doc_wire::ParsedDocume
                 mask,
                 comic_frames: None,
                 text_data: None,
+                adjustment_data: None,
                 tone: None,
                 color_label: None,
                 is_reference: false,
+                styles: None,
             })
         })
-        .collect::<Result<Vec<_>, String>>()?;
-
-    // Flattened single-layer fallback when PSD has no layer records
-    if assembled.is_empty() && !image_data_bytes.is_empty() {
-        if let Ok(rgba) = decode_merged_composite(
-            image_data_bytes,
-            width as usize,
-            height as usize,
-            channels_count,
-            depth,
-            color_mode,
-            is_psb,
-        ) {
-            let tiles = slice_rgba_rect_to_tiles(
-                &rgba,
-                width as usize,
-                height as usize,
-                0,
-                0,
-                doc_w_i32,
-                doc_h_i32,
-            );
-            assembled.push(AssembledLayer {
-                id: "psd-layer-base-1".to_string(),
-                name: "Background".to_string(),
-                layer_type: "raster".to_string(),
-                visible: true,
-                opacity: 1.0,
-                blend_mode: "normal".to_string(),
-                locked: false,
-                alpha_locked: false,
-                clipped: false,
-                collapsed: false,
-                parent_id: None,
-                solid_fill_hex: None,
-                expression_color: None,
-                mono_express_black: None,
-                mono_express_white: None,
-                layer_color_enabled: None,
-                layer_color: None,
-                layer_sub_color: None,
-                tiles,
-                mask: None,
-                comic_frames: None,
-                text_data: None,
-                tone: None,
-                color_label: None,
-                is_reference: false,
-            });
-        }
-    }
-
-    Ok(crate::doc_wire::ParsedDocumentAssembled {
-        width,
-        height,
-        dpi,
-        color_mode: ink_color_mode.to_string(),
-        preview: None,
-        layers: assembled,
-    })
+        .collect()
 }
 
 /// Parses a Photoshop `.psd` or `.psb` file buffer natively in Rust with Rayon parallelism,

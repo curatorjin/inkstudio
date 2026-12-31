@@ -304,7 +304,7 @@ export function createProceduralMannequin(): {
 }
 
 /** Splits a bone name into its side and the rest: `mixamorigLeftForeArm` gives left and `forearm`. */
-function readBoneName(name: string): { side: 'left' | 'right' | null; part: string; words: string[] } {
+export function readBoneName(name: string): { side: 'left' | 'right' | null; part: string; words: string[] } {
   const words = name
     .replace(/^.*[:|]/, '')
     .replace(/^mixamorig\d*_?/i, '')

@@ -56,6 +56,7 @@ import {
   registerRemoteBrushAsset,
 } from '../utils/brushAssetSync';
 import { serializeLayerForWire } from '../utils/collabSyncUtils';
+import { answerLineBrushRequest, receiveLineBrushFile } from '../utils/vectorLineSync';
 import {
   localizeCollabMessage,
   normalizeRole,
@@ -1918,6 +1919,7 @@ export function useMultiplayer({
 
         case 'BRUSH_ASSET_DATA': {
           const aMsg = msg as BrushAssetDataMessage;
+          if (receiveLineBrushFile(aMsg.data)) break;
           registerRemoteBrushAsset(aMsg.hash, aMsg.mime, aMsg.data);
           break;
         }
@@ -1934,6 +1936,8 @@ export function useMultiplayer({
           if (rec) {
             // Unicast to requester when transport supports it instead of flooding the whole room
             multiplayerService.sendBrushAssetData(rec.hash, rec.mime, rec.bytes, rMsg.senderId);
+          } else {
+            void answerLineBrushRequest(rMsg.hash, rMsg.senderId).catch(() => {});
           }
           break;
         }

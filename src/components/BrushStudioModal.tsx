@@ -262,7 +262,6 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
     try {
       if (isBrushPackFileName(file.name)) {
         const pack = await importBrushPack(file);
-        saveActivePresetId(pack.brushes[0].id);
         showToast?.(describeBrushPackImport(pack));
         return;
       }

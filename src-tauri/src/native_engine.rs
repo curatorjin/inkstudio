@@ -17,6 +17,8 @@
 //!   `wgpu::Surface` & DXGI swapchain) -> clear & drop `DCompHost`.
 
 use ink_engine::collab::{RemoteStrokePoint, RemoteStrokeStartParams};
+use ink_engine::engine::{VectorEdit, VectorEditResult};
+use ink_engine::tools::vector_lines::VectorEraserMode;
 use ink_engine::tools::{
     LiquifyStepParams, RetouchSession, TransformCommitResult, TransformMode,
     TransformSessionSnapshot, TransformUpdatePayload,
@@ -124,6 +126,7 @@ pub const EVENT_POINTER_STAT: &str = "native-engine://pointer-stat";
 pub const EVENT_QUICK_SHAPE: &str = "native-engine://quick-shape";
 pub const EVENT_HISTORY: &str = "native-engine://history";
 pub const EVENT_THUMBNAILS: &str = "native-engine://thumbnails";
+pub const EVENT_VECTOR_LINES_CHANGED: &str = "native-engine://vector-lines-changed";
 pub const EVENT_STROKE_COMMITTED: &str = "native-engine://stroke-committed";
 pub const EVENT_SELECTION_CHANGED: &str = "native-engine://selection-changed";
 pub const EVENT_COLLAB_LIVE_STROKE_START: &str = "native-engine://collab-live-stroke-start";
@@ -150,6 +153,17 @@ pub const EVENT_DOC_PIXELS_CHANGED: &str = "native-engine://doc-pixels-changed";
 /// incl. emptied tiles, changed masks, CoW capture id). Never emitted for remote edits, brush
 /// strokes (`EVENT_STROKE_COMMITTED`) or history steps (synced from their command results).
 pub const EVENT_COLLAB_LOCAL_PIXELS: &str = "native-engine://collab-local-pixels";
+
+/// A stroke of the pen added or erased lines of a vector layer.
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VectorLinesChangedPayload {
+    pub doc_id: String,
+    pub layer_id: String,
+    pub stroke_id: String,
+    #[serde(flatten)]
+    pub result: VectorEditResult,
+}
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2118,6 +2132,13 @@ mod win_host {
                                                 NativeThumbnailsEventPayload { doc_id, updates },
                                             );
                                         }
+                                        EngineEvent::VectorLinesChanged { doc_id, layer_id, stroke_id, result } => {
+                                            crate::raster_journal::notify_history_changed();
+                                            let _ = app_handle.emit(
+                                                EVENT_VECTOR_LINES_CHANGED,
+                                                VectorLinesChangedPayload { doc_id, layer_id, stroke_id, result },
+                                            );
+                                        }
                                         EngineEvent::StrokeCommitted {
                                             doc_id,
                                             layer_id,
@@ -3098,6 +3119,24 @@ mod win_host {
         Arc::clone(&FALLBACK_RETOUCH_SESSION)
     }
 
+    pub fn vector_edit(edit: VectorEdit) -> Result<VectorEditResult, String> {
+        let engine = RUNTIME
+            .lock()
+            .map_err(|_| "Native engine runtime lock poisoned".to_string())?
+            .as_ref()
+            .map(|rt| Arc::clone(&rt.engine))
+            .ok_or_else(|| "Native DX12 engine is not active".to_string())?;
+        engine.vector_edit(edit)
+    }
+
+    pub fn set_vector_eraser_mode(mode: VectorEraserMode) {
+        if let Ok(guard) = RUNTIME.lock() {
+            if let Some(rt) = guard.as_ref() {
+                rt.engine.send_command(EngineCommand::SetVectorEraserMode(mode));
+            }
+        }
+    }
+
     pub fn liquify_begin(
         multi_layer: bool,
         layer_ids: Option<Vec<String>>,
@@ -3478,6 +3517,10 @@ mod win_host {
     pub fn retouch_session() -> Arc<Mutex<RetouchSession>> {
         Arc::clone(&FALLBACK_RETOUCH_SESSION)
     }
+    pub fn vector_edit(_edit: VectorEdit) -> Result<VectorEditResult, String> {
+        Err("Native DX12 engine is not supported on this OS".to_string())
+    }
+    pub fn set_vector_eraser_mode(_mode: VectorEraserMode) {}
     pub fn liquify_begin(
         _multi_layer: bool,
         _layer_ids: Option<Vec<String>>,
@@ -3553,7 +3596,7 @@ pub use win_host::{
     set_display_config, set_document, set_full_brush, set_mask_mode, set_occluded_rects,
     quick_shape_apply, set_policy, set_pressure_curve, set_quick_shape_enabled, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
     set_tool_preview_rgba8, set_viewport, set_vram_budget, shutdown, sync_active_document,
-    transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
+    set_vector_eraser_mode, vector_edit, transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
     upload_brush_texture,
 };
 
@@ -3582,7 +3625,7 @@ pub use macos_host::{
     set_display_config, set_document, set_full_brush, set_mask_mode, set_occluded_rects,
     quick_shape_apply, set_policy, set_pressure_curve, set_quick_shape_enabled, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
     set_tool_preview_rgba8, set_viewport, set_vram_budget, shutdown, sync_active_document,
-    transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
+    set_vector_eraser_mode, vector_edit, transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
     upload_brush_texture,
 };
 
@@ -3618,7 +3661,7 @@ pub use linux_host::{
     set_display_config, set_document, set_full_brush, set_mask_mode, set_occluded_rects,
     quick_shape_apply, set_policy, set_pressure_curve, set_quick_shape_enabled, set_rulers, set_stabilizer_mode, set_symmetry_ruler,
     set_tool_preview_rgba8, set_viewport, set_vram_budget, shutdown, sync_active_document,
-    transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
+    set_vector_eraser_mode, vector_edit, transform_begin, transform_cancel, transform_commit, transform_switch_mode, transform_update,
     upload_brush_texture,
 };
 

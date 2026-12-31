@@ -15,7 +15,7 @@ import {
   markLibraryFile,
   useModel3DLibrary,
 } from '../services/model3DLibrary';
-import { deletePreset3D, usePreset3DLibrary } from '../services/preset3DLibrary';
+import { deletePreset3D, getPresetPaint, usePreset3DLibrary } from '../services/preset3DLibrary';
 import { PRESET_RIG_FILES, type Preset3DKind } from '../utils/presets3D';
 import { MODEL_3D_ACCEPT } from '../utils/loadModel3D';
 import { BUILTIN_MATERIALS_3D, modelAssetUrl, type Material3DCategory } from '../utils/materials3D';
@@ -104,6 +104,18 @@ export const Materials3DPanel: React.FC = () => {
         const { data } = saved;
         // On a model that fits, it changes the model. Anywhere else it comes with a new one.
         if (scene3DBridge.applyPreset?.(data, dropAt)) return;
+        const paint = data.painted ? ((await getPresetPaint(saved.id)) ?? undefined) : undefined;
+        const options = { displayName: saved.name, preset: data, paint, dropAt };
+        if (data.rig.startsWith('primitive:')) {
+          const type = data.rig.slice('primitive:'.length) as Primitive3DType;
+          whenStageReady(() => scene3DBridge.createPrimitive?.(type, options));
+          return;
+        }
+        if (paint?.file) {
+          const file = markLibraryFile(new File([paint.file.data], paint.file.name));
+          whenStageReady(() => scene3DBridge.loadFile?.(file, options));
+          return;
+        }
         const path = PRESET_RIG_FILES[data.rig];
         if (!path) {
           uiStoreActions.showToast(t('This pose only fits the imported model it was made on. Select that model first.'));
@@ -111,7 +123,7 @@ export const Materials3DPanel: React.FC = () => {
         }
         const file = await fetchBuiltin(path);
         whenStageReady(() =>
-          scene3DBridge.loadFile?.(file, { displayName: saved.name, preset: data, dropAt })
+          scene3DBridge.loadFile?.(file, options)
         );
       }
     } catch (err) {

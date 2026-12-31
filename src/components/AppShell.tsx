@@ -1,4 +1,5 @@
 import React, { useMemo, useCallback, useEffect, useRef } from 'react';
+import { LAYER_FILE_ACCEPT, OPEN_FILE_ACCEPT, STAGE_FILE_ACCEPT } from '../utils/openableFiles';
 import {
   AdjustmentType,
   AnimationTimeline,
@@ -8,6 +9,7 @@ import {
   HistoryItemMeta,
   LayerColorLabel,
   LayerItem,
+  LayerStyles,
   MenuSection,
   NewCanvasOptions,
   TransformSession,
@@ -21,6 +23,7 @@ import type { CloneSourceIndicator } from '../hooks/drawing/useRetouchTool';
 import type { QuickShapePreviewState } from '../utils/quickShapeEngine';
 import { CollabPeer } from '../types/multiplayer';
 import { RecentDocument } from '../utils/recentDocumentsManager';
+import { LayerRuler } from '../types/perspective';
 import { ModifierAction, ResizeCanvasOptions } from '../types/settings';
 import { applyAppearanceTokens } from '../utils/themeEngine';
 import { CanvasNavigationHandle } from '../hooks/useCanvasNavigation';
@@ -172,6 +175,7 @@ interface CanvasAreaContainerProps {
   onPointerLeave: () => void;
   layers: LayerItem[];
   activeLayerId: string;
+  onChangeLayerRulers: (layerId: string, change: (rulers: LayerRuler[]) => LayerRuler[]) => void;
   getEffectiveOpacity: (layer: LayerItem) => number;
   isLayerEffectivelyVisible: (layer: LayerItem) => boolean;
   interactionRef: React.RefObject<HTMLDivElement | null>;
@@ -229,6 +233,7 @@ interface CanvasAreaContainerProps {
   onSymbolAction: (action: SymbolAction) => string | null;
   onCollectCels: () => void;
   onAddCelTrack: () => void;
+  onMakeCelFromLayers: () => void;
   onDeleteAnimationCel: (frameIndex: number) => void;
   onSelectCelLayer: (layerId: string) => void;
   onRenameCelLayer: (layerId: string, name: string) => void;
@@ -237,6 +242,9 @@ interface CanvasAreaContainerProps {
   onApplyResizeCanvas?: (options: ResizeCanvasOptions) => void;
   commandHandlers?: WorkspaceCommandHandlers;
 }
+
+/** Takes no arguments, so that a click event is not read as a color mode. */
+const swapColors = () => toolStoreActions.swapColors();
 
 /**
  * Isolated store-connected CanvasArea wrapper so tool/brush/color changes only
@@ -382,7 +390,7 @@ const CanvasAreaContainer: React.FC<CanvasAreaContainerProps> = React.memo((prop
       onUpdateRetouchSettings={toolStoreActions.updateRetouchSettings}
       penSettings={penSettings}
       primaryColor={primaryColor}
-      onSwapColors={toolStoreActions.swapColors}
+      onSwapColors={swapColors}
       selection={props.selection}
       onDeselect={props.onDeselect}
       onTransformSelection={props.onTransformSelection}
@@ -411,6 +419,7 @@ const CanvasAreaContainer: React.FC<CanvasAreaContainerProps> = React.memo((prop
       textDragPreview={props.textDragPreview}
       perspectiveRuler={hasOpenDocument ? perspectiveRuler : null}
       onUpdatePerspectiveRuler={documentStoreActions.setPerspectiveRuler}
+      onChangeLayerRulers={hasOpenDocument ? props.onChangeLayerRulers : undefined}
       straightRuler={hasOpenDocument ? straightRuler : null}
       onUpdateStraightRuler={documentStoreActions.setStraightRuler}
       activeLockedAxis={activeLockedAxis}
@@ -444,6 +453,7 @@ const CanvasAreaContainer: React.FC<CanvasAreaContainerProps> = React.memo((prop
       onSymbolAction={props.onSymbolAction}
       onCollectCels={props.onCollectCels}
       onAddCelTrack={props.onAddCelTrack}
+      onMakeCelFromLayers={props.onMakeCelFromLayers}
       onDeleteAnimationCel={props.onDeleteAnimationCel}
       onSelectCelLayer={props.onSelectCelLayer}
       onRenameCelLayer={props.onRenameCelLayer}
@@ -567,8 +577,11 @@ export interface AppShellProps {
   setActiveLayerId: (id: string) => void;
   toggleLayerSelection: (id: string, isShift: boolean, isCtrl: boolean) => void;
   handleGroupSelectedLayers: () => void;
+  handleMakeCelFromLayers: () => void;
+  handleCopyLayers: () => void;
+  handlePasteLayers: () => void;
   handleDeleteSelectedLayers: () => void;
-  handleAddLayer: (type?: 'raster' | 'folder') => void;
+  handleAddLayer: (type?: 'raster' | 'folder' | 'vector') => void;
   duplicateLayer: (id: string) => void;
   handleDeleteLayer: (id: string) => void;
   handleToggleVisibility: (id: string) => void;
@@ -592,6 +605,7 @@ export interface AppShellProps {
   toggleTone: (id: string) => void;
   setToneSettings: (id: string, patch: ToneLayerSettings, isPreview?: boolean) => void;
   toggleLayerColor: (id: string) => void;
+  updateLayerStyles?: (id: string, styles: LayerStyles) => void;
   setLayerColor: (id: string, color: string) => void;
   setLayerSubColor: (id: string, color: string) => void;
   setLayerExpressionColor: (id: string, mode: ExpressionColor) => void;
@@ -674,6 +688,9 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
     setActiveLayerId,
     toggleLayerSelection,
     handleGroupSelectedLayers,
+    handleMakeCelFromLayers,
+    handleCopyLayers,
+    handlePasteLayers,
     handleDeleteSelectedLayers,
     handleAddLayer,
     duplicateLayer,
@@ -699,6 +716,7 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
     toggleTone,
     setToneSettings,
     toggleLayerColor,
+    updateLayerStyles,
     setLayerColor,
     setLayerSubColor,
     setLayerExpressionColor,
@@ -1007,6 +1025,9 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
         onSelectLayer: setActiveLayerId,
         onToggleLayerSelection: toggleLayerSelection,
         onGroupSelectedLayers: handleGroupSelectedLayers,
+        onMakeCelFromLayers: hasOpenDocument ? handleMakeCelFromLayers : undefined,
+        onCopyLayers: hasOpenDocument ? handleCopyLayers : undefined,
+        onPasteLayers: hasOpenDocument ? handlePasteLayers : undefined,
         onDeleteSelectedLayers: handleDeleteSelectedLayers,
         onAddLayer: handleAddLayer,
         onOpen3DLayer: hasOpenDocument ? handleOpen3DLayer : undefined,
@@ -1035,6 +1056,7 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
         onSetToneSettings: setToneSettings,
         onCreateToneLayer: canvasProps.onFillScreentone,
         onToggleLayerColor: toggleLayerColor,
+        onUpdateLayerStyles: updateLayerStyles,
         onSetLayerColor: setLayerColor,
         onSetLayerSubColor: setLayerSubColor,
         onSetLayerExpressionColor: setLayerExpressionColor,
@@ -1083,6 +1105,9 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
         setActiveLayerId,
         toggleLayerSelection,
         handleGroupSelectedLayers,
+        handleMakeCelFromLayers,
+        handleCopyLayers,
+        handlePasteLayers,
         handleDeleteSelectedLayers,
         handleAddLayer,
         handleOpen3DLayer,
@@ -1112,6 +1137,7 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
         setToneSettings,
         canvasProps.onFillScreentone,
         toggleLayerColor,
+        updateLayerStyles,
         setLayerColor,
         setLayerSubColor,
         setLayerExpressionColor,
@@ -1183,21 +1209,21 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
         <input
           ref={fileInputRef}
           type="file"
-          accept=".ink,.psd,.psb,.clip,.csp,.lip,.png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.inkb,.sut,.sutg,.mokobrushes,.abr,.sora"
+          accept={OPEN_FILE_ACCEPT}
           onChange={handleFileInputChange}
           className="hidden"
         />
         <input
           ref={pasteFileInputRef}
           type="file"
-          accept=".png,.jpg,.jpeg,.webp,.bmp,.gif,.svg,.ico,image/*"
+          accept={LAYER_FILE_ACCEPT}
           onChange={handlePasteFileInputChange}
           className="hidden"
         />
         <input
           ref={import3DFileInputRef}
           type="file"
-          accept=".glb,.gltf,.obj,.fbx"
+          accept={STAGE_FILE_ACCEPT}
           onChange={handleImport3DFileInputChange}
           className="hidden"
         />

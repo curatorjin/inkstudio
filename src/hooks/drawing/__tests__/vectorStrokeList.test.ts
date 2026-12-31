@@ -2,35 +2,52 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LayerItem, PenPathSession, VectorStroke } from '../../../types/editor';
 
 // The hooks are called as plain functions: state keeps its first value
-const state = vi.hoisted(() => ({ penSession: null as PenPathSession | null }));
+const state = vi.hoisted(() => ({
+  penSession: null as PenPathSession | null,
+  effects: false,
+}));
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>();
   const overrides = {
     useState: (init: unknown) => [init ?? state.penSession, () => {}],
     useRef: (current: unknown) => ({ current }),
     useCallback: (fn: unknown) => fn,
-    useEffect: () => {},
+    useEffect: (fn: () => void) => void (state.effects && fn()),
   };
   return { ...actual, ...overrides, default: { ...actual, ...overrides } };
 });
 
-const peers = vi.hoisted(() => ({ connected: false, sendLayerUpdate: vi.fn() }));
+const peers = vi.hoisted(() => ({
+  connected: false,
+  sendLineChange: vi.fn(),
+  sendStrokeFinish: vi.fn(),
+}));
 vi.mock('../../../services/multiplayerService', () => ({
   multiplayerService: {
     isConnected: () => peers.connected,
     getLocalRole: () => 'editor',
-    sendLayerUpdate: peers.sendLayerUpdate,
+    sendLineChange: peers.sendLineChange,
+    sendStrokeFinish: peers.sendStrokeFinish,
   },
 }));
 
+type EditParams = { before: VectorStroke[]; after: VectorStroke[] };
 const bridge = vi.hoisted(() => ({
   undo: vi.fn(),
-  rasterize: vi.fn(async () => null),
+  edit: vi.fn(async (_params: EditParams) => null),
+  redraw: vi.fn(async (_docId: string, _layerId: string, _strokes: VectorStroke[]) => null),
+  committed: [] as ((ev: unknown) => void)[],
   clear: vi.fn(async () => ({ history: { entries: [], index: 0, canUndo: true, canRedo: false } })),
 }));
 vi.mock('../../../utils/nativeEngineBridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../utils/nativeEngineBridge')>()),
-  nativeRasterizeVectorLayer: bridge.rasterize,
+  nativeEditVectorLayer: bridge.edit,
+  nativeRedrawVectorLayer: bridge.redraw,
+  nativeVectorBrushFiles: async () => [],
+  subscribeNativeStrokeCommitted: (cb: (ev: unknown) => void) => {
+    bridge.committed.push(cb);
+    return () => {};
+  },
   clearNativeLayer: bridge.clear,
   nativeUndo: bridge.undo,
   requestNativeThumbnails: async () => {},
@@ -39,7 +56,6 @@ vi.mock('../../../utils/nativeEngineBridge', async (importOriginal) => ({
 import { strokeListChange, type StrokeListChange } from '../../../utils/vectorEngine';
 import { useDrawingHistory } from '../useDrawingHistory';
 import { usePenTool } from '../usePenTool';
-import { commitVectorStrokeOrErase } from '../useVectorDrawing';
 
 const dims = { width: 200, height: 200, dpi: 300 };
 
@@ -63,9 +79,8 @@ function vectorLayer(vectorStrokes?: VectorStroke[]): LayerItem {
 
 /** The change handed to Rust in the only call. */
 function sentChange(): StrokeListChange {
-  expect(bridge.rasterize).toHaveBeenCalledTimes(1);
-  const edit = (bridge.rasterize.mock.calls[0] as unknown[])[4];
-  const { before, after } = edit as { before: VectorStroke[]; after: VectorStroke[] };
+  expect(bridge.edit).toHaveBeenCalledTimes(1);
+  const { before, after } = bridge.edit.mock.calls[0][0];
   return strokeListChange(before, after);
 }
 
@@ -112,37 +127,34 @@ describe('stroke list of vector layers', () => {
     });
   }
 
-  function commit(layer: LayerItem, isEraser: boolean, y: number) {
-    commitVectorStrokeOrErase({
-      activeLayer: layer,
-      currentLayerId: 'v',
-      allPoints: [10, 50, 100].map((x) => ({ x, y, pressure: 1 })) as never,
-      bs: { size: 4, opacity: 1 } as never,
-      isEraser,
-      isPencil: false,
-      isMonochrome: false,
-      strokeColor: '#000000',
-      dims,
-      mergedDirty: null,
-      strokeId: 'new',
-      pushHistoryStep: vi.fn(),
-    });
-  }
+  it('gets what the pen changed, and peers get it too', async () => {
+    peers.connected = true;
+    state.effects = true;
+    const [old, added] = [stroke('old', 50), stroke('new', 120)];
+    const layer = vectorLayer([old]);
+    history([layer]);
+    state.effects = false;
+    const draw = (strokeId: string, before: VectorStroke[], after: VectorStroke[]) => {
+      const lineChange = strokeListChange(before, after);
+      const ev = { docId: 'doc', layerId: 'v', strokeId, dirtyRect: {}, points: [], lineChange };
+      bridge.committed.forEach((cb) => cb(ev));
+    };
+    draw('stroke-1', [old], [old, added]);
+    expect(layer.vectorStrokes).toEqual([old, added]);
+    await vi.waitFor(() => expect(peers.sendStrokeFinish).toHaveBeenCalledTimes(1));
+    expect(peers.sendStrokeFinish.mock.calls[0]).toEqual(
+      ['stroke-1', 'v', added.knots[1], undefined, added]
+    );
 
-  it('goes to Rust with a new stroke', () => {
-    const layer = vectorLayer([stroke('old', 50)]);
-    commit(layer, false, 120);
-    expect(sentChange()).toEqual({
-      removed: [],
-      added: [{ index: 1, key: ['new', 0], stroke: layer.vectorStrokes![1] }],
-    });
-  });
-
-  it('goes to Rust after erasing', () => {
-    const layer = vectorLayer([stroke('old', 50), stroke('far', 180)]);
-    commit(layer, true, 50);
-    expect(sentChange().removed).toEqual([{ index: 0, key: ['old', 0], stroke: stroke('old', 50) }]);
-    expect(layer.vectorStrokes).toContainEqual(stroke('far', 180));
+    draw('stroke-2', [old, added], [added]);
+    expect(layer.vectorStrokes).toEqual([added]);
+    await vi.waitFor(() => expect(peers.sendLineChange).toHaveBeenCalledTimes(1));
+    expect(peers.sendLineChange).toHaveBeenCalledWith(
+      'v',
+      strokeListChange([old, added], [added]),
+      [added]
+    );
+    expect(bridge.edit).not.toHaveBeenCalled();
   });
 
   it('goes to Rust with a pen path', () => {
@@ -160,7 +172,6 @@ describe('stroke list of vector layers', () => {
       zoomRef: { current: 1 },
       isLayerEffectivelyVisible: () => true,
       updateLayerThumbnail: vi.fn(),
-      pushHistoryStep: vi.fn(),
     } as never).handleCommitPenPath();
     expect(sentChange().removed).toEqual([]);
     expect(sentChange().added.map((s) => s.stroke)).toEqual([layer.vectorStrokes![1]]);
@@ -179,7 +190,7 @@ describe('stroke list of vector layers', () => {
     history([layer]).undo();
     await vi.waitFor(() => expect(layer.vectorStrokes).toEqual([old]));
     expect(layer.name).toBe('V');
-    expect(bridge.rasterize).not.toHaveBeenCalled();
+    expect(bridge.redraw).not.toHaveBeenCalled();
   });
 
   it('keeps strokes added and removed during an undo', async () => {
@@ -192,13 +203,11 @@ describe('stroke list of vector layers', () => {
     history([layer]).undo();
     await vi.waitFor(() => expect(layer.vectorStrokes).toEqual([old, late]));
     // The late stroke was drawn together with the undone one
-    expect(bridge.rasterize).toHaveBeenCalledTimes(1);
-    const [layerId, paths, recordHistory] = bridge.rasterize.mock.calls[0] as unknown[];
-    expect([layerId, (paths as { id: string }[]).map((p) => p.id), recordHistory]).toEqual(
-      ['v', ['old', 'late'], false]
-    );
-    // Peers get the exact tiles: a list would make them wipe pixels that no stroke describes
-    expect(peers.sendLayerUpdate).not.toHaveBeenCalled();
+    expect(bridge.redraw).toHaveBeenCalledTimes(1);
+    expect(bridge.redraw).toHaveBeenCalledWith('doc', 'v', [old, late]);
+    await vi.waitFor(() => expect(peers.sendLineChange).toHaveBeenCalledTimes(1));
+    const sent = peers.sendLineChange.mock.calls[0][1] as StrokeListChange;
+    expect(sent.removed.map((s) => s.stroke)).toEqual([mine]);
   });
 
   it('keeps edits of other layers made during an undo that replaces the layers', async () => {
@@ -238,8 +247,7 @@ describe('stroke list of vector layers', () => {
     bridge.undo.mockImplementation(async () => ({ ...(await undone()), layersChanged: true }));
     history(layersRef.current, layersRef).undo();
     await vi.waitFor(() => expect(layersRef.current[0].vectorStrokes).toEqual([old, late]));
-    const paths = (bridge.rasterize.mock.calls[0] as unknown[])[1] as { id: string }[];
-    expect(paths.map((p) => p.id)).toEqual(['old', 'late']);
+    expect(bridge.redraw).toHaveBeenCalledWith('doc', 'v', [old, late]);
   });
 
   it('keeps a stroke drawn while the canvas is being cleared, and all strokes if that fails', async () => {

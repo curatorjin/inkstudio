@@ -9,6 +9,7 @@ import { JA_MANGA_AND_3D } from './mangaAnd3d';
 import { JA_SETTINGS } from './settings';
 import { JA_PROJECT } from './project';
 import { JA_MESSAGES } from './messages';
+import { JA_IMPORTS } from './imports';
 
 export const JA_DICTIONARY_DOMAINS: Readonly<Record<string, TranslationDictionary>> = {
   common: JA_COMMON,
@@ -21,6 +22,7 @@ export const JA_DICTIONARY_DOMAINS: Readonly<Record<string, TranslationDictionar
   settings: JA_SETTINGS,
   project: JA_PROJECT,
   messages: JA_MESSAGES,
+  imports: JA_IMPORTS,
 };
 
 export const JA_DICTIONARY: TranslationDictionary = Object.assign(
@@ -34,7 +36,8 @@ export const JA_DICTIONARY: TranslationDictionary = Object.assign(
   JA_MANGA_AND_3D,
   JA_SETTINGS,
   JA_PROJECT,
-  JA_MESSAGES
+  JA_MESSAGES,
+  JA_IMPORTS
 );
 
 export {
@@ -48,4 +51,5 @@ export {
   JA_SETTINGS,
   JA_PROJECT,
   JA_MESSAGES,
+  JA_IMPORTS,
 };

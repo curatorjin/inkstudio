@@ -8,15 +8,27 @@ import {
   parseClipStudioColorSet,
   parsePngColorSet,
 } from '../utils/colorSetImport';
+import { isPaletteFileName, parsePalettes } from '../utils/paletteFormats';
 import { t } from '../i18n';
 
 export const COLOR_SETS_STORAGE_KEY = 'ink_studio_color_sets_v1';
 export const COLOR_SET_EXPORT_FORMAT = 'ink-studio-color-set' as const;
 export const COLOR_SET_EXPORT_VERSION = 1 as const;
 
-export type SwatchColumnCount = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export type SwatchColumnCount = number;
 
-export const SWATCH_COLUMN_OPTIONS: readonly SwatchColumnCount[] = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+const MAX_SWATCH_COLUMNS = 20;
+
+export const SWATCH_COLUMN_OPTIONS: readonly SwatchColumnCount[] = Array.from(
+  { length: MAX_SWATCH_COLUMNS },
+  (_, i) => i + 1
+);
+
+/** Up to this many swatches per row. More than 8 wrap before one gets narrower than 10 px. */
+export function swatchGridColumns(columns: SwatchColumnCount): string {
+  if (columns <= 8) return `repeat(${columns}, minmax(0, 1fr))`;
+  return `repeat(auto-fill, minmax(max(10px, calc(100% / ${columns} - 0.01px)), 1fr))`;
+}
 
 export const MAX_COLOR_SETS = 64;
 export const MAX_SWATCHES_PER_SET = 512;
@@ -48,7 +60,7 @@ export interface ColorSetsStoreState {
 }
 
 interface PersistedColorSetsPayload {
-  version: 1;
+  version: 2;
   sets: ColorSet[];
   activeSetId: string;
   setsColumns: SwatchColumnCount;
@@ -64,7 +76,8 @@ export interface ExportedColorSetFile {
 }
 
 export type ImportColorSetResult =
-  | { ok: true; set: ColorSet }
+  /** `count` sets came from one file, `left` more didn't fit. */
+  | { ok: true; set: ColorSet; count?: number; left?: number }
   | { ok: false; error: string };
 
 let idSeq = 1;
@@ -92,8 +105,7 @@ export function clampSwatchColumns(raw: unknown, fallback: SwatchColumnCount = 6
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
   const rounded = Math.round(raw);
   if (rounded < 1) return 1;
-  if (rounded > 8) return 8;
-  return rounded as SwatchColumnCount;
+  return Math.min(rounded, MAX_SWATCH_COLUMNS);
 }
 
 function makeSwatches(
@@ -106,6 +118,28 @@ function makeSwatches(
     ...(name ? { name } : {}),
   }));
 }
+
+/** Black, white and the ink densities of common screentones. */
+const MANGA_GRAYS: ColorSet = {
+  id: 'set-manga-grays',
+  name: 'Manga Grays',
+  builtIn: true,
+  swatches: makeSwatches('gray', [
+    ['#000000', 'Black'],
+    ['#ffffff', 'White'],
+    ['#1a1a1a', 'Gray 90%'],
+    ['#333333', 'Gray 80%'],
+    ['#4d4d4d', 'Gray 70%'],
+    ['#666666', 'Gray 60%'],
+    ['#808080', 'Gray 50%'],
+    ['#999999', 'Gray 40%'],
+    ['#b3b3b3', 'Gray 30%'],
+    ['#cccccc', 'Gray 20%'],
+    ['#d9d9d9', 'Gray 15%'],
+    ['#e6e6e6', 'Gray 10%'],
+    ['#f2f2f2', 'Gray 5%'],
+  ]),
+};
 
 export function createDefaultColorSets(): ColorSet[] {
   return [
@@ -225,6 +259,7 @@ export function createDefaultColorSets(): ColorSet[] {
         ['#93c5fd', 'Ice Blue'],
       ]),
     },
+    MANGA_GRAYS,
   ];
 }
 
@@ -287,7 +322,7 @@ function sanitizeColorSets(raw: unknown): ColorSet[] {
 
 export function createInitialColorSetsState(): ColorSetsStoreState {
   const defaults = createDefaultColorSets();
-  const fallbackSetId = defaults[0]?.id ?? 'set-atelier-neutrals';
+  const fallbackSetId = 'set-atelier-neutrals';
   const fallback: ColorSetsStoreState = {
     sets: defaults,
     activeSetId: fallbackSetId,
@@ -302,7 +337,15 @@ export function createInitialColorSetsState(): ColorSetsStoreState {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback;
 
-    const sets = sanitizeColorSets(parsed.sets);
+    let sets = sanitizeColorSets(parsed.sets);
+    // Sets saved before version 2 do not know the manga grays yet
+    if (
+      Number(parsed.version) < 2 &&
+      sets.length < MAX_COLOR_SETS &&
+      !sets.some((set) => set.id === MANGA_GRAYS.id)
+    ) {
+      sets = [...sets, MANGA_GRAYS];
+    }
     const activeSetId =
       typeof parsed.activeSetId === 'string' && sets.some((s) => s.id === parsed.activeSetId)
         ? parsed.activeSetId
@@ -322,7 +365,7 @@ export function createInitialColorSetsState(): ColorSetsStoreState {
 
 export function saveColorSetsState(state: ColorSetsStoreState): void {
   const payload: PersistedColorSetsPayload = {
-    version: 1,
+    version: 2,
     sets: state.sets,
     activeSetId: state.activeSetId,
     setsColumns: state.setsColumns,
@@ -435,7 +478,7 @@ export function parseColorSetBytes(
   if (lower && !lower.endsWith('.json')) {
     return {
       ok: false,
-      error: 'Unsupported color set format. Use .json, Clip Studio .cls, or .png palette files.',
+      error: 'Unsupported color set format. Use .json, .cls, .png, .swatches, .aco, .ase, .gpl, .kpl or .act files.',
     };
   }
 
@@ -481,6 +524,22 @@ function commitImportedColorSet(name: string, swatches: ColorSwatch[]): ImportCo
   }));
   persist();
   return { ok: true, set: imported };
+}
+
+/** Files of other programs can hold several palettes: each becomes a set, and the first one opens. */
+function importPalettes(bytes: Uint8Array, filename: string): ImportColorSetResult {
+  const fallback = deriveColorSetNameFromFilename(filename, 'Imported Set');
+  const parsed = parsePalettes(bytes, filename, fallback, MAX_SWATCHES_PER_SET);
+  if (!parsed.ok) return parsed;
+  const sets: ColorSet[] = [];
+  for (const palette of parsed.palettes) {
+    const result = commitImportedColorSet(palette.name, sanitizeSwatches(palette.swatches));
+    if (result.ok) sets.push(result.set);
+    else if (sets.length === 0) return result;
+    else break;
+  }
+  colorSetsStoreActions.selectSet(sets[0].id);
+  return { ok: true, set: sets[0], count: sets.length, left: parsed.palettes.length - sets.length };
 }
 
 export const colorSetsStoreActions = {
@@ -697,6 +756,9 @@ export const colorSetsStoreActions = {
   },
 
   importSetBytes(data: Uint8Array | ArrayBuffer, filename?: string): ImportColorSetResult {
+    if (filename && isPaletteFileName(filename)) {
+      return importPalettes(data instanceof Uint8Array ? data : new Uint8Array(data), filename);
+    }
     const parsed = parseColorSetBytes(data, filename);
     if (!parsed.ok) return parsed;
     return commitImportedColorSet(parsed.name, parsed.swatches);

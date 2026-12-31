@@ -1,11 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { Play, Square } from '../icons';
-import { ToolType, CanvasColorMode } from '../types/editor';
+import { ToolType } from '../types/editor';
 import {
   hsvToRgb,
   hexToHsv,
   hsvToHex,
-  enforceColorMode,
   HSV,
   RGB,
 } from '../utils/colorUtils';
@@ -22,7 +21,6 @@ export interface ColorWheelProps {
   onPrimaryColorChange: (color: string, commit?: boolean) => void;
   onSecondaryColorChange: (color: string, commit?: boolean) => void;
   onSwapColors: () => void;
-  colorMode?: CanvasColorMode;
   currentTool?: ToolType;
   onSelectTool?: (tool: ToolType) => void;
   recentColors?: string[];
@@ -116,7 +114,6 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
   secondaryColor,
   onPrimaryColorChange,
   onSecondaryColorChange,
-  colorMode = 'color',
   containerWidth = 180,
   containerHeight,
   activeTarget: controlledActiveTarget,
@@ -230,17 +227,14 @@ export const ColorWheel: React.FC<ColorWheelProps> = ({
       };
       latestHsvRef.current = safeHsv;
       setHsv(safeHsv);
-      let hex = hsvToHex(safeHsv.h, safeHsv.s, safeHsv.v);
-      if (colorMode && colorMode !== 'color') {
-        hex = enforceColorMode(hex, colorMode);
-      }
+      const hex = hsvToHex(safeHsv.h, safeHsv.s, safeHsv.v);
       if (activeTarget === 'primary') {
         onPrimaryColorChange(hex, commitToRecent);
       } else {
         onSecondaryColorChange(hex, commitToRecent);
       }
     },
-    [activeTarget, colorMode, onPrimaryColorChange, onSecondaryColorChange]
+    [activeTarget, onPrimaryColorChange, onSecondaryColorChange]
   );
 
   // Layer 1 (Static): Size both canvases and render the conic Hue Ring ONLY when geometry/DPR changes.

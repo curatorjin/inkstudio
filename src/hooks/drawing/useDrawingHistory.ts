@@ -22,8 +22,8 @@ import {
   nativeGetHistory,
   nativeJumpHistory,
   nativePushHistoryMeta,
-  nativeRasterizeVectorLayer,
   nativeRedo,
+  nativeRedrawVectorLayer,
   nativeResetHistory,
   nativeSelectiveRedo,
   nativeSelectiveUndo,
@@ -38,7 +38,7 @@ import { recoveryService } from '../../services/recoveryService';
 import { flushLayerTreeDiffNow } from '../../utils/collabLayerTreeFlush';
 import { documentStoreActions, useUiStore } from '../../stores';
 import { applyStrokeListChange } from '../../utils/vectorEngine';
-import { toNativeVectorStrokes } from './useVectorDrawing';
+import { notifyLinesChanged, publishLineChange } from '../../utils/vectorLineSync';
 import {
   ApplyDocumentStateDeltaFn,
   ApplyLayerTreeDeltaFn,
@@ -122,6 +122,10 @@ export function syncNativeHistoryResultToPeers(
     // full-stream them a second time.
     const tileLayers = res.changedTiles ? Object.keys(res.changedTiles) : res.changedLayerIds;
     flushLayerTreeDiffNow(layersForPeers, { skipTileStreamLayerIds: tileLayers });
+  }
+  for (const { layerId, change } of res.strokeChanges ?? []) {
+    const lines = nextLayers?.find((l) => l.id === layerId)?.vectorStrokes;
+    if (lines) publishLineChange(layerId, change, lines);
   }
   if (res.changedTiles) {
     for (const [lid, coords] of Object.entries(res.changedTiles)) {
@@ -334,9 +338,9 @@ export function useDrawingHistory({
       }
       // An edit made during the step was drawn with the strokes from before it
       for (const layer of redraw) {
-        const paths = toNativeVectorStrokes(layer.vectorStrokes ?? []);
-        void nativeRasterizeVectorLayer(layer.id, paths, false, res.doc.id).catch(() => {});
+        void nativeRedrawVectorLayer(res.doc.id, layer.id, layer.vectorStrokes ?? []).catch(() => {});
       }
+      if (res.strokeChanges?.length) notifyLinesChanged();
       if (res.changedLayerIds.length > 0) {
         void requestNativeThumbnails(res.doc.id, res.changedLayerIds);
       }
@@ -409,6 +413,12 @@ export function useDrawingHistory({
     const unsubStroke = subscribeNativeStrokeCommitted((ev) => {
       const targetDocId = ev.docId || activeSessionIdRef.current;
       if (activeSessionIdRef.current && ev.docId && ev.docId !== activeSessionIdRef.current) return;
+      const layer = ev.lineChange && layersRef.current?.find((l) => l.id === ev.layerId);
+      if (layer && ev.lineChange) {
+        layer.vectorStrokes = applyStrokeListChange(layer.vectorStrokes ?? [], ev.lineChange);
+        notifyLinesChanged();
+        publishLineChange(ev.layerId, ev.lineChange, layer.vectorStrokes, ev.strokeId);
+      }
       if (ev.history) {
         applyNativeHistorySnapshot(ev.history);
       }
@@ -421,7 +431,7 @@ export function useDrawingHistory({
       unsubHistory();
       unsubStroke();
     };
-  }, [applyNativeHistorySnapshot]);
+  }, [applyNativeHistorySnapshot, layersRef]);
 
   const pushHistoryStep = useCallback<PushHistoryStepFn>(
     (

@@ -97,6 +97,7 @@ import {
 } from '../services/animationAudio';
 import { MAX_CEL_TRACKS, getCelTrackRows, selectCelTrack } from '../utils/animationTracks';
 import { CelTrackHeader, CelTrackRow } from './AnimationCelTracks';
+import { useTimelineHeight } from '../hooks/useTimelineHeight';
 import { useTimelineZoom } from '../hooks/useTimelineZoom';
 import { useTimelinePlayback } from '../hooks/useTimelinePlayback';
 import type { CanvasNavigationHandle } from '../hooks/useCanvasNavigation';
@@ -147,18 +148,26 @@ interface CelRenameState {
 }
 
 const CEL_MENU_WIDTH = 224;
-/** Ruler and cel track, px */
-const CEL_AREA_HEIGHT = 62;
+/** Frame numbers over the cels, px */
+const FRAME_RULER_HEIGHT = 20;
 /** Horizontal scrollbar under the last visible row, px */
 const SCROLLBAR_HEIGHT = 10;
-/** Rows of the camera, layers and sounds; more of them scroll */
-const MAX_VISIBLE_ROWS = 6;
 const MOTION_BLUR_LABELS: Array<[MotionBlurStrength, string]> = [
   ['off', 'Off'],
   ['light', 'Light'],
   ['normal', 'Normal'],
   ['strong', 'Strong'],
 ];
+/** What each export format is good for, for people who don't know them */
+const EXPORT_HINTS: Record<AnimationExportFormat, string> = {
+  mp4: 'Best for sharing: YouTube, social media, chats, and phones. Has sound.',
+  gif: 'Short loops for chats and websites. No sound, fewer colors.',
+  apng: 'Like a GIF, but with all colors and smooth transparency. No sound.',
+  webm: 'Small video for websites. Has sound.',
+  mov: 'For Premiere and other video editors. Large files.',
+  'png-zip': 'Every frame as a picture, for other animation programs.',
+};
+
 const NO_AUDIO: readonly AnimationAudioClip[] = [];
 const NO_LAYERS: ReadonlySet<string> = new Set();
 
@@ -204,6 +213,8 @@ export interface AnimationTimelineProps {
   onCollectCels?: () => void;
   /** Adds a row of cels above the others */
   onAddCelTrack?: () => void;
+  /** Makes one cel of the layers that are selected in the Layers panel */
+  onMakeCelFromLayers?: () => void;
   onDeleteCel: (frameIndex: number) => void;
   onSelectCelLayer?: (layerId: string) => void;
   onRenameCel?: (layerId: string, name: string) => void;
@@ -223,6 +234,7 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
   onSymbolAction,
   onCollectCels,
   onAddCelTrack,
+  onMakeCelFromLayers,
   onDeleteCel,
   onSelectCelLayer,
   onRenameCel,
@@ -375,10 +387,14 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
   const rowsBelow = hasCelRows ? celRows.slice(selectedRowIndex + 1) : [];
   /** Height that the rows of cels add to the one of the selected row */
   const celRowsHeight = (rowsAbove.length + rowsBelow.length) * AUDIO_ROW_HEIGHT;
-  const celAreaHeight = CEL_AREA_HEIGHT + celRowsHeight;
 
   const rowCount = (hasCamera ? 1 : 0) + layerTracks.length + audioClips.length;
-  const visibleRows = Math.min(rowCount, MAX_VISIBLE_ROWS);
+  const { visibleRows, celTrackHeight, resizeHandleProps } = useTimelineHeight(
+    timelineRootRef,
+    rowCount,
+    FRAME_RULER_HEIGHT + celRowsHeight
+  );
+  const celAreaHeight = FRAME_RULER_HEIGHT + celTrackHeight + celRowsHeight;
 
   const displayTimeline = dragPreview ? dragPreview.previewTimeline : timeline;
   const zoom = useTimelineZoom({
@@ -1661,7 +1677,20 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
       ) ?? null
     : null;
 
-  const popupBottom = 78 + celRowsHeight + visibleRows * AUDIO_ROW_HEIGHT;
+  /** Over the cel track. The bar below it can take several lines */
+  const getPopupBottom = (): number => {
+    const root = timelineRootRef.current?.getBoundingClientRect();
+    const track = scrubberRef.current?.getBoundingClientRect();
+    return root && track && root.height > 0
+      ? Math.round(root.bottom - track.top - FRAME_RULER_HEIGHT)
+      : 36 + celTrackHeight + celRowsHeight + visibleRows * AUDIO_ROW_HEIGHT;
+  };
+  /** Popups of the header open to the side where they fit: in a narrow window its buttons take several lines */
+  const getPopupSide = (anchor: HTMLElement | null, width: number): string => {
+    const root = timelineRootRef.current?.getBoundingClientRect();
+    const right = anchor?.getBoundingClientRect().right ?? 0;
+    return root && root.width > 0 && right - root.left < width ? 'left-0' : 'right-0';
+  };
   const frameWidth = zoom.frameWidth;
   const trackView = {
     currentFrame: displayTimeline.currentFrame,
@@ -1786,13 +1815,20 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
         />
       )}
 
+      <div
+        {...resizeHandleProps}
+        data-testid="animation-timeline-resize"
+        title={t('Drag to change the height of the timeline. Double-click to reset it')}
+        className="absolute inset-x-0 -top-1 h-2 z-10 cursor-ns-resize touch-none hover:bg-ui-accent/40"
+      />
+
       {/* 1. Header & Transport Controls Dock */}
       <div
         data-timeline-bar
-        className="flex items-center justify-between px-3 py-1.5 border-b border-ui-subtle bg-ui-header"
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-1.5 border-b border-ui-subtle bg-ui-header"
       >
         {/* Playback Transport */}
-        <div className="flex items-center space-x-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
           <button
             type="button"
             onClick={() => seekToFrame(0)}
@@ -1873,7 +1909,7 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
         </div>
 
         {/* Cel & Onion Skin Tools */}
-        <div className="flex items-center space-x-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
           {/* Add Cel at Playhead + Split/Duplicate Cel Actions Split Button */}
           <div ref={celActionsWrapRef} className="relative flex items-center">
             <button
@@ -1921,9 +1957,24 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
                 data-testid="animation-cel-actions-menu"
                 data-native-occluder="true"
                 role="menu"
-                className="absolute bottom-full mb-2 right-0 w-56 bg-ui-elevated border border-ui-default rounded-ui-md py-1 shadow-ui-popover z-50 flex flex-col"
+                className={`absolute bottom-full mb-2 whitespace-normal ${getPopupSide(celActionsWrapRef.current, CEL_MENU_WIDTH)} w-56 bg-ui-elevated border border-ui-default rounded-ui-md py-1 shadow-ui-popover z-50 flex flex-col`}
               >
                 {renderCelActionsMenuItems()}
+                {onMakeCelFromLayers && (
+                  <button
+                    type="button"
+                    data-testid="animation-make-cel"
+                    title={t('Puts the layers selected in the Layers panel into one cel on this frame')}
+                    onClick={() => {
+                      setCelActionsMenu(null);
+                      setSelectedCelStarts([]);
+                      onMakeCelFromLayers();
+                    }}
+                    className="px-3 py-1.5 text-left text-[11px] font-medium text-ui-primary hover:bg-ui-control-hover cursor-pointer"
+                  >
+                    {t('Make Cel from Selected Layers')}
+                  </button>
+                )}
                 <div className="my-0.5 border-t border-ui-subtle" />
                 <label className="px-3 py-1.5 flex items-center gap-2 text-[11px] font-medium text-ui-primary hover:bg-ui-control-hover cursor-pointer">
                   <input
@@ -2118,7 +2169,7 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
               <div
                 data-testid="animation-onion-skin-popover"
                 data-native-occluder="true"
-                className="absolute bottom-full mb-2 right-0 bg-ui-elevated border border-ui-default rounded-ui-md p-3 shadow-ui-popover z-50 flex flex-col space-y-2.5 w-64"
+                className={`absolute bottom-full mb-2 whitespace-normal ${getPopupSide(onionSettingsRef.current, 256)} bg-ui-elevated border border-ui-default rounded-ui-md p-3 shadow-ui-popover z-50 flex flex-col space-y-2.5 w-64`}
               >
                 <div className="flex items-center justify-between">
                   <span className="font-medium text-ui-primary text-xs">{t('Onion Skin')}</span>
@@ -2318,7 +2369,8 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
                     {renderCelRowHeaders(rowsAbove)}
                     <div
                       data-testid="animation-cel-row-selected"
-                      className="h-[42px] shrink-0 px-2 flex items-center text-[10px] bg-ui-accent-subtle text-ui-accent"
+                      style={{ height: celTrackHeight }}
+                      className="shrink-0 px-2 flex items-center text-[10px] bg-ui-accent-subtle text-ui-accent"
                     >
                       <span className="truncate">
                         {layerNameById.get(selectedRowId) ?? t('Cels')}
@@ -2412,16 +2464,16 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
                 <div
                   data-testid="animation-cel-track"
                   onPointerDown={handleTrackPointerDown}
-                  style={
-                    frameWidth >= 6
-                      ? columnLines(
-                          displayTimeline.totalFrames,
-                          'var(--ui-border-subtle)',
-                          frameWidth >= 16 ? 'var(--ui-text-disabled)' : undefined
-                        )
-                      : undefined
-                  }
-                  className={`relative h-[42px] shrink-0 ${
+                  style={{
+                    ...(frameWidth >= 6 &&
+                      columnLines(
+                        displayTimeline.totalFrames,
+                        'var(--ui-border-subtle)',
+                        frameWidth >= 16 ? 'var(--ui-text-disabled)' : undefined
+                      )),
+                    height: celTrackHeight,
+                  }}
+                  className={`relative shrink-0 ${
                     isDragSelectMode ? 'cursor-crosshair' : 'cursor-pointer'
                   }`}
                 >
@@ -2666,7 +2718,7 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
             data-testid="animation-cel-actions-menu"
             data-native-occluder="true"
             role="menu"
-            style={{ left: `${celActionsMenu.left ?? 12}px`, bottom: popupBottom }}
+            style={{ left: `${celActionsMenu.left ?? 12}px`, bottom: getPopupBottom() }}
             className="absolute w-56 bg-ui-elevated border border-ui-default rounded-ui-md py-1 shadow-ui-popover z-50 flex flex-col"
           >
             {renderCelActionsMenuItems()}
@@ -2676,7 +2728,7 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
         {celRename && (
           <div
             data-native-occluder="true"
-            style={{ left: `${celRename.left}px`, bottom: popupBottom }}
+            style={{ left: `${celRename.left}px`, bottom: getPopupBottom() }}
             className="absolute w-56 bg-ui-elevated border border-ui-default rounded-ui-md p-1.5 shadow-ui-popover z-50"
           >
             <input
@@ -3116,6 +3168,9 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
                   </button>
                 ))}
               </div>
+              <div data-testid="animation-export-hint" className="text-[11px] text-ui-secondary">
+                {t(EXPORT_HINTS[exportFormat])}
+              </div>
             </div>
 
             <div className="text-[11px] text-ui-secondary space-y-1 bg-ui-input p-2.5 rounded-ui-sm border border-ui-subtle font-ui-mono tabular-nums">
@@ -3127,10 +3182,12 @@ export const AnimationTimeline: React.FC<AnimationTimelineProps> = ({
               </div>
               <div>{t('Frame Rate: {fps} FPS', { fps: timeline.fps })}</div>
               <div>{t('Total Frames: {count}', { count: timeline.totalFrames })}</div>
+              <div>
+                {t('Length: {seconds} s', {
+                  seconds: (timeline.totalFrames / Math.max(1, timeline.fps)).toFixed(1),
+                })}
+              </div>
               {exportFormat === 'mp4' && <div>{t('MP4 has no transparency: empty areas turn white')}</div>}
-              {exportFormat === 'mov' && (
-                <div>{t('For Premiere and other video editors. Large files.')}</div>
-              )}
             </div>
 
             {canHidePaper && (

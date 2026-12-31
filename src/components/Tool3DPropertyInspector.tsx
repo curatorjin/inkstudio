@@ -218,7 +218,7 @@ export const Tool3DPropertyInspector: React.FC = () => {
         <button
           type="button"
           onClick={() => scene3DBridge.triggerFilePicker?.()}
-          title={t('Click to browse or drag & drop .glb, .gltf, .obj, or .fbx onto canvas')}
+          title={t('Click to browse, or drop a model (.glb, .gltf, .obj, .fbx) or a pose (.bvh, .jsmp) on the canvas')}
           className="w-full flex items-center justify-center gap-1.5 py-1 rounded-ui-sm bg-ui-input hover:bg-ui-control-hover border border-ui-subtle text-[10px] text-ui-secondary hover:text-ui-primary transition-colors cursor-pointer"
         >
           <Upload className="w-3 h-3 text-ui-accent" />

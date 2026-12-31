@@ -493,40 +493,114 @@ describe('Pass 5: Workspace Archetypes, Left-Handed Mirror & Custom Workspaces',
           before.leftDocks.length + before.rightDocks.length + 1
         );
         workspaceStoreActions.resizeColumn(col.id, 20);
-        expect(findColumn(col.id)?.width).toBe(96);
+        expect(findColumn(col.id)?.width).toBe(72);
       }
     }
     workspaceStoreActions.setLeftHandedMode(false);
   });
 
-  it('lets the Brush Size panel be as narrow as one column of sizes, but not the panels stacked with it', () => {
+  it('lets every column be 72 px wide, whatever panels and hidden tabs it holds', () => {
+    for (const presetId of BUILT_IN_WORKSPACE_PRESET_IDS) {
+      workspaceStoreActions.applyPreset(presetId);
+      const { leftDocks, rightDocks } = useWorkspaceStore.getState().layout;
+      for (const col of [...leftDocks, ...rightDocks]) {
+        const isToolsOnly = col.groups.flatMap((g) => g.panelIds).join() === 'tools';
+        workspaceStoreActions.resizeColumn(col.id, 20);
+        expect(findColumn(col.id)?.width).toBe(isToolsOnly ? 44 : 72);
+      }
+      // The narrow widths survive storing and loading the layout
+      const { layout } = useWorkspaceStore.getState();
+      const stored = sanitizeLayout(JSON.parse(JSON.stringify(layout)))!;
+      const widths = (l: typeof layout) => [...l.leftDocks, ...l.rightDocks].map((c) => c.width);
+      expect(widths(stored)).toEqual(widths(layout));
+    }
+  });
+
+  it('keeps a narrow column narrow when a panel joins it, but widens a rail of tools', () => {
+    const colOf = (id: keyof typeof DOCK_PANEL_META) =>
+      findPanelLocation(useWorkspaceStore.getState().layout, id)!;
+    for (const asTab of [true, false]) {
+      workspaceStoreActions.applyPreset('clip-studio');
+      workspaceStoreActions.movePanel('pages', { side: 'left' });
+      const own = colOf('pages');
+      workspaceStoreActions.resizeColumn(own.colId!, 72);
+      workspaceStoreActions.movePanel('layers', {
+        side: 'left',
+        targetColId: own.colId,
+        targetGroupId: asTab ? own.groupId : undefined,
+      });
+      expect(colOf('layers').colId).toBe(own.colId);
+      expect(findColumn(own.colId!)?.width).toBe(72);
+
+      const tools = colOf('tools');
+      workspaceStoreActions.movePanel('layers', {
+        side: 'left',
+        targetColId: tools.colId,
+        targetGroupId: asTab ? tools.groupId : undefined,
+      });
+      expect(findColumn(tools.colId!)?.width).toBe(DOCK_PANEL_META.layers.defaultWidth);
+    }
+  });
+
+  it('keeps the width of a column when its panel moves around the tools in it', () => {
+    for (const width of [72, 200]) {
+      for (const asTab of [true, false]) {
+        workspaceStoreActions.applyPreset('clip-studio');
+        const at = (id: 'tools' | 'pages') =>
+          findPanelLocation(useWorkspaceStore.getState().layout, id)!;
+        const { colId } = at('tools');
+        workspaceStoreActions.movePanel('pages', { side: 'left', targetColId: colId });
+        workspaceStoreActions.resizeColumn(colId!, width);
+        workspaceStoreActions.movePanel('pages', {
+          side: 'left',
+          targetColId: colId,
+          ...(asTab ? { targetGroupId: at('tools').groupId } : { insertGroupIndex: 0 }),
+        });
+        expect(at('pages').colId).toBe(colId);
+        expect(findColumn(colId!)?.width).toBe(width);
+      }
+    }
+  });
+
+  it('lets a column of brush sizes be 44 px wide, but not with another panel in it', () => {
     workspaceStoreActions.applyPreset('clip-studio');
     workspaceStoreActions.movePanel('brush-size', { side: 'left' });
-    const own = findPanelLocation(useWorkspaceStore.getState().layout, 'brush-size')!;
-    workspaceStoreActions.resizeColumn(own.colId!, 20);
-    expect(findColumn(own.colId!)?.width).toBe(72);
-    // The narrow width survives storing and loading the layout
-    const stored = sanitizeLayout(JSON.parse(JSON.stringify(useWorkspaceStore.getState().layout)))!;
-    expect([...stored.leftDocks, ...stored.rightDocks].find((c) => c.id === own.colId)?.width).toBe(72);
-    expect(getFloatingSizeBounds(['brush-size']).minWidth).toBe(72);
+    const { colId } = findPanelLocation(useWorkspaceStore.getState().layout, 'brush-size')!;
+    workspaceStoreActions.resizeColumn(colId!, 10);
+    expect(findColumn(colId!)?.width).toBe(44);
+    workspaceStoreActions.movePanel('info', { side: 'left', targetColId: colId });
+    expect(findColumn(colId!)?.width).toBe(72);
+  });
 
-    workspaceStoreActions.movePanel('tool-property', { side: 'left', targetColId: own.colId });
-    workspaceStoreActions.resizeColumn(own.colId!, 20);
-    expect(findColumn(own.colId!)?.width).toBe(DOCK_PANEL_META['tool-property'].minWidth);
-    expect(getFloatingSizeBounds(['brush-size', 'tool-property']).minWidth).toBe(176);
-
-    // Stacked with the tools, the column is at once as wide as it has to be
-    for (const [first, second] of [['tools', 'brush-size'], ['brush-size', 'tools']] as const) {
-      workspaceStoreActions.applyPreset('clip-studio');
-      workspaceStoreActions.movePanel(first, { side: 'left' });
-      const { colId } = findPanelLocation(useWorkspaceStore.getState().layout, first)!;
-      workspaceStoreActions.resizeColumn(colId!, 80);
-      workspaceStoreActions.movePanel(second, { side: 'left', targetColId: colId });
-      const width = findColumn(colId!)!.width;
-      workspaceStoreActions.resizeColumn(colId!, width);
-      expect(width).toBeGreaterThan(100);
-      expect(findColumn(colId!)!.width).toBe(width);
+  it('gives every panel of a side-by-side row its 72 px', () => {
+    workspaceStoreActions.applyPreset('clip-studio');
+    const layers = findPanelLocation(useWorkspaceStore.getState().layout, 'layers')!;
+    for (const panelId of ['history', 'info'] as const) {
+      workspaceStoreActions.movePanel(panelId, {
+        side: 'right',
+        targetColId: layers.colId,
+        targetGroupId: layers.groupId,
+        splitHorizontal: 'right',
+      });
     }
+    workspaceStoreActions.resizeColumn(layers.colId!, 20);
+    expect(findColumn(layers.colId!)?.width).toBe(216);
+  });
+
+  it('lets every floating window be 72 px wide, and widens a window of tools when a panel joins', () => {
+    for (const panelId of ALL_DOCK_PANEL_IDS) {
+      if (panelId === 'tools') continue;
+      expect(getFloatingSizeBounds([panelId]).minWidth).toBe(72);
+      expect(getFloatingSizeBounds(['tools', panelId]).minWidth).toBe(72);
+    }
+    workspaceStoreActions.applyPreset('clip-studio');
+    workspaceStoreActions.detachPanel('tools', { x: 300, y: 100 });
+    const { id } = useWorkspaceStore.getState().layout.floatingPanels!.find((f) =>
+      f.panelIds.includes('tools')
+    )!;
+    workspaceStoreActions.mergePanelIntoFloating('layers', id);
+    const joined = useWorkspaceStore.getState().layout.floatingPanels!.find((f) => f.id === id)!;
+    expect(joined.width).toBe(DOCK_PANEL_META.layers.defaultFloatWidth);
   });
 
   it('keeps the Pages panel where the user moved it', () => {

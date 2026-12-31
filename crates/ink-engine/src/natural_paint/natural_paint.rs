@@ -17,6 +17,7 @@
 use crate::gpu_texture::EngineTextures;
 use crate::brush::shaders::{
     ANALYTICAL_ELLIPSE_SDF_WGSL, DUAL_BRUSH_COMBINE_WGSL, OKLAB_WET_EDGE_WGSL, PAPER_GRAIN_WGSL,
+    PHOTOSHOP_TEXTURE_WGSL,
     COLOR_STREAKS_WGSL, TIP_SAMPLE_WGSL,
 };
 use crate::brush::{
@@ -1630,6 +1631,7 @@ fn build_color_mix_pickup_wgsl() -> String {
         r#"
 {PIGMENT_WGSL}
 
+{PHOTOSHOP_TEXTURE_WGSL}
 {PAPER_GRAIN_WGSL}
 
 struct SpatialTipCell {{
@@ -1886,6 +1888,7 @@ fn build_color_mix_stamp_wgsl() -> String {
         r#"
 {PIGMENT_WGSL}
 
+{PHOTOSHOP_TEXTURE_WGSL}
 {PAPER_GRAIN_WGSL}
 
 {ANALYTICAL_ELLIPSE_SDF_WGSL}
@@ -4982,9 +4985,9 @@ impl GpuNaturalPaintEngine {
                         config.raster_anti_alias() as u32,
                     ],
                     flags1: [
-                        config.paper_texture_mode.as_u32(),
+                        config.paper_mode_code(),
                         config.grain_mapping_mode.as_u32(),
-                        u32::from(config.paper_texture_invert),
+                        config.paper_flag_bits(),
                         u32::from(config.emphasize_density),
                     ],
                     flags2: [

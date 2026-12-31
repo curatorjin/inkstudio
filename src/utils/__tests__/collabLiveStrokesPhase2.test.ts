@@ -116,7 +116,6 @@ function makeSession(opts: { tool?: ToolType; layers?: LayerItem[] } = {}) {
     viewportRef: ref({
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200, right: 200, bottom: 200 }),
     }),
-    interactionRef: ref({ setPointerCapture: vi.fn(), hasPointerCapture: () => false }),
     isDrawingRef: ref(false),
     lastStrokeEndRef: ref(null),
     panRef: ref({ x: 100, y: 100 }),
@@ -244,54 +243,24 @@ describe('author: live native strokes', () => {
     expect(onStart).toHaveBeenCalledTimes(1);
   });
 
-  it('starts no stroke on a vector layer that has only pixels, which a stroke would replace', () => {
-    const layers = [{ id: 'layer-v', type: 'vector' } as unknown as LayerItem];
-    const { api, onStart } = makeSession({ layers });
-    const preventDefault = vi.fn();
-    api.handlePointerDown({ button: 0, pointerId: 3, clientX: 10, clientY: 50, preventDefault } as any);
-    expect(onStart).not.toHaveBeenCalled();
-    expect(preventDefault).not.toHaveBeenCalled();
-  });
+  it('sends no tiles for lines of a vector layer, and drops the draft of an eraser', () => {
+    const { onFinish, params } = makeSession();
+    const line = { index: 0, key: ['line', 0], stroke: { id: 'line', knots: [nPt(1, 1), nPt(9, 5)] } };
+    const draw = (strokeId: string, lineChange: unknown) => {
+      emit(listeners.liveStart, { docId: 'doc-1', layerId: 'v', strokeId, firstPoint: nPt(5, 5) });
+      const ev = { layerId: 'v', points: [], touchedCoords: undefined, collabCaptureId: undefined };
+      emit(listeners.committed, committedEv(strokeId, { ...ev, lineChange }));
+    };
+    draw('stroke-pen', { removed: [], added: [line] });
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(params.lastStrokeEndRef.current).toMatchObject({ x: 9, y: 5, layerId: 'v' });
 
-  it('vector layers: START on pointer-down, ~30 ms CHUNKs, cancel on abort', () => {
-    const layers = [{ id: 'layer-v', type: 'vector', vectorStrokes: [] } as unknown as LayerItem];
-    const { api, onStart, onChunk, onFinish } = makeSession({ layers });
-    let now = 1000;
-    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
-    const ev = (x: number, extra: Record<string, unknown> = {}) =>
-      ({
-        button: 0,
-        pointerId: 3,
-        pointerType: 'pen',
-        pressure: 0.5,
-        clientX: x,
-        clientY: 50,
-        tiltX: 0,
-        tiltY: 0,
-        twist: 0,
-        timeStamp: now,
-        preventDefault: () => {},
-        ...extra,
-      }) as any;
-    api.handlePointerDown(ev(10));
-    expect(onStart).toHaveBeenCalledTimes(1);
-    expect(onStart.mock.calls[0][1]).toBe('layer-v');
-    const vecId = onStart.mock.calls[0][0];
-
-    now += 10;
-    api.handlePointerMove(ev(20));
-    expect(onChunk).not.toHaveBeenCalled();
-    now += 25;
-    api.handlePointerMove(ev(30));
-    expect(onChunk).toHaveBeenCalledTimes(1);
-    expect(onChunk.mock.calls[0][0]).toBe(vecId);
-    expect(onChunk.mock.calls[0][1]).toHaveLength(2);
-
-    api.abortActiveStroke();
+    draw('stroke-eraser', { removed: [line], added: [] });
     expect(onFinish).toHaveBeenCalledTimes(1);
-    expect(onFinish.mock.calls[0][0]).toBe(vecId);
+    expect(onFinish.mock.calls[0][0]).toBe('stroke-eraser');
     expect(onFinish.mock.calls[0][5]).toEqual({ expectedTileCount: 0, cancelled: true });
-    spy.mockRestore();
+    expect(mockMp.streamNativeLayerTiles).not.toHaveBeenCalled();
+    expect(mockMp.streamNativeDirtyRectTiles).not.toHaveBeenCalled();
   });
 });
 

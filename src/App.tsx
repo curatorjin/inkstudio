@@ -1,4 +1,6 @@
 import { whenStageReady } from './utils/stage3D';
+import { importPoseFile } from './utils/importPose';
+import { isPoseFileName } from './utils/openableFiles';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimationTimeline,
@@ -8,9 +10,14 @@ import {
   FilterType,
   LayerColorLabel,
   LayerItem,
+  LayerStyles,
   LayerTreeDelta,
   isFolderLikeLayer,
+  isPixelOnlyVectorLayer,
+  resolveLiquifyTarget,
 } from './types/editor';
+import { LayerRuler } from './types/perspective';
+import { copiedRulers } from './utils/layerRulers';
 import {
   AnimationCelInsertMode,
   MAX_ANIMATION_FRAMES,
@@ -27,12 +34,14 @@ import {
   setFrameCel,
 } from './utils/animationEngine';
 import { addCelLayer, createCelFolder, planCelFolder } from './utils/celFolder';
+import { createCelFromLayers, duplicateFolderCel, getLayerToDrawOnCel } from './utils/folderCels';
 import { addCelTrack, getAllCelIds, getCelTracksSignature } from './utils/animationTracks';
 import {
   addSymbolDrawing,
   createSymbol,
   duplicateSymbolDrawing,
   getNewDrawingName,
+  getPath,
   isInSymbol,
   type SymbolAction,
   type SymbolChange,
@@ -69,6 +78,7 @@ import {
   useMoveTool,
   useGradientTool,
   usePenTool,
+  useLineEditTool,
   useRetouchTool,
   useSelectionTools,
   useShapeAndFillTools,
@@ -79,6 +89,7 @@ import {
   getEffectiveLockReason,
   getLockToastMessage,
   isLayerEffectivelyLocked,
+  computeBatchDeleteLayers,
   isBackgroundLayerId,
   resolveUnlockedAncestorEscape,
   useLayerManager,
@@ -103,6 +114,7 @@ import {
   selectHasOpenDocument,
   uiStoreActions,
   use3DStore,
+  uses3DHistory,
   useDocumentStore,
   useToolStore,
   useUiStore,
@@ -440,6 +452,44 @@ export function App() {
     if (change) applyAnimationLayerChange(change, t('Add Animation Track'));
   }, [activeAnimationTimeline, applyAnimationLayerChange, layerMgr]);
 
+  /** Makes one cel of the selected layers on the current frame */
+  const handleMakeCelFromLayers = useCallback(() => {
+    const layers = layerMgr.layersRef.current;
+    const { activeLayerId, selectedLayerIds } = layerMgr;
+    const timeline =
+      activeAnimationTimeline ??
+      restoreParkedAnimationTimeline(
+        activeDocumentId,
+        // Nobody has chosen the cel that a new timeline starts with
+        { ...createDefaultAnimationTimeline(layers), cels: {} },
+        layers
+      );
+    const change = createCelFromLayers(
+      layers,
+      timeline,
+      selectedLayerIds.length > 0 ? selectedLayerIds : [activeLayerId],
+      activeLayerId,
+      t('Cel Frame {n}', { n: timeline.currentFrame + 1 })
+    );
+    if (!change) {
+      showToast(t("These layers can't become a cel. Choose unlocked layers outside of tracks and symbols"));
+      return;
+    }
+    applyAnimationLayerChange(change, t('Make Cel from Layers'));
+    showToast(t('Cel added for frame {n}', { n: change.timeline.currentFrame + 1 }));
+  }, [activeAnimationTimeline, activeDocumentId, applyAnimationLayerChange, layerMgr, showToast]);
+
+  const handleSelectCelLayer = useCallback(
+    (id: string) => {
+      // The timeline also selects the folders of tracks and symbols, those stay selected
+      const isCel = activeAnimationTimeline && getAllCelIds(activeAnimationTimeline).has(id);
+      layerMgr.setActiveLayerId(
+        isCel ? getLayerToDrawOnCel(layerMgr.layersRef.current, id, layerMgr.activeLayerId) : id
+      );
+    },
+    [activeAnimationTimeline, layerMgr]
+  );
+
   const handleAddAnimationCel = useCallback(
     (frameIndex: number, options?: { silent?: boolean }) => {
       const beforeLayers = layerMgr.layersRef.current;
@@ -547,7 +597,13 @@ export function App() {
       const sourceLayer = sourceIdx >= 0 ? beforeLayers[sourceIdx] : undefined;
       if (isDuplicate && !sourceLayer) return;
 
-      const newLayerId = `layer-cel-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      const folderCopy =
+        isDuplicate && sourceLayer && isFolderLikeLayer(sourceLayer)
+          ? duplicateFolderCel(beforeLayers, sourceLayer.id, (name) => t('{name} Copy', { name }))
+          : null;
+      const newLayerId =
+        folderCopy?.celId ??
+        `layer-cel-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
       const result = applyCelInsertAction(beforeTl, targetFrame, mode, newLayerId, validLayerIds);
       if (!result) {
         if (mode === 'add-after' || mode === 'duplicate-after') {
@@ -573,13 +629,29 @@ export function App() {
           : t('Cel added for frame {n}', { n: insertedFrameNum });
       let nextLayers: LayerItem[];
 
+      if (folderCopy) {
+        applyAnimationLayerChange(
+          {
+            layers: folderCopy.layers,
+            timeline: result.timeline,
+            activeLayerId: getLayerToDrawOnCel(folderCopy.layers, newLayerId, beforeActiveLayerId),
+            duplicates: folderCopy.duplicates,
+          },
+          historyLabel
+        );
+        showToast(toastMsg);
+        return;
+      }
+
       if (isDuplicate && sourceLayer) {
         // The engine puts a copy from inside a locked group above that group
         const escape = resolveUnlockedAncestorEscape(beforeLayers, sourceLayer.id);
+        const parentId = escape ? escape.parentId : sourceLayer.parentId;
         const clonedLayer: LayerItem = {
           ...sourceLayer,
           id: newLayerId,
-          parentId: escape ? escape.parentId : sourceLayer.parentId,
+          parentId,
+          rulers: copiedRulers(beforeLayers, sourceLayer, sourceLayer.id, parentId),
           name: t('{name} Copy', { name: sourceLayer.name }),
           vectorStrokes: sourceLayer.vectorStrokes
             ? JSON.parse(JSON.stringify(sourceLayer.vectorStrokes))
@@ -743,6 +815,27 @@ export function App() {
         return;
       }
 
+      // A folder goes with everything in it
+      if (shouldRemoveLayer && removedCelId && removedLayer && isFolderLikeLayer(removedLayer)) {
+        const removed = computeBatchDeleteLayers(beforeLayers, [removedCelId], beforeActiveLayerId);
+        if (removed.deletedIds.length === 0 || removed.nextLayers.length === 0) {
+          showToast(t('Layer is locked'));
+          return;
+        }
+        applyAnimationLayerChange(
+          {
+            layers: removed.nextLayers,
+            timeline: nextTl,
+            activeLayerId: removed.deletedIds.includes(beforeActiveLayerId)
+              ? removed.nextActiveId
+              : beforeActiveLayerId,
+          },
+          t('Remove Cel Frame {n}', { n: frameIndex + 1 })
+        );
+        showToast(t('Cel removed from frame {n}', { n: frameIndex + 1 }));
+        return;
+      }
+
       let nextLayers = beforeLayers;
       let nextActiveLayerId = beforeActiveLayerId;
       let layerTreeDelta: LayerTreeDelta | undefined;
@@ -790,7 +883,14 @@ export function App() {
       );
       showToast(t('Cel removed from frame {n}', { n: frameIndex + 1 }));
     },
-    [activeAnimationTimeline, activeDocumentId, applyAnimationTimelineState, layerMgr, showToast]
+    [
+      activeAnimationTimeline,
+      activeDocumentId,
+      applyAnimationLayerChange,
+      applyAnimationTimelineState,
+      layerMgr,
+      showToast,
+    ]
   );
 
   // Sync cel auto-created natively in Rust when drawing starts on an empty animation frame.
@@ -851,7 +951,6 @@ export function App() {
     perspectiveRuler,
     straightRuler,
     animationTimeline: activeAnimationTimeline,
-    pushHistoryStepRef,
     selectiveUndoRef,
     resetZoomAndCenter: nav.resetZoomAndCenter,
     navigation: nav.navigation,
@@ -1137,7 +1236,7 @@ export function App() {
     }
     if (
       useUiStore.getState().is3DLayerOpen &&
-      useToolStore.getState().tool === '3d' &&
+      uses3DHistory(useToolStore.getState().tool) &&
       scene3DBridge.canUndo?.()
     ) {
       if (scene3DBridge.undo?.()) {
@@ -1175,7 +1274,7 @@ export function App() {
     }
     if (
       useUiStore.getState().is3DLayerOpen &&
-      useToolStore.getState().tool === '3d' &&
+      uses3DHistory(useToolStore.getState().tool) &&
       scene3DBridge.canRedo?.()
     ) {
       if (scene3DBridge.redo?.()) {
@@ -1320,9 +1419,30 @@ export function App() {
     isLayerEffectivelyVisible: layerMgr.isLayerEffectivelyVisible,
     getCanvasCoords,
     updateLayerThumbnail: layerMgr.updateLayerThumbnail,
-    pushHistoryStep: drawing.pushHistoryStep,
     showToast,
   });
+
+  const lineTools = useLineEditTool({
+    docId: activeDocumentId,
+    layers: layerMgr.layers,
+    activeLayer: layerMgr.activeLayer,
+    activeLayerId: layerMgr.activeLayerId,
+    zoomRef: nav.navigation.zoomRef,
+    flushPendingHistoryTasks: drawing.flushPendingHistoryTasks,
+    isLayerEffectivelyVisible: layerMgr.isLayerEffectivelyVisible,
+    getCanvasCoords,
+    updateLayerThumbnail: layerMgr.updateLayerThumbnail,
+    showToast,
+  });
+
+  const cannotWarpLines = useToolStore(
+    (s) => s.tool === 'liquify' && resolveLiquifyTarget(s.liquifySettings) !== 'visible'
+  ) && layerMgr.activeLayer?.type === 'vector' && !isPixelOnlyVectorLayer(layerMgr.activeLayer);
+  useEffect(() => {
+    if (cannotWarpLines) {
+      showToast(t('Liquify does not work on vector layers. Use Edit Lines, or Rasterize Layer first'));
+    }
+  }, [cannotWarpLines, showToast]);
 
   // Tonal, Filter, Adjustment, Styles, Screentone & Expression Color Actions
   const tonalActions = useTonalAndFilterActions({
@@ -1892,11 +2012,12 @@ export function App() {
   ]);
 
   const handleRecordedAddLayer = useCallback(
-    (type: 'raster' | 'folder' = 'raster') => {
+    (type: 'raster' | 'folder' | 'vector' = 'raster') => {
       collab.handleAddLayer(type);
       autoActionStoreActions.recordStep(
         type === 'folder' ? 'create-folder' : 'create-layer',
-        type === 'folder' ? t('Create Folder') : t('Create Layer')
+        type === 'folder' ? t('Create Folder') : t('Create Layer'),
+        type === 'vector' ? { layerType: type } : undefined
       );
     },
     [collab.handleAddLayer]
@@ -1966,6 +2087,13 @@ export function App() {
           )
       ),
     [recordLayerEdit, layerMgr.toggleAlphaLock]
+  );
+
+  const handleChangeLayerRulers = useCallback(
+    (id: string, change: (rulers: LayerRuler[]) => LayerRuler[]) => {
+      if (checkCollabLayerEdit(id)) layerMgr.changeLayerRulers(id, change);
+    },
+    [checkCollabLayerEdit, layerMgr.changeLayerRulers]
   );
 
   const handleGuardedToggleAlphaLock = useCallback(
@@ -2260,6 +2388,14 @@ export function App() {
     docLifecycle.handleResizeCanvas,
     showToast,
   ]);
+
+  const handleGuardedUpdateLayerStyles = useCallback(
+    (id: string, styles: LayerStyles) => {
+      if (!checkCollabLayerEdit(id)) return;
+      layerMgr.updateLayerStyles(id, styles);
+    },
+    [checkCollabLayerEdit, layerMgr.updateLayerStyles]
+  );
 
   const handleGuardedSetLayerColorLabel = useCallback(
     (id: string, colorLabel: LayerColorLabel) => {
@@ -2697,7 +2833,7 @@ export function App() {
   const activePointerToolRef = useRef<ReturnType<typeof useToolStore.getState>['tool'] | null>(null);
 
   const handlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLElement>, coalescedEvents?: PointerEvent[]) => {
+    (e: React.PointerEvent<HTMLElement>) => {
       if (!hasOpenDocument || e.button !== 0) return;
       const tool = useToolStore.getState().tool;
       if (selectionTools.transformSession?.active) {
@@ -2757,7 +2893,10 @@ export function App() {
         } else if (!frameHasValidCel) {
           const activeId = layerMgr.activeLayerId;
           const activeLayerObj = layerMgr.activeLayer;
-          const isHiddenOtherCel = getAllCelIds(activeAnimationTimeline).has(activeId);
+          const celIds = getAllCelIds(activeAnimationTimeline);
+          const isHiddenOtherCel = getPath(layerMgr.layersRef.current, activeId).some((id) =>
+            celIds.has(id)
+          );
           if (
             !activeLayerObj ||
             isHiddenOtherCel ||
@@ -2796,7 +2935,6 @@ export function App() {
         if (selectionTools.selection?.floating) {
           selectionTools.handleCommitFloatingSelection();
         }
-        drawing.handlePointerDown(e, coalescedEvents);
         return;
       }
 
@@ -2823,6 +2961,7 @@ export function App() {
         return;
       }
 
+      if (lineTools.handleLineEditPointerDown(e, pt)) return;
       if (tool === 'frame' && frameEditTools.handleFrameEditPointerDown(e, pt)) return;
       if (selectionTools.handleSelectionPointerDown(e, pt)) return;
       shapeFillTools.handleShapeFillPointerDown(e, pt);
@@ -2831,11 +2970,11 @@ export function App() {
       hasOpenDocument,
       getCanvasCoords,
       selectionTools,
-      drawing,
       moveTools,
       gradientTools,
       retouchTools,
       penTools,
+      lineTools,
       frameEditTools,
       shapeFillTools,
       collab.isConnected,
@@ -2852,18 +2991,10 @@ export function App() {
   );
 
   const handlePointerMove = useCallback(
-    (
-      e: React.PointerEvent<HTMLElement>,
-      coalescedEvents?: PointerEvent[],
-      predictedEvents?: PointerEvent[]
-    ) => {
-      if (drawing.isDrawingRef.current) {
-        drawing.handlePointerMove(e, coalescedEvents, predictedEvents);
-        return;
-      }
+    (e: React.PointerEvent<HTMLElement>, coalescedEvents?: PointerEvent[]) => {
       const tool = activePointerToolRef.current ?? useToolStore.getState().tool;
       if (tool === 'brush' || tool === 'decoration' || tool === 'eraser') {
-        drawing.handlePointerMove(e, coalescedEvents, predictedEvents);
+        drawing.handlePointerMove(e);
         return;
       }
       if (tool === 'move') {
@@ -2882,6 +3013,10 @@ export function App() {
         penTools.handlePenPointerMove(e);
         return;
       }
+      if (tool === 'edit-lines') {
+        lineTools.handleLineEditPointerMove(e);
+        return;
+      }
       if (tool === 'frame' && frameEditTools.handleFrameEditPointerMove(e)) return;
       if (shapeFillTools.handleShapeFillPointerMove(e, coalescedEvents)) return;
       selectionTools.handleSelectionPointerMove(
@@ -2895,6 +3030,7 @@ export function App() {
       gradientTools,
       retouchTools,
       penTools,
+      lineTools,
       frameEditTools,
       shapeFillTools,
       selectionTools,
@@ -2906,17 +3042,8 @@ export function App() {
     (e: React.PointerEvent<HTMLElement>) => {
       const startedTool = activePointerToolRef.current;
       activePointerToolRef.current = null;
-      // Always finalize an active brush stroke even if tool changed mid-stroke (e.g. modifier/shortcut)
-      // so drawing.isDrawingRef can never be left stranded true.
-      if (drawing.isDrawingRef.current) {
-        drawing.handlePointerUp(e);
-        return;
-      }
       const tool = startedTool ?? useToolStore.getState().tool;
-      if (tool === 'brush' || tool === 'decoration' || tool === 'eraser') {
-        drawing.handlePointerUp(e);
-        return;
-      }
+      if (tool === 'brush' || tool === 'decoration' || tool === 'eraser') return;
       if (tool === 'move') {
         moveTools.handleMovePointerUp();
         return;
@@ -2934,16 +3061,20 @@ export function App() {
         penTools.handlePenPointerUp(e);
         return;
       }
+      if (tool === 'edit-lines') {
+        lineTools.handleLineEditPointerUp(e);
+        return;
+      }
       if (tool === 'frame' && frameEditTools.handleFrameEditPointerUp(e)) return;
       if (selectionTools.handleSelectionPointerUp(pt, e)) return;
       shapeFillTools.handleShapeFillPointerUp(e, pt);
     },
     [
-      drawing,
       moveTools,
       gradientTools,
       retouchTools,
       penTools,
+      lineTools,
       frameEditTools,
       getCanvasCoords,
       selectionTools,
@@ -2974,6 +3105,7 @@ export function App() {
     flipY: nav.flipY,
     perspectiveRuler,
     straightRuler,
+    changeLayerRulers: handleChangeLayerRulers,
     softProofSettings,
     activeAnimationTimeline,
     clearCanvas: drawing.clearCanvas,
@@ -3043,6 +3175,7 @@ export function App() {
     resetViewFlip: nav.resetViewFlip,
     handleUpdateAnimationTimeline,
     handleAddAnimationCel,
+    handleMakeCelFromLayers,
     handleAnimationCelAction,
     handleAddDefaultFrameFolder,
     handleRasterizeLayer,
@@ -3145,6 +3278,7 @@ export function App() {
       onPointerLeave: drawing.handlePointerLeave,
       layers: layerMgr.layers,
       activeLayerId: layerMgr.activeLayerId,
+      onChangeLayerRulers: handleChangeLayerRulers,
       getEffectiveOpacity: layerMgr.getEffectiveOpacity,
       isLayerEffectivelyVisible: layerMgr.isLayerEffectivelyVisible,
       interactionRef: drawing.interactionRef,
@@ -3203,7 +3337,8 @@ export function App() {
       onCollectCels: handleCollectCels,
       onAddCelTrack: handleAddCelTrack,
       onDeleteAnimationCel: handleDeleteAnimationCel,
-      onSelectCelLayer: layerMgr.setActiveLayerId,
+      onMakeCelFromLayers: handleMakeCelFromLayers,
+      onSelectCelLayer: handleSelectCelLayer,
       onRenameCelLayer: collab.handleRenameLayer,
       onApplyResizeCanvas: docLifecycle.handleResizeCanvas,
     }),
@@ -3218,6 +3353,7 @@ export function App() {
       drawing.handlePointerLeave,
       drawing.interactionRef,
       drawing.quickShapePreview,
+      handleChangeLayerRulers,
       handlePointerDown,
       handlePointerMove,
       handlePointerUp,
@@ -3262,6 +3398,8 @@ export function App() {
       handleUpdateAnimationTimeline,
       handleAddAnimationCel,
       handleAnimationCelAction,
+      handleMakeCelFromLayers,
+      handleSelectCelLayer,
       handleSymbolAction,
       handleCollectCels,
       handleAddCelTrack,
@@ -3275,6 +3413,7 @@ export function App() {
 
   const handleImportDropped3DModelFile = useCallback(
     (file: File) => {
+      if (isPoseFileName(file.name)) return importPoseFile(file);
       whenStageReady(() => scene3DBridge.loadFile?.(file));
       showToast(t('Imported 3D model "{name}"', { name: file.name }));
     },
@@ -3286,6 +3425,7 @@ export function App() {
     is3DModeActive: is3DLayerOpen,
     importImageFileAsLayer: layerMgr.importImageFileAsLayer,
     import3DModelFile: handleImportDropped3DModelFile,
+    openPaths: docLifecycle.handleOpenFilePaths,
     onImageImported: selectionTools.handleStartTransformLayer,
     onMarkDirty: handleMarkActiveDocumentDirty,
     showToast,
@@ -3345,6 +3485,9 @@ export function App() {
       setActiveLayerId={layerMgr.setActiveLayerId}
       toggleLayerSelection={layerMgr.toggleLayerSelection}
       handleGroupSelectedLayers={collab.handleGroupSelectedLayers}
+      handleMakeCelFromLayers={handleMakeCelFromLayers}
+      handleCopyLayers={docLifecycle.handleCopySelectedLayer}
+      handlePasteLayers={docLifecycle.handlePasteSelectedLayer}
       handleDeleteSelectedLayers={handleRecordedDeleteSelectedLayers}
       handleAddLayer={handleRecordedAddLayer}
       duplicateLayer={handleRecordedDuplicateLayer}
@@ -3370,6 +3513,7 @@ export function App() {
       toggleTone={handleRecordedToggleTone}
       setToneSettings={layerMgr.setToneSettings}
       toggleLayerColor={handleRecordedToggleLayerColor}
+      updateLayerStyles={handleGuardedUpdateLayerStyles}
       setLayerColor={layerMgr.setLayerColor}
       setLayerSubColor={layerMgr.setLayerSubColor}
       setLayerExpressionColor={handleRecordedSetExpressionColor}

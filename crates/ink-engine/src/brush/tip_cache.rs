@@ -26,6 +26,8 @@ static NEXT_TIP_CACHE_TEX_ID: AtomicU64 = AtomicU64::new(1);
 pub enum BrushTextureKind {
     Tip,
     Paper,
+    /// Tip or pattern image of a Krita brush, kept whole in `krita::resources`.
+    Krita,
 }
 
 #[derive(Debug, Clone)]
@@ -512,6 +514,7 @@ impl TipTextureCache {
     /// True if `hash` is already resident in the requested cache (avoids redundant uploads).
     pub fn contains(&self, hash: &str, kind: BrushTextureKind) -> bool {
         match kind {
+            BrushTextureKind::Krita => crate::krita::resources::contains(hash),
             BrushTextureKind::Tip => self.cpu_tips.contains_key(hash),
             BrushTextureKind::Paper => {
                 if self.gpu_papers.contains_key(hash) {
@@ -555,6 +558,11 @@ impl TipTextureCache {
         }
 
         match kind {
+            BrushTextureKind::Krita => {
+                let gone =
+                    crate::krita::resources::insert(&hash, width as usize, height as usize, &rgba8);
+                self.evicted_custom_hashes.extend(gone);
+            }
             BrushTextureKind::Tip => {
                 // Evict only the least-recently-used assembled tip array if at capacity (never .clear()!)
                 self.evict_lru_tip_arrays_if_needed();

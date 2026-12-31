@@ -1,6 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CanvasColorMode } from '../types/editor';
-import { enforceColorMode } from '../utils/colorUtils';
 import {
   discColorToHex,
   hexToDiscColor,
@@ -17,7 +15,6 @@ import { useI18n } from '../i18n';
 export interface OklchDiscProps {
   color: string;
   onColorChange: (color: string, commit?: boolean) => void;
-  colorMode?: CanvasColorMode;
   containerWidth?: number;
   containerHeight?: number;
 }
@@ -38,7 +35,6 @@ type DiscPart = 'disc' | 'lightness';
 export const OklchDisc: React.FC<OklchDiscProps> = ({
   color,
   onColorChange,
-  colorMode = 'color',
   containerWidth = 180,
   containerHeight,
 }) => {
@@ -82,7 +78,7 @@ export const OklchDisc: React.FC<OklchDiscProps> = ({
 
   const size = Math.min(
     200,
-    Math.max(72, measured.width - 12 - BAR_SPACE),
+    Math.max(36, measured.width - 8 - BAR_SPACE),
     Math.max(72, measured.height - 8)
   );
   const width = size + BAR_SPACE;
@@ -159,11 +155,11 @@ export const OklchDisc: React.FC<OklchDiscProps> = ({
 
   const emit = useCallback(
     (commit: boolean) => {
-      const hex = enforceColorMode(discColorToHex(pickedRef.current), colorMode);
+      const hex = discColorToHex(pickedRef.current);
       knownColorRef.current = hex.toLowerCase();
       onColorChange(hex, commit);
     },
-    [colorMode, onColorChange]
+    [onColorChange]
   );
 
   const pickAt = (part: DiscPart, x: number, y: number, snapHue: boolean) => {

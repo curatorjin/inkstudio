@@ -23,8 +23,8 @@ export interface FocusFloatingColorCardProps {
 export const FocusFloatingColorCard: React.FC<FocusFloatingColorCardProps> = React.memo(
   ({ colorMode, leftHandedMode, floatingOpacity, isAutoFaded, customPosition }) => {
     const { t } = useI18n();
-    const primaryColor = useToolStore((s) => s.primaryColor);
-    const secondaryColor = useToolStore((s) => s.secondaryColor);
+    const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
+    const secondaryColor = useToolStore((s) => s.pickedSecondaryColor);
     const recentColors = useToolStore((s) => s.recentColors);
     const isTransparentColor = useToolStore((s) => s.isTransparentColor);
     const currentTool = useToolStore((s) => s.tool);
@@ -148,7 +148,6 @@ export const FocusFloatingColorCard: React.FC<FocusFloatingColorCardProps> = Rea
                   toolStoreActions.setSecondaryColor(color, commit, colorMode)
                 }
                 onSwapColors={() => toolStoreActions.swapColors(colorMode)}
-                colorMode={colorMode}
                 currentTool={currentTool}
                 onSelectTool={(t) => toolStoreActions.selectTool(t)}
                 recentColors={recentColors}

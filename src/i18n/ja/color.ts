@@ -149,7 +149,7 @@ export const JA_COLOR: TranslationDictionary = {
   'Add active color ({hex}) to "{set}"': '描画色 ({hex}) を「{set}」に追加',
   'Set': 'セット',
   'Add current color to set': '現在の色をセットに追加',
-  'Swatches per row (1–8)': '1行あたりの色数（1〜8）',
+  'Swatches per row (1–20)': '1行あたりの色数（1〜20）',
   'Color Sets columns': 'カラーセットの列数',
   'Empty color set': 'カラーセットが空です',
   '+ Add {hex}': '+ {hex} を追加',
@@ -158,9 +158,6 @@ export const JA_COLOR: TranslationDictionary = {
   'New Color Set': '新規カラーセット',
   'Rename Set': 'セット名を変更',
   'Duplicate Set': 'セットを複製',
-  'Import Color Set (.json, Clip Studio .cls, or .png palette)':
-    'カラーセットを読み込み (.json / Clip Studio .cls / .pngパレット)',
-  'Import Set (.json, .cls, .png)...': 'セットを読み込み (.json, .cls, .png)...',
   'Export Set (JSON)...': 'セットを書き出し (JSON)...',
   'Delete Set': 'セットを削除',
   'Set Secondary Color': '背景色に設定',
@@ -178,6 +175,18 @@ export const JA_COLOR: TranslationDictionary = {
 
   // Built-in Color Set Names & Import Errors (useColorSetsStore.ts)
   'Atelier Neutrals & Values': 'アトリエ無彩色・明度',
+  'Manga Grays': '漫画グレー',
+  'Gray 90%': 'グレー 90%',
+  'Gray 80%': 'グレー 80%',
+  'Gray 70%': 'グレー 70%',
+  'Gray 60%': 'グレー 60%',
+  'Gray 50%': 'グレー 50%',
+  'Gray 40%': 'グレー 40%',
+  'Gray 30%': 'グレー 30%',
+  'Gray 20%': 'グレー 20%',
+  'Gray 15%': 'グレー 15%',
+  'Gray 10%': 'グレー 10%',
+  'Gray 5%': 'グレー 5%',
   'Skin & Portrait Tones': '肌色・ポートレート',
   'Manga & Ink Accents': '漫画・インクアクセント',
   'Classic Primaries': 'クラシック基本色',
@@ -190,8 +199,6 @@ export const JA_COLOR: TranslationDictionary = {
   'Color set JSON is missing a "swatches" array.': 'カラーセットJSONに "swatches" 配列がありません。',
   'No valid colors found in Clip Studio color set.': 'CLIP STUDIO カラーセットに有効な色が見つかりませんでした。',
   'No valid colors found in PNG color palette.': 'PNGカラーパレットに有効な色が見つかりませんでした。',
-  'Unsupported color set format. Use .json, Clip Studio .cls, or .png palette files.':
-    '非対応の形式です。.json、CLIP STUDIO .cls、または .png パレットを使用してください。',
   'Maximum of 64 color sets reached. Delete a set before importing.':
     'カラーセット数が上限（64件）に達しています。読み込む前に不要なセットを削除してください。',
 

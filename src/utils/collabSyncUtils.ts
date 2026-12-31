@@ -13,7 +13,9 @@ import {
   VectorStroke,
   hasTileBackedLayer,
 } from '../types/editor';
+import { sanitizeLayerRulers } from './layerRulers';
 import { isAdjustmentType } from './adjustmentTypes';
+import type { ListedStroke, StrokeListChange } from './vectorEngine';
 import {
   LayerClearableField,
   WireLayerItem,
@@ -104,6 +106,7 @@ const CLEARABLE_FIELDS_SET = new Set<LayerClearableField>([
   'vectorStrokes',
   'comicFrames',
   'textData',
+  'rulers',
   'ownerPeerId',
   'ownerPeerName',
   'reservedByPeerId',
@@ -156,6 +159,7 @@ const SYNCED_LAYER_KEYS: ReadonlyArray<keyof WireLayerItem> = [
   'vectorStrokes',
   'comicFrames',
   'textData',
+  'rulers',
   'ownerPeerId',
   'ownerPeerName',
   'reservedByPeerId',
@@ -406,6 +410,7 @@ export function sanitizeWireLayerPatch(raw: unknown): Partial<WireLayerItem> {
     const safeText = cloneSafeJson<TextLayerData>(src.textData);
     if (safeText && typeof safeText.text === 'string') out.textData = safeText;
   }
+  if (Array.isArray(src.rulers)) out.rulers = sanitizeLayerRulers(src.rulers);
   if (typeof src.ownerPeerId === 'string' || typeof src.ownerPeerId === 'number') {
     out.ownerPeerId =
       typeof src.ownerPeerId === 'string' ? safeString(src.ownerPeerId, 128) : src.ownerPeerId;
@@ -684,7 +689,8 @@ function isVectorStrokeEqualFast(
     sa.tool !== sb.tool ||
     sa.curveType !== sb.curveType ||
     Boolean(sa.closed) !== Boolean(sb.closed) ||
-    sa.fillColor !== sb.fillColor
+    sa.fillColor !== sb.fillColor ||
+    sa.brushId !== sb.brushId
   ) {
     return false;
   }
@@ -720,6 +726,7 @@ function isVectorStrokeEqualFast(
         pa.x !== pb.x ||
         pa.y !== pb.y ||
         pa.width !== pb.width ||
+        pa.alpha !== pb.alpha ||
         pa.pressure !== pb.pressure ||
         pa.handleType !== pb.handleType ||
         (pa.handleIn?.x ?? null) !== (pb.handleIn?.x ?? null) ||
@@ -748,6 +755,24 @@ function isVectorStrokeEqualFast(
     );
   };
   return checkIdx(0) && (kLast === 0 || (checkIdx(kMid) && checkIdx(kLast)));
+}
+
+export function sanitizeStrokeListChange(value: unknown): StrokeListChange | null {
+  const { removed, added } = (value ?? {}) as Partial<StrokeListChange>;
+  const isList = (list: unknown): list is ListedStroke[] =>
+    Array.isArray(list) &&
+    list.length <= MAX_SYNC_VECTOR_STROKES &&
+    list.every(
+      (item) =>
+        Number.isInteger(item?.index) &&
+        item.index >= 0 &&
+        Array.isArray(item.key) &&
+        typeof item.key[0] === 'string' &&
+        Number.isInteger(item.key[1]) &&
+        Array.isArray(item.stroke?.knots)
+    );
+  if (!isList(removed) || !isList(added) || removed.length + added.length === 0) return null;
+  return cloneSafeJson<StrokeListChange>({ removed, added }) ?? null;
 }
 
 /**

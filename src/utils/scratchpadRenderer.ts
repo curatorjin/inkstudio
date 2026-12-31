@@ -9,6 +9,10 @@ import {
 } from './pressureCurve';
 import type { NativeScratchpadStrokeInput } from './nativeEngineBridge';
 
+/** The engine's own limits, see `SCRATCHPAD_MAX_SIDE` in ink-engine */
+export const SCRATCHPAD_MAX_SIDE = 2048;
+export const SCRATCHPAD_MAX_BRUSH = 1000;
+
 export interface ScratchpadSamplePoint {
   x: number;
   y: number;
@@ -137,12 +141,13 @@ function evalPenCalibratedPressure(
   );
 }
 
-function evalBrushWidth(
+/** Width of the stroke in pixels for a pen pressure */
+export function evalBrushWidth(
   bs: BrushSettings,
   rawPressure: number,
   globalCurve?: PressureCurveSettings | null
 ): number {
-  const baseSize = clamp(bs.size || 14, 1, 220);
+  const baseSize = clamp(bs.size || 14, 0.5, SCRATCHPAD_MAX_BRUSH);
   if (bs.usePressure === false) return baseSize;
   const effectiveCurve = resolveEffectiveBrushPressureCurve(bs);
   const mapped = evaluatePenPressureCurve(
@@ -243,7 +248,7 @@ function evalTaperFactors(
  * Lightly smooths recorded polyline points when stabilization or postCorrection > 0
  * so those sliders visibly smooth jittery strokes on the 2D fallback renderer too.
  */
-function smoothPolylineForPreview(
+export function smoothPolylineForPreview(
   points: ScratchpadSamplePoint[],
   stabilization: number,
   postCorrection: number

@@ -13,6 +13,7 @@ import { computeTipStampDimensions, isNaturalPaintBrush } from '../../utils/brus
 import { preloadTipImage } from '../../utils/brushStorage';
 import { isNativeStrokeTool } from '../../utils/nativeEngineBridge';
 import { useUiStore } from '../../stores';
+import { dragBrushSize, getLengthFormat } from '../../utils/lengthUnit';
 import {
   computeEffectiveCursorAngleDeg,
   computeNextDynamicCursorAngleDeg,
@@ -235,7 +236,9 @@ export function useCanvasEffects({
           Number.isFinite(detail.x) &&
           Number.isFinite(detail.y)
         ) {
-          parts.push(`${Math.round(detail.x)}, ${Math.round(detail.y)}`);
+          const { unit, toUnit, format } = getLengthFormat();
+          const [x, y] = [Math.round(detail.x), Math.round(detail.y)];
+          parts.push(unit === 'px' ? `${x}, ${y}` : `${toUnit(x)}, ${format(y)}`);
         }
         if (showPressureInStatusBar && detail.pressure > 0) {
           parts.push(`${Math.round(detail.pressure * 100)}%`);
@@ -606,16 +609,17 @@ export function useCanvasEffects({
 
     const commitFinalSettings = () => {
       if (!hasChanged) return;
+      const { roundPx } = getLengthFormat();
       if (tool === 'liquify' && onUpdateLiquifySettings) {
-        onUpdateLiquifySettings({ size: Math.round(pendingSize) });
+        onUpdateLiquifySettings({ size: roundPx(pendingSize) });
       } else if (tool === 'retouch' && onUpdateRetouchSettings) {
         onUpdateRetouchSettings({
-          size: Math.max(2, Math.min(300, Math.round(pendingSize))),
+          size: Math.max(2, Math.min(300, roundPx(pendingSize))),
           hardness: Math.round(pendingHardness * 100),
         });
       } else if (isFillBrush && onUpdateFillSettings) {
         onUpdateFillSettings({
-          brushSize: Math.max(2, Math.min(300, Math.round(pendingSize))),
+          brushSize: Math.max(2, Math.min(300, roundPx(pendingSize))),
         });
       } else {
         onUpdateBrushSettings({ size: pendingSize, hardness: pendingHardness });
@@ -641,11 +645,7 @@ export function useCanvasEffects({
       const dy = resizeOriginRef.current.clientY - e.clientY;
 
       // Exponential + linear hybrid sensitivity for 0.5px..1000px precision (CSP-style)
-      const baseSize = Math.max(0.5, resizeStartSettingsRef.current.size);
-      const rawSize = baseSize * Math.exp(dx * 0.006) + dx * 0.15;
-      const clampedSize = Math.max(0.5, Math.min(1000, rawSize));
-      const nextSize =
-        clampedSize < 10 ? Math.round(clampedSize * 10) / 10 : Math.round(clampedSize);
+      const nextSize = dragBrushSize(resizeStartSettingsRef.current.size, dx);
 
       const nextHardness = Math.max(
         0.05,

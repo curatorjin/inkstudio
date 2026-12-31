@@ -73,3 +73,19 @@ it('makes one undo step on OK that starts from the styles before the preview', a
     { styles: stroke(8), recordHistory: true },
   ]);
 });
+
+it('previews and stores the styles of a folder, but not of an adjustment layer', async () => {
+  const api = mount();
+  api.layersRef.current = [
+    { id: 'group', type: 'folder' },
+    { id: 'curves', type: 'adjustment' },
+  ] as LayerItem[];
+  api.previewLayerStyles('group', stroke(3));
+  expect(api.layersRef.current[0].styles).toEqual(stroke(3));
+  api.updateLayerStyles('group', stroke(4));
+  api.previewLayerStyles('curves', stroke(5));
+  api.updateLayerStyles('curves', stroke(5));
+  await settle();
+  expect(api.layersRef.current.map((l) => l.styles)).toEqual([stroke(4), undefined]);
+  expect(updates[updates.length - 1]).toEqual({ styles: stroke(4), recordHistory: true });
+});

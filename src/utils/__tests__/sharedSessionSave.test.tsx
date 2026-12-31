@@ -10,7 +10,7 @@ import { documentStoreActions, getDocumentEditCount, useDocumentStore } from '..
 import type { DocumentTab, LayerItem } from '../../types/editor';
 import type { StrokeFinishMessage } from '../../types/multiplayer';
 import {
-  nativeRasterizeVectorLayer,
+  nativeEditVectorLayer,
   runSerializedNativeCollabOp,
   whenNativeCollabOpsIdle,
 } from '../nativeEngineBridge';
@@ -37,7 +37,7 @@ vi.mock('../nativeEngineBridge', async (original) => ({
   ...(await original<object>()),
   isNativeCanvasActive: () => true,
   syncNativeDocumentMeta: vi.fn(async () => undefined),
-  nativeRasterizeVectorLayer: vi.fn(async () => undefined),
+  nativeEditVectorLayer: vi.fn(async () => undefined),
   setNativeCollabPointsEnabled: vi.fn(async () => undefined),
   subscribeNativeDocPixelsChanged: (listener: typeof remote.pixelsChanged) => {
     remote.pixelsChanged = listener;
@@ -125,7 +125,6 @@ describe('Files of shared sessions', () => {
     animationTimeline: null,
     viewportRef: undefined,
     navigation: undefined,
-    pushHistoryStepRef: { current: null },
     selectiveUndoRef: { current: () => ({ layerId: 'v' }) },
   });
   const session = () => {
@@ -272,7 +271,7 @@ describe('Files of shared sessions', () => {
       open('doc', own, false);
       let finish!: (value?: unknown) => void;
       const wait = new Promise<never>((resolve) => (finish = resolve as typeof finish));
-      vi.mocked(nativeRasterizeVectorLayer).mockReturnValueOnce(wait);
+      vi.mocked(nativeEditVectorLayer).mockReturnValueOnce(wait);
       run(() =>
         useCollabSync(
           withDefaults({
@@ -292,7 +291,7 @@ describe('Files of shared sessions', () => {
       finish({ layerId: 'v' });
       await vi.waitFor(() => expect(tab().isDirty).toBe(true));
       expect(useDocumentStore.getState().documents[1].isDirty).toBe(false);
-      vi.mocked(nativeRasterizeVectorLayer).mockReset().mockResolvedValue(undefined as never);
+      vi.mocked(nativeEditVectorLayer).mockReset().mockResolvedValue(undefined as never);
     }
   );
 

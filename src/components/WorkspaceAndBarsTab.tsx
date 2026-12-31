@@ -87,6 +87,7 @@ export const WorkspaceAndBarsTab: React.FC<WorkspaceAndBarsTabProps> = React.mem
     const palettesHidden = useWorkspaceStore((s) => s.palettesHidden);
     const focusHud = useWorkspaceStore((s) => s.focusHud);
     const showToolOptionsBar = useWorkspaceStore((s) => s.showToolOptionsBar);
+    const quietPanels = useWorkspaceStore((s) => s.quietPanels);
     const showCommandBar = useWorkspaceStore((s) => s.showCommandBar);
     const showDocumentTabs = useWorkspaceStore((s) => s.showDocumentTabs);
     const showStatusBar = useWorkspaceStore((s) => s.showStatusBar);
@@ -685,6 +686,14 @@ export const WorkspaceAndBarsTab: React.FC<WorkspaceAndBarsTabProps> = React.mem
               label={t('Contextual Tool Options Bar')}
               checked={showToolOptionsBar}
               onChange={(v) => workspaceStoreActions.setShowToolOptionsBar(v)}
+            />
+            <ToggleSwitch
+              data-testid="workspace-quiet-panels"
+              size="xs"
+              label={t('Quiet Panels')}
+              title={t('Hides controls that are shown twice, such as the size slider on the canvas and the zoom in the top bar')}
+              checked={quietPanels}
+              onChange={(v) => workspaceStoreActions.setQuietPanels(v)}
             />
             <ToggleSwitch
               data-testid="workspace-bar-command"

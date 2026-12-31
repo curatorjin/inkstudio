@@ -3,8 +3,10 @@ import { BrushSettings, CanvasDimensions, LayerItem, ToolType } from '../types/e
 import { isBackgroundLayerId } from './drawing/types';
 import { CanvasNavigationHandle } from './useCanvasNavigation';
 import {
+  isPaintingOnModels,
   selectIsAnyModalOpen,
   uiStoreActions,
+  use3DStore,
   useAnimationCameraStore,
   useLayerMotionStore,
   useDocumentStore,
@@ -460,6 +462,11 @@ export function computeNativeBrushSyncSignature(
       brushSettings.brushDensity,
       brushSettings.adjustDensityByGap,
       brushSettings.cspRules,
+      brushSettings.photoshopRules,
+      brushSettings.tipNoise,
+      brushSettings.krita,
+      brushSettings.procreate,
+      brushSettings.mypaint,
       brushSettings.hardness,
       brushSettings.antiAlias,
       brushSettings.spacing,
@@ -655,13 +662,14 @@ export function useNativeEngineViewport({
   const wheelModeRaw = modifierKeys?.mouseWheel ?? 'zoom';
   const globalPressureCurve = useUiStore((s) => s.appSettings.pressureCurve);
   const isUpdaterModalOpen = useUpdaterStore((s) => s.isModalOpen);
+  const isPainting3D = use3DStore((s) => s.isPainting3D);
   const isUiModalOpen = useUiStore(
     (s) =>
       selectIsAnyModalOpen(s) ||
       s.isBrushStudioModalOpen ||
       s.isAppearanceStudioOpen ||
       // With any other tool the 3D stage lets the pointer through, so one can draw over the model
-      (s.is3DLayerOpen && tool === '3d')
+      (s.is3DLayerOpen && (tool === '3d' || isPaintingOnModels(tool, isPainting3D)))
   );
   const isModalOpen = isUiModalOpen || isUpdaterModalOpen || hasDomModal;
   const isWorkspaceVisible = hasOpenDocument && appView === 'workspace';

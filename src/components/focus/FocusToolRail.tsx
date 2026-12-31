@@ -11,6 +11,7 @@ import {
   Move,
   Scaling,
   Shapes,
+  Spline,
 } from '../../icons';
 import { ToolType, isSelectionTool } from '../../types/editor';
 import { FocusHudPoint } from '../../types/workspace';
@@ -47,8 +48,8 @@ export const FocusToolRail: React.FC<FocusToolRailProps> = React.memo(
     const currentTool = useToolStore((s) => s.tool);
     const lastSelectionTool = useToolStore((s) => s.lastSelectionTool);
     const selectionTool = isSelectionTool(currentTool) ? currentTool : lastSelectionTool;
-    const primaryColor = useToolStore((s) => s.primaryColor);
-    const secondaryColor = useToolStore((s) => s.secondaryColor);
+    const primaryColor = useToolStore((s) => s.pickedPrimaryColor);
+    const secondaryColor = useToolStore((s) => s.pickedSecondaryColor);
     const isTransparentColor = useToolStore((s) => s.isTransparentColor);
 
     const railRef = useRef<HTMLDivElement>(null);
@@ -86,6 +87,7 @@ export const FocusToolRail: React.FC<FocusToolRailProps> = React.memo(
       { id: 'retouch', label: t('Retouch (S)'), icon: <Droplets className="w-3.5 h-3.5" /> },
       { id: 'shape', label: t('Shapes (U)'), icon: <Shapes className="w-3.5 h-3.5" /> },
       { id: 'pen', label: t('Bézier Pen (P)'), icon: <Feather className="w-3.5 h-3.5" /> },
+      { id: 'edit-lines', label: t('Edit Lines'), icon: <Spline className="w-3.5 h-3.5" /> },
       { id: 'move', label: t('Move (V)'), icon: <Move className="w-3.5 h-3.5" /> },
       {
         id: 'transform',

@@ -22,6 +22,7 @@ import {
   PersonStanding,
   Smile,
   Library,
+  Paintbrush,
 } from '../icons';
 import {
   Gizmo3DMode,
@@ -34,7 +35,8 @@ import { LightSourceWidget } from './LightSourceWidget';
 import { FigureControls } from './MannequinControls';
 import { Primitive3DIcon } from './Primitive3DIcon';
 import { notifyOccludersDirty } from './focus/focusHudUtils';
-import { store3DActions, use3DStore, workspaceStoreActions } from '../stores';
+import { isPaintingOnModels, store3DActions, use3DStore, useToolStore, workspaceStoreActions } from '../stores';
+import { togglePaintOnModel } from '../utils/stage3D';
 import { useI18n } from '../i18n';
 
 export type Csp3DToolMode = Tool3DMode;
@@ -135,6 +137,10 @@ export const Csp3DToolbar: React.FC<Csp3DToolbarProps> = ({
   const barRef = useRef<HTMLDivElement | null>(null);
   const barDragCleanupRef = useRef<(() => void) | null>(null);
   const hasModel = Boolean(loadedModelName);
+  const isPainting3D = use3DStore((s) => s.isPainting3D);
+  const isPreparing = use3DStore((s) => s.preparingPaintId !== null);
+  const isPaintActive = useToolStore((s) => isPaintingOnModels(s.tool, isPainting3D));
+  const paintTitle = t('Brushes and the eraser work on the 3D model instead of the canvas. Turn the view with the right mouse button, move it with the middle one, zoom with the wheel.');
 
   useEffect(() => {
     return () => {
@@ -328,10 +334,41 @@ export const Csp3DToolbar: React.FC<Csp3DToolbarProps> = ({
           type="button"
           onClick={onActivate3DTool}
           title={t('Switch to 3D Tool (K) to rotate, move, scale, or adjust lighting')}
-          className="px-2 py-0.5 rounded-full bg-ui-accent text-ui-accent-contrast font-medium hover:opacity-90 transition-opacity cursor-pointer"
+          className={`px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+            isPaintActive
+              ? 'border border-ui-subtle text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover'
+              : 'bg-ui-accent text-ui-accent-contrast font-medium hover:opacity-90'
+          }`}
         >
           {t('Edit 3D (K)')}
         </button>
+        <button
+          type="button"
+          data-testid="toolbar-3d-paint-btn"
+          aria-pressed={isPaintActive}
+          onClick={togglePaintOnModel}
+          disabled={!hasModel}
+          title={paintTitle}
+          className={`flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default ${
+            isPaintActive
+              ? 'bg-ui-accent text-ui-accent-contrast border-transparent font-medium'
+              : 'border-ui-subtle text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover'
+          }`}
+        >
+          <Paintbrush className="w-3 h-3 shrink-0" />
+          {isPreparing ? t('Preparing the model...') : t('Paint on Model')}
+        </button>
+        {isPaintActive && (
+          <button
+            type="button"
+            onClick={() => workspaceStoreActions.focusOrOpenPanel('objects-3d')}
+            title={t('Open the 3D Layers panel')}
+            aria-label={t('Open the 3D Layers panel')}
+            className="p-1 rounded-full text-ui-icon-muted hover:text-ui-primary hover:bg-ui-control-hover transition-colors cursor-pointer"
+          >
+            <Boxes className="w-3.5 h-3.5" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => store3DActions.toggleReferenceVisible()}
@@ -377,7 +414,7 @@ export const Csp3DToolbar: React.FC<Csp3DToolbarProps> = ({
       <button
         type="button"
         onClick={onTriggerImport}
-        title={t('Import 3D Model (.glb, .gltf, .obj, .fbx) — or drag & drop onto canvas')}
+        title={t('Import a 3D model (.glb, .gltf, .obj, .fbx) or a pose (.bvh, .jsmp), or drop it on the canvas')}
         className={`flex items-center gap-1 px-2 py-1 rounded-ui-sm text-[11px] border border-ui-subtle transition-colors cursor-pointer max-w-[110px] truncate ${
           loadedModelName
             ? 'bg-ui-control-active text-ui-primary font-medium'
@@ -408,6 +445,21 @@ export const Csp3DToolbar: React.FC<Csp3DToolbarProps> = ({
       >
         <Boxes className="w-3 h-3 shrink-0" />
         <span className="font-ui-mono tabular-nums">{objectCount}</span>
+      </button>
+
+      <button
+        type="button"
+        data-testid="toolbar-3d-paint-btn"
+        onClick={() => {
+          togglePaintOnModel();
+          workspaceStoreActions.focusOrOpenPanel('objects-3d');
+        }}
+        disabled={!hasModel}
+        title={paintTitle}
+        className="flex items-center gap-1 px-2 py-1 rounded-ui-sm text-[11px] border bg-ui-input border-ui-subtle text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default"
+      >
+        <Paintbrush className="w-3 h-3 shrink-0" />
+        <span>{t('Paint')}</span>
       </button>
 
       <div className="relative">

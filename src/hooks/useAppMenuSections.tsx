@@ -15,13 +15,14 @@ import {
   isFolderLikeLayer,
 } from '../types/editor';
 import { ADJUSTMENT_LABELS, ADJUSTMENT_TYPES } from '../utils/adjustmentTypes';
-import { PerspectiveRuler, StraightRuler } from '../types/perspective';
+import { LayerRuler, PerspectiveRuler, StraightRuler } from '../types/perspective';
 import {
   AnimationCelInsertMode,
   createDefaultAnimationTimeline,
   getCelInsertAvailability,
 } from '../utils/animationEngine';
 import { createDefaultPerspectiveRuler, applyWormsEyePreset } from '../utils/perspectiveMath';
+import { layerRulerMenuItems, layerSymmetryMenuItems } from '../utils/layerRulerMenu';
 import { SYMMETRY_MODE_OPTIONS, useSymmetryRulerState } from '../utils/symmetryRuler';
 import {
   CANVAS_GRID_SIZE_PRESETS,
@@ -108,6 +109,7 @@ export interface UseAppMenuSectionsParams {
   flipY: boolean;
   perspectiveRuler: PerspectiveRuler | null;
   straightRuler?: StraightRuler | null;
+  changeLayerRulers: (layerId: string, change: (rulers: LayerRuler[]) => LayerRuler[]) => void;
   softProofSettings: SoftProofSettings;
   activeAnimationTimeline: AnimationTimeline | null;
   clearCanvas: () => void;
@@ -153,7 +155,7 @@ export interface UseAppMenuSectionsParams {
   rotateViewBy?: (deltaDeg: number) => void;
   soloLayerId?: string | null;
   handleSoloLayer?: (layerId: string) => void;
-  handleAddLayer: (type?: 'raster' | 'folder') => void;
+  handleAddLayer: (type?: 'raster' | 'folder' | 'vector') => void;
   handleFillScreentone?: () => void;
   toggleTone?: (layerId: string) => void;
   handleOpenAdjustmentModal: (
@@ -183,6 +185,7 @@ export interface UseAppMenuSectionsParams {
   resetViewFlip: () => void;
   handleUpdateAnimationTimeline: (timeline: AnimationTimeline | null) => void;
   handleAddAnimationCel: (frameIndex: number) => void;
+  handleMakeCelFromLayers?: () => void;
   handleAnimationCelAction?: (mode: AnimationCelInsertMode, targetFrame: number) => void;
   handleAddDefaultFrameFolder?: () => void;
   handleRasterizeLayer?: (layerId: string) => void;
@@ -221,6 +224,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
     flipY,
     perspectiveRuler,
     straightRuler,
+    changeLayerRulers,
     softProofSettings,
     activeAnimationTimeline,
     clearCanvas,
@@ -291,6 +295,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
     handleUpdateAnimationTimeline,
     handleAddAnimationCel,
     handleAnimationCelAction,
+    handleMakeCelFromLayers,
     handleAddDefaultFrameFolder,
     handleRasterizeLayer,
     isTimelapseRecording = false,
@@ -313,6 +318,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
   const showStatusBar = useWorkspaceStore((s) => s.showStatusBar);
   const showDocumentTabs = useWorkspaceStore((s) => s.showDocumentTabs);
   const showCommandBar = useWorkspaceStore((s) => s.showCommandBar);
+  const quietPanels = useWorkspaceStore((s) => s.quietPanels);
   const showToolOptionsBar = useWorkspaceStore((s) => s.showToolOptionsBar);
   const navigatorPreviewMode = useWorkspaceStore((s) => s.navigatorPreviewMode);
   const isAppearanceStudioOpen = useUiStore((s) => s.isAppearanceStudioOpen);
@@ -400,11 +406,11 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
           },
           {
             id: 'file-import-brush',
-            label: t('Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)...'),
+            label: t('Import Brush (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)...'),
             onClick: () => {
               const input = document.createElement('input');
               input.type = 'file';
-              input.accept = '.inkb,.sut,.sutg,.mokobrushes,.abr';
+              input.accept = '.inkb,.sut,.sutg,.abr,.kpp,.bundle,.gbr,.gih,.brush,.brushset,.mokobrushes,.myb,.tpl';
               input.onchange = async () => {
                 const file = input.files?.[0];
                 if (file) {
@@ -469,7 +475,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
           },
           {
             id: 'file-import-3d',
-            label: t('Import 3D Model (.glb, .fbx, .obj)...'),
+            label: t('Import 3D Model or Pose...'),
             disabled: !hasOpenDocument,
             onClick: handleTriggerImport3DFile,
           },
@@ -596,7 +602,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
           },
           {
             id: 'edit-import-3d',
-            label: t('Import 3D File (.glb, .fbx, .obj)...'),
+            label: t('Import 3D Model or Pose...'),
             disabled: !hasOpenDocument,
             onClick: handleTriggerImport3DFile,
           },
@@ -952,6 +958,13 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
             onClick: () => handleAddLayer('raster'),
           },
           {
+            id: 'layer-new-vector',
+            label: t('New Vector Layer'),
+            shortcut: sc('layer.newVector'),
+            disabled: !hasOpenDocument,
+            onClick: () => handleAddLayer('vector'),
+          },
+          {
             id: 'layer-new-folder',
             label: t('New Folder'),
             disabled: !hasOpenDocument,
@@ -1099,7 +1112,6 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
               !hasOpenDocument ||
               !activeLayer ||
               activeLayerEffectivelyLocked ||
-              isFolderLikeLayer(activeLayer) ||
               activeLayer.type === 'adjustment',
             onClick: () => handleOpenLayerStylesModal(activeLayerId),
           },
@@ -1630,6 +1642,31 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
               ]),
           { id: 'ruler-div-symmetry', label: '', divider: true },
           {
+            id: 'ruler-layer-submenu',
+            label: t('Layer Rulers'),
+            disabled: !hasOpenDocument || !activeLayer,
+            submenu: layerRulerMenuItems(
+              activeLayer,
+              dimensions,
+              changeLayerRulers,
+              t,
+              activeLayerEffectivelyLocked
+            ),
+          },
+          {
+            id: 'ruler-layer-symmetry-submenu',
+            label: t('Symmetry Ruler of Layer'),
+            checked: Boolean(activeLayer?.rulers?.some((r) => r.kind === 'symmetry')),
+            disabled: !hasOpenDocument || !activeLayer,
+            submenu: layerSymmetryMenuItems(
+              activeLayer,
+              dimensions,
+              changeLayerRulers,
+              t,
+              activeLayerEffectivelyLocked
+            ),
+          },
+          {
             id: 'ruler-symmetry-submenu',
             label: t('Symmetry Ruler'),
             checked: isSymmetryActive,
@@ -2087,6 +2124,12 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
             },
           },
           {
+            id: 'anim-make-cel',
+            label: t('Make Cel from Selected Layers'),
+            disabled: !hasOpenDocument || !activeLayer,
+            onClick: () => handleMakeCelFromLayers?.(),
+          },
+          {
             id: 'anim-split-duplicate-submenu',
             label: t('Split / Duplicate Cel'),
             disabled: !hasOpenDocument || !activeAnimationTimeline || !celInsertAvail?.hasTargetSpan,
@@ -2332,6 +2375,12 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
             checked: showStatusBar,
             onClick: () => workspaceStoreActions.setShowStatusBar(!showStatusBar),
           },
+          {
+            id: 'window-toggle-quiet-panels',
+            label: t('Quiet Panels'),
+            checked: quietPanels,
+            onClick: () => workspaceStoreActions.setQuietPanels(!quietPanels),
+          },
           { id: 'window-div-appearance', label: '', divider: true },
           ...(onOpenCollabModal
             ? [
@@ -2438,6 +2487,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
       flipY,
       handleAddAnimationCel,
       handleAnimationCelAction,
+      handleMakeCelFromLayers,
       handleAddDefaultFrameFolder,
       handleAddLayer,
       handleApplyReverseGradient,
@@ -2495,6 +2545,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
       savedWorkspaces,
       searchCommandsShortcut,
       straightRuler,
+      changeLayerRulers,
       symmetryRuler,
       updateSymmetryRuler,
       redo,
@@ -2507,6 +2558,7 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
       showCommandBar,
       showDocumentTabs,
       showStatusBar,
+      quietPanels,
       showToolOptionsBar,
       showToast,
       softProofSettings.enabled,

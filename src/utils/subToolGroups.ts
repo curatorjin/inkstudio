@@ -51,14 +51,21 @@ export const SUBTOOL_GROUP_COLOR_SWATCHES: readonly {
 ];
 
 export type BuiltinTargetGroupId = BrushCategory | 'custom';
-export type SubToolGroupScope = 'brush' | 'decoration';
+
+/** What the Sub Tool palette lists: the erasers with the Eraser tool, the rest with the Brush */
+export type SubToolListKind = 'brush' | 'eraser';
+export type SubToolGroupScope = SubToolListKind | 'decoration';
+
+export function getSectionListKind(sectionId: BuiltinTargetGroupId): SubToolListKind {
+  return sectionId === 'eraser' ? 'eraser' : 'brush';
+}
 
 export interface CustomSubToolGroup {
   id: string;
   name: string;
   color?: string | null;
   icon?: SubToolGroupIconId;
-  /** Tool group scope: 'brush' (default) or 'decoration' */
+  /** Tool group scope: 'brush' (default), 'eraser' (all its brushes erase) or 'decoration' */
   toolScope?: SubToolGroupScope;
   /** Ordered list of BrushPresetIds (built-in or custom CspBrush IDs) assigned to this group */
   brushIds: BrushPresetId[];
@@ -135,10 +142,8 @@ export function getFactoryGroupIdForBrush(
   const norm = migrateLegacyPresetId(presetId);
   const builtin = ALL_BUILTIN_BRUSHES.find((b) => b.id === norm);
   if (builtin) return builtin.category;
-  if (customBrushes?.some((b) => b.id === presetId || b.id === norm)) {
-    return 'custom';
-  }
-  return 'custom';
+  const custom = customBrushes?.find((b) => b.id === presetId || b.id === norm);
+  return custom?.category === 'eraser' ? 'eraser' : 'custom';
 }
 
 export function getGroupDisplayLabel(
@@ -218,7 +223,7 @@ export function sanitizeSubToolGroupsState(raw: unknown): PersistedSubToolGroups
     const createdAt =
       typeof g.createdAt === 'number' && Number.isFinite(g.createdAt) ? g.createdAt : Date.now();
     const toolScope: SubToolGroupScope | undefined =
-      g.toolScope === 'decoration' ? 'decoration' : undefined;
+      g.toolScope === 'decoration' || g.toolScope === 'eraser' ? g.toolScope : undefined;
 
     groups.push({
       id: rawId,
@@ -399,14 +404,16 @@ export function getEffectiveBrushGroupId(
       return g.id;
     }
   }
-  const override = brushGroupOverrides[norm] ?? brushGroupOverrides[presetId];
-  if (override) return override;
-  return getFactoryGroupIdForBrush(presetId, customBrushes);
+  const factoryGroup = getFactoryGroupIdForBrush(presetId, customBrushes);
+  // An eraser stays in the Eraser section wherever it is moved
+  if (factoryGroup === 'eraser') return factoryGroup;
+  return brushGroupOverrides[norm] ?? brushGroupOverrides[presetId] ?? factoryGroup;
 }
 
 /**
  * Whether picking this preset switches to the Eraser tool: every built-in eraser, any custom
- * brush saved as an eraser, and any brush the user moved into the Eraser section.
+ * brush saved as an eraser, and any brush the user moved into the Eraser section or into a
+ * custom group of the Eraser type.
  */
 export function isEraserSubTool(
   presetId: BrushPresetId,
@@ -416,10 +423,34 @@ export function isEraserSubTool(
 ): boolean {
   if (isBuiltinEraserPresetId(migrateLegacyPresetId(presetId))) return true;
   if (customBrushes.find((b) => b.id === presetId)?.category === 'eraser') return true;
-  return (
-    getEffectiveBrushGroupId(presetId, customGroups, brushGroupOverrides, customBrushes) ===
-    'eraser'
+  const groupId = getEffectiveBrushGroupId(
+    presetId,
+    customGroups,
+    brushGroupOverrides,
+    customBrushes
   );
+  return (
+    groupId === 'eraser' ||
+    customGroups.some((g) => g.id === groupId && g.toolScope === 'eraser')
+  );
+}
+
+/** Valid brushes of a custom group, only those of `listKind` when one is given. */
+function getCustomGroupBrushIds(
+  group: CustomSubToolGroup,
+  customBrushes: readonly CspBrush[],
+  listKind?: SubToolListKind
+): BrushPresetId[] {
+  const ids = getValidBrushIdsInCustomGroup(group, customBrushes);
+  if (!listKind) return ids;
+  const customErasers = new Set(
+    customBrushes.filter((b) => b.category === 'eraser').map((b) => b.id)
+  );
+  const isEraser = (id: BrushPresetId) =>
+    group.toolScope === 'eraser' ||
+    customErasers.has(id) ||
+    isBuiltinEraserPresetId(migrateLegacyPresetId(id));
+  return ids.filter((id) => isEraser(id) === (listKind === 'eraser'));
 }
 
 /**
@@ -440,7 +471,10 @@ export function getOrderedBrushIdsInBuiltinGroup(
   const pushIfMember = (id: BrushPresetId, defaultGroup: BuiltinTargetGroupId) => {
     const norm = migrateLegacyPresetId(id);
     if (assignedToCustom.has(norm)) return;
-    const effective = brushGroupOverrides[norm] ?? brushGroupOverrides[id] ?? defaultGroup;
+    const effective =
+      defaultGroup === 'eraser'
+        ? defaultGroup
+        : (brushGroupOverrides[norm] ?? brushGroupOverrides[id] ?? defaultGroup);
     if (effective !== groupId) return;
     if (memberSet.has(norm)) return;
     memberSet.add(norm);
@@ -454,7 +488,7 @@ export function getOrderedBrushIdsInBuiltinGroup(
   }
   // Custom / imported brushes
   for (const cb of customBrushes) {
-    pushIfMember(cb.id, 'custom');
+    pushIfMember(cb.id, cb.category === 'eraser' ? 'eraser' : 'custom');
   }
 
   const customOrder = builtinGroupOrders[groupId];
@@ -488,21 +522,23 @@ export function getOrderedBrushIdsInBuiltinGroup(
 
 /**
  * Returns the ordered list of subtool BrushPresetIds for a specific tab view
- * (matching the exact display order in SubToolList).
+ * (matching the exact display order in SubToolList), limited to `listKind` when one is given.
  */
 export function getOrderedSubToolIdsForTab(
   activeTab: ActiveSubToolGroupTab,
   customGroups: readonly CustomSubToolGroup[],
   customBrushes: readonly CspBrush[],
   brushGroupOverrides: BrushGroupOverridesMap = {},
-  builtinGroupOrders: BuiltinGroupOrdersMap = {}
+  builtinGroupOrders: BuiltinGroupOrdersMap = {},
+  listKind?: SubToolListKind
 ): BrushPresetId[] {
   const customGroup = customGroups.find((g) => g.id === activeTab);
   if (customGroup) {
-    return getValidBrushIdsInCustomGroup(customGroup, customBrushes);
+    return getCustomGroupBrushIds(customGroup, customBrushes, listKind);
   }
 
   if (isBuiltinTargetGroupId(activeTab)) {
+    if (listKind && getSectionListKind(activeTab) !== listKind) return [];
     return getOrderedBrushIdsInBuiltinGroup(
       activeTab,
       customGroups,
@@ -516,9 +552,10 @@ export function getOrderedSubToolIdsForTab(
   const ordered: BrushPresetId[] = [];
   for (const g of customGroups) {
     if (isDecorationCustomGroup(g)) continue;
-    ordered.push(...getValidBrushIdsInCustomGroup(g, customBrushes));
+    ordered.push(...getCustomGroupBrushIds(g, customBrushes, listKind));
   }
   for (const sec of BUILTIN_BRUSH_SECTIONS) {
+    if (listKind && getSectionListKind(sec.id) !== listKind) continue;
     ordered.push(
       ...getOrderedBrushIdsInBuiltinGroup(
         sec.id,
@@ -529,6 +566,7 @@ export function getOrderedSubToolIdsForTab(
       )
     );
   }
+  if (listKind === 'eraser') return ordered;
   ordered.push(
     ...getOrderedBrushIdsInBuiltinGroup(
       'custom',
@@ -551,26 +589,34 @@ export interface NavigableSubToolGroupEntry {
 /**
  * Returns the ordered list of Sub Tool Groups for Next/Previous SubTool Group navigation
  * (custom groups first, then non-empty built-in sections, then Imported if non-empty).
+ * With `listKind`, a custom group is listed when it holds brushes of that list, or when it is
+ * empty and belongs to it.
  */
 export function getNavigableSubToolGroups(
   customGroups: readonly CustomSubToolGroup[],
   customBrushes: readonly CspBrush[],
   brushGroupOverrides: BrushGroupOverridesMap = {},
-  builtinGroupOrders: BuiltinGroupOrdersMap = {}
+  builtinGroupOrders: BuiltinGroupOrdersMap = {},
+  listKind?: SubToolListKind
 ): NavigableSubToolGroupEntry[] {
   const entries: NavigableSubToolGroupEntry[] = [];
 
   for (const g of customGroups) {
     if (isDecorationCustomGroup(g)) continue;
-    entries.push({
-      id: g.id,
-      label: g.name,
-      isCustom: true,
-      brushIds: getValidBrushIdsInCustomGroup(g, customBrushes),
-    });
+    const brushIds = getCustomGroupBrushIds(g, customBrushes, listKind);
+    if (
+      listKind &&
+      brushIds.length === 0 &&
+      ((g.toolScope ?? 'brush') !== listKind ||
+        getValidBrushIdsInCustomGroup(g, customBrushes).length > 0)
+    ) {
+      continue;
+    }
+    entries.push({ id: g.id, label: g.name, isCustom: true, brushIds });
   }
 
   for (const sec of BUILTIN_BRUSH_SECTIONS) {
+    if (listKind && getSectionListKind(sec.id) !== listKind) continue;
     const ids = getOrderedBrushIdsInBuiltinGroup(
       sec.id,
       customGroups,
@@ -588,6 +634,7 @@ export function getNavigableSubToolGroups(
     }
   }
 
+  if (listKind === 'eraser') return entries;
   const importedIds = getOrderedBrushIdsInBuiltinGroup(
     'custom',
     customGroups,
@@ -605,6 +652,22 @@ export function getNavigableSubToolGroups(
   }
 
   return entries;
+}
+
+/**
+ * Tab the palette shows for `listKind`, whose groups are `tabs`: the open one if that list has
+ * it, else the group of the active brush, else 'all'.
+ */
+export function resolveShownTab(
+  activeTab: ActiveSubToolGroupTab,
+  listKind: SubToolListKind,
+  tabs: ReadonlyMap<string, unknown>,
+  activeBrushGroupId: string
+): ActiveSubToolGroupTab {
+  if (activeTab === 'all' || tabs.has(activeTab)) return activeTab;
+  // A built-in section opens even when it is empty
+  if (isBuiltinGroupTab(activeTab) && getSectionListKind(activeTab) === listKind) return activeTab;
+  return tabs.has(activeBrushGroupId) ? activeBrushGroupId : 'all';
 }
 
 /**

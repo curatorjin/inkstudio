@@ -39,6 +39,19 @@ fn paint_strokes(
         if pts.is_empty() {
             continue;
         }
+        let read = |c: TileCoord| tiles.get(&c).and_then(|t| t.to_rgba8(None, false).ok());
+        let done = crate::krita::paint_points(brush, pts, *seed, w, h, read)
+            .or_else(|| crate::procreate::paint_points(brush, pts, *seed, w, h, read))
+            .or_else(|| crate::mypaint::paint_points(brush, pts, *seed, w, h, read));
+        if let Some(done) = done {
+            for (c, px) in done {
+                tiles.insert(
+                    c,
+                    Arc::new(TileData::from_raw_auto_compact(TileFormat::Color32Bit, TileKind::Raster, px)),
+                );
+            }
+            continue;
+        }
         let mut brush = brush.clone();
         simplify_brush_for_cpu(&mut brush);
         let (count, aspect) = tips.metrics(&brush);
@@ -113,6 +126,12 @@ pub fn render_brush_preview_rgba8(
         b.brush_combine_mode = crate::brush::CspBrushCombineMode::Normal;
         b.fg_color = [0.42, 0.45, 0.52];
     }
+    if let Some(spec) = b.mypaint.as_deref_mut() {
+        // Erasers and blenders leave nothing on an empty picture: their shape is shown with paint.
+        for name in ["eraser", "smudge", "lock_alpha"] {
+            spec.settings.remove(name);
+        }
+    }
     let lut = b.effective_pressure_curve().map(CompiledCurveLut::compile);
     let steps = 48usize;
     let pad_x = (w as f32 * 0.10).max(8.0);
@@ -157,8 +176,8 @@ pub fn render_scratchpad_preview_rgba8(
     global_pressure_curve: &GlobalPressureCurve,
     global_pressure_lut: Option<&CompiledCurveLut>,
 ) -> (u32, u32, Vec<u8>) {
-    let w = width.clamp(32, 1024);
-    let h = height.clamp(32, 1024);
+    let w = width.clamp(32, crate::types::SCRATCHPAD_MAX_SIDE);
+    let h = height.clamp(32, crate::types::SCRATCHPAD_MAX_SIDE);
     let brush_lut = brush.effective_pressure_curve().map(CompiledCurveLut::compile);
     let mut jobs = Vec::with_capacity(strokes.len());
     for (idx, s) in strokes.iter().enumerate() {
@@ -166,7 +185,7 @@ pub fn render_scratchpad_preview_rgba8(
             continue;
         }
         let mut b = brush.clone();
-        b.size = b.size.clamp(0.5, 220.0);
+        b.size = b.size.clamp(0.5, crate::types::SCRATCHPAD_MAX_BRUSH);
         if b.is_effective_eraser() {
             b.is_eraser = false;
             b.is_transparent_ink = false;
@@ -198,6 +217,7 @@ pub fn render_scratchpad_preview_rgba8(
             zoom: 1.0,
             straight_ruler: None,
             perspective_ruler: None,
+            layer_rulers: Vec::new(),
         };
         let mut pipeline = NativeStrokePipeline::new();
         let first = s.points[0];

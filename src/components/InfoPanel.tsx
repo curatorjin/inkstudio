@@ -11,6 +11,7 @@ import {
   formatWorkTimeClock,
   formatWorkTimeHoursMinutes,
 } from '../utils/artworkTimeTracker';
+import { useLengthFormat } from '../utils/lengthUnit';
 import { useI18n } from '../i18n';
 import { getCanvasTextureLabel } from './CanvasTexturePicker';
 import { nativeGpuBackendLabel } from '../utils/nativeGpuApi';
@@ -58,6 +59,7 @@ export interface InfoPanelProps {
 export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
   ({ layers = [], colorMode: colorModeProp, themePreset = 'modern', tracker = artworkTimeTracker }) => {
     const { t, td } = useI18n();
+    const length = useLengthFormat();
     const activeDocumentId = useDocumentStore((s) => s.activeDocumentId);
     const dimensions = useDocumentStore((s) => s.dimensions);
     const storeColorMode = useDocumentStore((s) => s.colorMode);
@@ -93,10 +95,10 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
             latest.x !== undefined &&
             latest.y !== undefined;
           if (posXRef.current) {
-            posXRef.current.textContent = hasCoords ? String(latest.x) : '—';
+            posXRef.current.textContent = hasCoords ? String(length.toUnit(latest.x!)) : '—';
           }
           if (posYRef.current) {
-            posYRef.current.textContent = hasCoords ? String(latest.y) : '—';
+            posYRef.current.textContent = hasCoords ? String(length.toUnit(latest.y!)) : '—';
           }
           if (pressureRef.current) {
             const pct = Math.round((latest.pressure || 0) * 100);
@@ -110,7 +112,7 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
         window.removeEventListener('canvas-pointer-stat', handlePointerStat);
         cancelAnimationFrame(rafId);
       };
-    }, []);
+    }, [length]);
 
     // Lightweight periodic memory & renderer poll (every 2s while Info tab is visible)
     const [memoryStats, setMemoryStats] = useState<{
@@ -178,7 +180,7 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
           className="rounded-ui-md bg-ui-input border border-ui-subtle px-2 py-1.5 flex flex-col gap-1"
           title={t('Automatically tracks active time spent drawing and editing this artwork')}
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1 text-[10px] text-ui-muted">
               <Clock className="w-3 h-3 text-ui-icon-muted" />
               <span>{t('Work Time')}</span>
@@ -191,7 +193,7 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
             </span>
           </div>
 
-          <div className="flex items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span
               data-testid="info-work-time-clock"
               className="font-ui-mono tabular-nums text-[15px] leading-tight font-medium text-ui-primary tracking-tight"
@@ -209,8 +211,8 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
         </section>
 
         {/* CSP-Style Cursor Coordinates & Active Color */}
-        <section className="rounded-ui-md bg-ui-input border border-ui-subtle p-2 flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[10px] text-ui-muted">
+        <section className="@container rounded-ui-md bg-ui-input border border-ui-subtle p-2 flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between text-[10px] text-ui-muted">
             <div className="flex items-center gap-1 uppercase tracking-wider font-medium">
               <Crosshair className="w-3 h-3 text-ui-icon-muted" />
               <span>{t('Cursor')}</span>
@@ -220,14 +222,14 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 font-ui-mono tabular-nums text-[10px]">
-            <div className="flex items-center justify-between px-1.5 py-0.5 rounded-ui-xs bg-ui-panel border border-ui-subtle">
+          <div className="grid grid-cols-2 @max-[6rem]:grid-cols-1 gap-1.5 font-ui-mono tabular-nums text-[10px]">
+            <div className="flex flex-wrap items-center justify-between px-1.5 py-0.5 rounded-ui-xs bg-ui-panel border border-ui-subtle">
               <span className="text-ui-muted">X</span>
               <span ref={posXRef} data-testid="info-cursor-x" className="text-ui-primary">
                 —
               </span>
             </div>
-            <div className="flex items-center justify-between px-1.5 py-0.5 rounded-ui-xs bg-ui-panel border border-ui-subtle">
+            <div className="flex flex-wrap items-center justify-between px-1.5 py-0.5 rounded-ui-xs bg-ui-panel border border-ui-subtle">
               <span className="text-ui-muted">Y</span>
               <span ref={posYRef} data-testid="info-cursor-y" className="text-ui-primary">
                 —
@@ -236,13 +238,13 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
           </div>
 
           {/* Active Color RGB / HSV */}
-          <div className="flex items-center gap-2 pt-1 border-t border-ui-subtle">
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-ui-subtle">
             <div
               className="w-6 h-6 rounded-ui-xs border border-ui-default shrink-0 shadow-inner"
               style={{ backgroundColor: colorBreakdown.hex }}
               title={t('Active Color: {color}', { color: colorBreakdown.hex })}
             />
-            <div className="flex-1 min-w-0 grid grid-cols-2 gap-x-2 gap-y-0.5 font-ui-mono tabular-nums text-[10px]">
+            <div className="flex-1 min-w-10 grid grid-cols-2 @max-[6rem]:grid-cols-1 gap-x-2 gap-y-0.5 font-ui-mono tabular-nums text-[10px]">
               <div className="flex justify-between">
                 <span className="text-ui-muted">R</span>
                 <span className="text-ui-primary">{colorBreakdown.rgb.r}</span>
@@ -273,19 +275,19 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
 
         {/* Canvas & Memory Info (CSP Info Palette Style) */}
         <section className="rounded-ui-md bg-ui-input border border-ui-subtle p-2 flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="flex flex-wrap items-center justify-between text-[10px]">
             <span className="text-ui-muted">{t('Canvas')}</span>
             <span className="font-ui-mono tabular-nums text-ui-primary">
-              {dimensions.width} × {dimensions.height} px
+              {length.toUnit(dimensions.width)} × {length.format(dimensions.height)}
             </span>
           </div>
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="flex flex-wrap items-center justify-between text-[10px]">
             <span className="text-ui-muted">{t('Resolution')}</span>
             <span className="font-ui-mono tabular-nums text-ui-primary">
               {dimensions.dpi ?? 300} dpi · {t(formatColorModeLabel(colorMode))}
             </span>
           </div>
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="flex flex-wrap items-center justify-between text-[10px]">
             <span className="text-ui-muted flex items-center gap-1">
               <Layers className="w-2.5 h-2.5 text-ui-icon-muted" />
               <span>{t('Layers')}</span>
@@ -294,7 +296,7 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
               {visibleLayerCount} / {layers.length}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2 text-[10px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
             <span className="text-ui-muted shrink-0">{t('Canvas Texture')}</span>
             <button
               type="button"
@@ -309,7 +311,7 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
                 : t('None')}
             </button>
           </div>
-          <div className="flex items-center justify-between text-[10px]">
+          <div className="flex flex-wrap items-center justify-between text-[10px]">
             <span className="text-ui-muted flex items-center gap-1">
               <Monitor className="w-2.5 h-2.5 text-ui-icon-muted" />
               <span>{t('Engine')}</span>
@@ -323,7 +325,7 @@ export const InfoPanel: React.FC<InfoPanelProps> = React.memo(
             </span>
           </div>
           <div className="flex flex-col gap-1 pt-1 mt-0.5 border-t border-ui-subtle">
-            <div className="flex items-center justify-between text-[10px]">
+            <div className="flex flex-wrap items-center justify-between text-[10px]">
               <span className="text-ui-muted flex items-center gap-1">
                 <Cpu className="w-2.5 h-2.5 text-ui-icon-muted" />
                 <span>{t('Tile RAM')}</span>

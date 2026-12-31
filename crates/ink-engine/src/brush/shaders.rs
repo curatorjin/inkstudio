@@ -21,7 +21,97 @@ use super::stroke_pages::paged_pool_wgsl;
 use crate::compositor::shaders::blend_modes::BLEND_MODES_WGSL;
 use crate::natural_paint::{PIGMENT_STROKE_WGSL, PIGMENT_WGSL};
 
-/// Shared WGSL paper grain sampling & 9-mode CSP paper texture modulation.
+/// Photoshop's texture math, measured pixel by pixel on its renders: how the paper is scaled, its
+/// brightness and contrast, and the ten texture modes. Used with `photoshop_rules`.
+pub const PHOTOSHOP_TEXTURE_WGSL: &str = r#"
+// Enlarged papers are smoothed between texels from their top-left corners. Reduced ones are halved
+// first, which gives an exact average at 50 %, 25 % and so on.
+fn photoshop_paper_raw(
+    paper_tex: texture_2d<f32>,
+    paper_sampler: sampler,
+    doc_coord: vec2<f32>,
+    paper_size: vec2<f32>,
+    scale: f32,
+    rot_rad: f32,
+    offset_norm: vec2<f32>,
+) -> f32 {
+    let f = max(0.01, scale);
+    let level = max(0.0, floor(log2(1.0 / f) + 0.0001));
+    let c = cos(rot_rad);
+    let s = sin(rot_rad);
+    let px = doc_coord - vec2<f32>(0.5);
+    let texel = vec2<f32>(px.x * c - px.y * s, px.x * s + px.y * c) / f
+        + vec2<f32>(0.5 * exp2(level));
+    let uv = texel / max(paper_size, vec2<f32>(1.0)) + offset_norm;
+    return textureSampleLevel(paper_tex, paper_sampler, uv, level).r;
+}
+
+// Brightness runs from -150 to 150 and contrast from -50 to 100, both in 8-bit steps.
+fn photoshop_paper_tone(raw: f32, brightness: f32, contrast: f32, inverted: bool) -> f32 {
+    let t = raw * 255.0;
+    var v: f32;
+    if (contrast > 99.9) {
+        // Full contrast is a threshold, and the middle gray counts as light.
+        v = select(0.0, 255.0, t + brightness > 126.5);
+    } else if (contrast >= 0.0) {
+        let k = 1.0 / max(1e-6, 1.0 - contrast * 0.01);
+        v = k * (clamp(t + brightness, 0.0, 255.0) - 127.0) + 127.0;
+    } else {
+        v = (1.0 + contrast * 0.01) * (t - 127.0) + 127.0 + brightness;
+    }
+    v = clamp(v, 0.0, 255.0) / 255.0;
+    return select(v, 1.0 - v, inverted);
+}
+
+// Tip coverage `a` under the texture value `v` at `depth`. The mode codes are those of
+// `CspPaperTextureMode`.
+fn photoshop_texture_blend(a: f32, v: f32, depth: f32, mode: u32) -> f32 {
+    let q = round(clamp(depth, 0.0, 1.0) * 255.0) / 255.0;
+    let paper = 1.0 - q * (1.0 - v);
+    var r: f32;
+    switch (mode) {
+        case 0u: { r = a - q * v; }
+        case 2u: { r = min(a, paper); }
+        case 3u: {
+            let m = mix(0.5, v, q);
+            r = select(1.0 - 2.0 * (1.0 - a) * (1.0 - m), 2.0 * a * m, a < 0.5);
+        }
+        case 6u: { r = select(1.0 - (1.0 - a) / max(paper, 1e-4), 1.0, a >= 0.999); }
+        case 7u: { r = a + paper - 1.0; }
+        case 8u: { r = 12.0 * q * a - v; }
+        case 9u: { r = a / max(1.0 - q * v, 1e-4); }
+        case 10u: { r = 3.0 * a - 2.0 * (1.0 - paper); }
+        case 11u: {
+            let raised = 12.0 * q * a;
+            r = max(raised - v, raised * (1.0 - v));
+        }
+        default: { r = a * paper; }
+    }
+    return clamp(r, 0.0, 1.0);
+}
+
+// Grain in the half-transparent parts of a tip. It stays put on the canvas, so overlapping dabs
+// keep it.
+fn photoshop_tip_noise(a: f32, doc_coord: vec2<f32>, dab_center: vec2<f32>) -> f32 {
+    let p = vec2<u32>(vec2<i32>(floor(doc_coord)) + vec2<i32>(65536));
+    // Each dab gets its own grain, so strokes with close dabs fill in.
+    let seed = bitcast<vec2<u32>>(dab_center);
+    var h = p.x * 1664525u + p.y * 1013904223u + seed.x * 747796405u + (seed.y ^ (seed.y >> 13u)) * 2891336453u;
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    let n = f32(h & 65535u) / 65535.0 - 0.5;
+    return clamp(a + n * 4.0 * a * (1.0 - a), 0.0, 1.0);
+}
+
+// Photoshop wet edges: solid paint turns see-through, the soft rim keeps its strength.
+fn photoshop_wet_edge(a: f32) -> f32 {
+    let rim = smoothstep(0.0, 0.5, a);
+    return a * mix(1.0, 1.6, rim) * (1.0 - 0.62 * smoothstep(0.5, 1.0, a));
+}
+"#;
+
+/// Shared WGSL paper grain sampling & 9-mode CSP paper texture modulation. Needs
+/// [`PHOTOSHOP_TEXTURE_WGSL`].
 pub const PAPER_GRAIN_WGSL: &str = r#"
 fn sample_paper_grain_height(
     paper_tex: texture_2d<f32>,
@@ -39,6 +129,19 @@ fn sample_paper_grain_height(
     contrast: f32,
     invert_flag: u32,
 ) -> f32 {
+    let photoshop = (invert_flag & 2u) != 0u;
+    if (photoshop && mapping_mode == 0u) {
+        let raw = photoshop_paper_raw(
+            paper_tex,
+            paper_sampler,
+            doc_coord,
+            paper_size,
+            scale,
+            rot_rad,
+            offset_norm,
+        );
+        return photoshop_paper_tone(raw, brightness, contrast, (invert_flag & 1u) != 0u);
+    }
     let safe_scale = max(0.05, scale);
     // Built-in surface heightfields are 1024x1024 (2x high-DPI for 512x512 logical doc px),
     // matching NaturalPaint's `texels_per_px = select(1.0, 2.0, dims.x >= 768.0)`.
@@ -96,13 +199,16 @@ fn sample_paper_grain_height(
     );
     // Paper textures are stored as 1-channel R8Unorm luminance heightfields (r = Rec.601 luma).
     var h = (sample_a.r + sample_b.r) * 0.5;
+    if (photoshop) {
+        return photoshop_paper_tone(h, brightness, contrast, (invert_flag & 1u) != 0u);
+    }
 
     // Apply brightness (-100..100 normalized to -1..1) and contrast (-100..100)
     let b_norm = clamp(brightness * 0.01, -1.0, 1.0);
     let c_norm = clamp(contrast * 0.01, -0.95, 0.99);
     let c_gain = (1.0 + c_norm) / max(0.05, 1.0 - c_norm * 0.85);
     h = clamp((h - 0.5) * c_gain + 0.5 + b_norm * 0.5, 0.0, 1.0);
-    if (invert_flag != 0u) {
+    if ((invert_flag & 1u) != 0u) {
         h = 1.0 - h;
     }
     return h;
@@ -121,6 +227,9 @@ fn apply_csp_paper_texture_mode(
 ) -> f32 {
     if (strength <= 0.001 || a_in <= 0.0005) {
         return a_in;
+    }
+    if (mode >= 32u) {
+        return photoshop_texture_blend(a_in, h_raw, strength, mode - 32u);
     }
     let s = clamp(strength, 0.0, 1.0);
     // Higher stylus pressure penetrates progressively deeper into paper valleys when
@@ -219,6 +328,43 @@ fn apply_csp_paper_texture_mode(
 /// Shared analytical elliptical SDF AA + C1-continuous hardness falloff WGSL helper.
 /// Used identically across `BRUSH_DAB_TILE_WGSL`, `STROKE_DAB_COMPUTE_WGSL`, and `cs_color_mix_stamp`.
 pub const ANALYTICAL_ELLIPSE_SDF_WGSL: &str = r#"
+// Photoshop's round tip. `local_unit` spans the dab including its soft edge, see `photoshop_edge`
+// in `dynamics.rs`.
+fn photoshop_round_tip(
+    local_unit: vec2<f32>,
+    half_size: vec2<f32>,
+    hardness: f32,
+    crisp: bool,
+) -> f32 {
+    let soft = 1.0 - hardness;
+    let k = (hardness - 0.5) * 4.0;
+    let start = 1.0 - pow(soft, 1.531 - 0.11 * k - 0.031 * k * k);
+    let width = 0.659 * pow(soft, 1.278 - 0.0655 * k - 0.0125 * k * k);
+    let reach = max(1.0, start + 2.497 * width);
+    let r = length(local_unit) * reach;
+    if (crisp) {
+        return select(0.0, 1.0, r <= 1.0);
+    }
+    let tip_half = max(half_size / reach, vec2<f32>(0.125));
+    let long_half = max(tip_half.x, tip_half.y);
+    let grad_len = length(local_unit * reach / tip_half);
+    let edge_px = select(-min(tip_half.x, tip_half.y), (r - 1.0) * r / max(grad_len, 1e-5), r > 1e-5);
+    // Photoshop's anti-aliased rim: a slightly blurred step just inside the brush size. An ellipse is
+    // a squeezed circle, so its flat sides squeeze the rim too and only keep the blur of resampling.
+    let size = long_half * 2.0;
+    let diagonal = 2.0 * abs(local_unit.x * local_unit.y) / max(dot(local_unit, local_unit), 1e-6);
+    let inset = 0.14 + 0.22 * clamp((size - 20.0) / 80.0, 0.0, 1.0)
+        + 0.24 * clamp((size - 200.0) / 100.0, 0.0, 1.0)
+        - 0.1 * clamp((size - 60.0) / 120.0, 0.0, 1.0) * diagonal * diagonal;
+    let squeeze = clamp(r / max(long_half * grad_len, 1e-5), 0.0, 1.0);
+    let blur = sqrt(0.28 + 0.21 * squeeze * squeeze);
+    let z = clamp((edge_px + inset * squeeze) / blur, -4.0, 4.0);
+    let hard = 1.0 / (1.0 + exp(z * (1.5976 + 0.07056 * z * z)));
+    let fall = max(0.0, r - start) / max(width, 1e-4);
+    let width_px = width * min(tip_half.x, tip_half.y);
+    return mix(hard, exp(-fall * fall), clamp(width_px / 1.2, 0.0, 1.0));
+}
+
 fn eval_analytical_ellipse_shape(
     local_unit: vec2<f32>,
     half_size: vec2<f32>,
@@ -226,6 +372,10 @@ fn eval_analytical_ellipse_shape(
     aa_level: u32,
     mono_1bit: bool,
 ) -> f32 {
+    if (hardness >= 2.0) {
+        let crisp = aa_level == 0u || mono_1bit;
+        return photoshop_round_tip(local_unit, half_size, hardness - 2.0, crisp);
+    }
     let r = length(local_unit);
     if (aa_level == 0u || mono_1bit) {
         return select(0.0, 1.0, r <= 1.0);
@@ -456,6 +606,7 @@ struct VsOut {{
     @location(4) bg_grain: vec4<f32>,
     @location(5) tip_params: vec4<f32>,
     @location(6) extra: vec4<f32>,
+    @location(7) @interpolate(flat) dab_center: vec2<f32>,
 }};
 
 fn quad_corner(vid: u32) -> vec2<f32> {{
@@ -524,6 +675,7 @@ fn vs_tile(@builtin(vertex_index) vid: u32, inst: DabInstance) -> VsOut {{
         ),
     );
     out.extra = inst.extra;
+    out.dab_center = inst.pos_size.xy;
     return out;
 }}
 
@@ -581,9 +733,11 @@ fn vs_viewport(@builtin(vertex_index) vid: u32, inst: DabInstance) -> VsOut {{
         ),
     );
     out.extra = inst.extra;
+    out.dab_center = inst.pos_size.xy;
     return out;
 }}
 
+{PHOTOSHOP_TEXTURE_WGSL}
 {PAPER_GRAIN_WGSL}
 
 {ANALYTICAL_ELLIPSE_SDF_WGSL}
@@ -676,7 +830,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
         u.stroke_rand_offset,
     );
 
-    var alpha = clamp(shape_a * in.color_rgba.a * in.tip_params.z, 0.0, 1.0);
+    // Photoshop lays the texture into the tip and lets the flow thin the result.
+    let photoshop = (u.flags1.w & 2u) != 0u;
+    let flow = select(1.0, in.color_rgba.a, photoshop);
+    var alpha = clamp(
+        shape_a * select(in.color_rgba.a, 1.0, photoshop) * in.tip_params.z,
+        0.0,
+        1.0,
+    );
+    if ((u.flags1.w & 4u) != 0u) {{
+        alpha = photoshop_tip_noise(alpha, in.doc_coord, in.dab_center);
+    }}
 
     // Per-dab paper grain modulation (`paperTextureApplyEachPlot == true`)
     if (u.flags1.x != 0u && in.bg_grain.w > 0.001 && alpha > 0.001) {{
@@ -709,6 +873,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {{
     if (aa_level == 0u || mono_1bit) {{
         alpha = step(0.5, alpha);
     }}
+    alpha *= flow;
     if (alpha <= 0.001) {{
         discard;
     }}
@@ -845,6 +1010,7 @@ struct GpuBrushDab {{
 @group(0) @binding(6) var paper_sampler: sampler;
 @group(0) @binding(7) var out_tile: texture_storage_2d<rgba16float, write>;
 
+{PHOTOSHOP_TEXTURE_WGSL}
 {PAPER_GRAIN_WGSL}
 
 {ANALYTICAL_ELLIPSE_SDF_WGSL}
@@ -959,7 +1125,13 @@ fn composite_dab(
         rgb = apply_color_streaks(rgb, position, streaks.x, u.stroke_rand_offset);
     }}
 
-    var alpha = clamp(shape_a * dab.color_rgba.a * fp.z, 0.0, 1.0);
+    // Photoshop lays the texture into the tip and lets the flow thin the result.
+    let photoshop = (u.flags1.w & 2u) != 0u;
+    let flow = select(1.0, dab.color_rgba.a, photoshop);
+    var alpha = clamp(shape_a * select(dab.color_rgba.a, 1.0, photoshop) * fp.z, 0.0, 1.0);
+    if ((u.flags1.w & 4u) != 0u) {{
+        alpha = photoshop_tip_noise(alpha, doc_coord, dab.pos_size.xy);
+    }}
     if (u.flags1.x != 0u && dab.bg_grain.w > 0.001 && alpha > 0.001) {{
         let grain_h = sample_paper_grain_height(
             paper_tex,
@@ -990,6 +1162,7 @@ fn composite_dab(
     if (aa_level == 0u || mono_1bit) {{
         alpha = step(0.5, alpha);
     }}
+    alpha *= flow;
     if (alpha <= 0.0005) {{
         return acc;
     }}
@@ -1328,16 +1501,16 @@ struct StrokePostUniforms {{
     grain_strength: f32,
     avg_pressure: f32,
     stroke_angle_rad: f32,
-    _pad0: f32,
+    photoshop_wet_edge: f32,
     _pad1: f32,
     _pad2: f32,
     // Per-stroke paper of the second brush:
     // dual_paper0 = [size.x, size.y, scale, rot_rad], dual_paper1 = [brightness, contrast, strength, 0]
     dual_paper0: vec4<f32>,
     dual_paper1: vec4<f32>,
-    // dual_paper_flags = [apply, paper_mode, mapping_mode, invert | emphasize << 1]
+    // dual_paper_flags = [apply, paper_mode, mapping_mode, invert | photoshop << 1 | emphasize << 8]
     dual_paper_flags: vec4<u32>,
-    // slots = [primary_slot, secondary_slot, dual_enabled, dual_mode]
+    // slots = [primary_slot, secondary_slot, dual_enabled, dual_mode (32+: Photoshop texture math)]
     slots: vec4<i32>,
     // paper_flags = [apply_stroke_paper, paper_mode, mapping_mode, invert_flag]
     paper_flags: vec4<u32>,
@@ -1357,6 +1530,7 @@ struct StrokePostBatch {{
 @group(0) @binding(5) var out_tile: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(6) var dual_paper_tex: texture_2d<f32>;
 
+{PHOTOSHOP_TEXTURE_WGSL}
 {PAPER_GRAIN_WGSL}
 
 {DUAL_BRUSH_COMBINE_WGSL}
@@ -1449,14 +1623,14 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 u.stroke_rand_offset,
                 u.dual_paper1.x,
                 u.dual_paper1.y,
-                u.dual_paper_flags.w & 1u,
+                u.dual_paper_flags.w & 3u,
             );
             s_a = apply_csp_paper_texture_mode(
                 s_a,
                 h,
                 u.dual_paper1.z,
                 u.dual_paper_flags.y,
-                u.dual_paper_flags.w >> 1u,
+                u.dual_paper_flags.w >> 8u,
                 s_a,
             );
         }}
@@ -1464,6 +1638,8 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         var new_a = out_a;
         if (u.extra_flags.z != 0u) {{
             rgb = combine_dual_rgb(rgb, s_rgb, s_a, dual_mode);
+        }} else if (dual_mode >= 32u) {{
+            new_a = photoshop_texture_blend(clamp(out_a, 0.0, 1.0), clamp(s_a, 0.0, 1.0), 1.0, dual_mode - 32u);
         }} else {{
             new_a = combine_dual_alpha(out_a, s_a, dual_mode);
         }}
@@ -1479,6 +1655,9 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         out_a = stroke_paper_alpha(u, out_a, local_x, local_y);
     }}
 
+    if (u.photoshop_wet_edge > 0.0) {{
+        out_a = mix(out_a, photoshop_wet_edge(clamp(out_a, 0.0, 1.0)), u.photoshop_wet_edge);
+    }}
     if (u.extra_flags.y != 0u) {{
         out_a = step(0.5, out_a);
     }}

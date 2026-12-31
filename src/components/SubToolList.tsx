@@ -1,6 +1,8 @@
 import React, {
+  Activity,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useId,
   useLayoutEffect,
@@ -51,6 +53,7 @@ import {
   CspBrush,
   DecorationCategory,
   isBrushLikeTool,
+  ToolType,
 } from '../types/editor';
 import type { BrushListStyle, DensityPreset } from '../types/appearance';
 import { PanelHeaderSlot } from './panelHeaderSlot';
@@ -60,6 +63,7 @@ import {
   exportBrushToInkbFile,
   describeBrushPackImport,
   importBrushFiles,
+  brushImportBatches,
   importBrushPack,
   isBrushPackFileName,
   isSupportedBrushFileName,
@@ -99,7 +103,7 @@ import {
   saveActivePresetId,
 } from '../utils/brushPresetManager';
 import {
-  selectActiveSubToolPresetId,
+  selectPaletteTool,
   useToolStore,
   useUiStore,
   uiStoreActions,
@@ -120,8 +124,17 @@ import {
   isBuiltinGroupTab,
   isBuiltinTargetGroupId,
   isDecorationCustomGroup,
+  SubToolGroupScope,
+  SubToolListKind,
+  getSectionListKind,
+  getNavigableSubToolGroups,
+  resolveShownTab,
+  isEraserSubTool,
 } from '../utils/subToolGroups';
-import { activateSubToolPreset } from '../utils/subToolNavigation';
+import {
+  activateSubToolPreset,
+  TOOL_DISPLAY_LABELS,
+} from '../utils/subToolNavigation';
 import { useExtraCommandStore } from '../stores/useExtraCommandStore';
 import {
   DEFAULT_COMMANDS,
@@ -731,6 +744,10 @@ function detectBrushDropTarget(
     }
   }
 
+  // Rows and sections continue below the button bar when the list is scrolled
+  const actionBar = rootEl.querySelector?.('[data-subtool-actions]');
+  if (actionBar && pointInRect(clientX, clientY, actionBar.getBoundingClientRect())) return null;
+
   // 3. Group tabs, only where the bar shows them: scrolled out tabs lie under other panels.
   // Empty space on the bar -> CSP drag-to-create new group! A row that is too long has none:
   // its gaps and its end belong to the nearest tab.
@@ -818,12 +835,14 @@ function detectCustomGroupTabDropTarget(
   return null;
 }
 
-export const SubToolList: React.FC<SubToolListProps> = React.memo(
-  ({ customBrushes, setCustomBrushes }) => {
+const SubToolListOfTool: React.FC<SubToolListProps & { tool: ToolType }> = React.memo(
+  ({ tool: paletteTool, customBrushes, setCustomBrushes }) => {
     const { t, td } = useI18n();
-    const currentTool = useToolStore((s) => s.tool);
-    const activePreset = useToolStore(selectActiveSubToolPresetId);
+    const activePreset = useToolStore((s) =>
+      paletteTool === 'eraser' ? s.activeEraserPresetId : s.activePresetId
+    );
     const quickBrushIds = useWorkspaceStore((s) => s.quickBrushPanel.brushIds);
+    const quietPanels = useWorkspaceStore((s) => s.quietPanels);
     const quickBrushVisible = useWorkspaceStore((s) => s.quickBrushPanel.visible);
     const customGroups = useSubToolGroupStore((s) => s.groups);
     const activeTab = useSubToolGroupStore((s) => s.activeTab);
@@ -869,7 +888,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
     const isLightScheme = resolvedTheme.colorScheme === 'light';
     const previewInkColor = resolvedTheme.tokens['--ui-text-primary'];
     const previewSecondaryColor = resolvedTheme.tokens['--ui-text-muted'];
-    const isDecorationMode = currentTool === 'decoration';
+    const isDecorationMode = paletteTool === 'decoration';
 
     const quickBrushSet = useMemo(
       () => new Set(quickBrushIds.map((id) => migrateLegacyPresetId(id))),
@@ -897,13 +916,16 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
     const [deletedBuiltinIds, setDeletedBuiltinIds] = useState<string[]>(() =>
       getDeletedBuiltinBrushIds()
     );
-    useEffect(
-      () =>
-        subscribeDeletedBuiltinBrushesChanged(() => {
-          setDeletedBuiltinIds(getDeletedBuiltinBrushIds());
-        }),
-      []
-    );
+    useEffect(() => {
+      const update = () =>
+        setDeletedBuiltinIds((prev) => {
+          const next = getDeletedBuiltinBrushIds();
+          return next.join() === prev.join() ? prev : next;
+        });
+      // A hidden list does not hear of changes
+      update();
+      return subscribeDeletedBuiltinBrushesChanged(update);
+    }, []);
     const deletedBuiltinSet = useMemo(() => new Set(deletedBuiltinIds), [deletedBuiltinIds]);
 
     const extraCommands = useExtraCommandStore((s) => s.commands);
@@ -1027,13 +1049,45 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
     );
     const scopedCustomGroups = isDecorationMode ? decorationCustomGroups : brushCustomGroups;
 
+    // Brush and Eraser list their own brushes
+    const listKind: SubToolListKind | undefined =
+      paletteTool === 'eraser' || paletteTool === 'brush' ? paletteTool : undefined;
+    const newGroupScope = isDecorationMode ? 'decoration' : (listKind ?? 'brush');
+    const newGroupScopeRef = useRef<SubToolGroupScope>(newGroupScope);
+    newGroupScopeRef.current = newGroupScope;
+
+    /** Groups of the open list with the brushes they show there. Only what is rendered is filtered. */
+    const shownEntries = useMemo(
+      () =>
+        listKind &&
+        new Map(
+          getNavigableSubToolGroups(
+            customGroups,
+            customBrushes,
+            brushGroupOverrides,
+            builtinGroupOrders,
+            listKind
+          ).map((e) => [e.id, e.brushIds])
+        ),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [listKind, customGroups, customBrushes, brushGroupOverrides, builtinGroupOrders, deletedBuiltinIds]
+    );
+
     // Ensure activeTab remains valid if a custom group was deleted externally
     const effectiveActiveTab = useMemo(() => {
+      if (listKind && shownEntries) {
+        return resolveShownTab(
+          activeTab,
+          listKind,
+          shownEntries,
+          getEffectiveBrushGroupId(activePreset, customGroups, brushGroupOverrides, customBrushes)
+        );
+      }
       if (activeTab === 'all' || activeTab === 'custom' || isBuiltinGroupTab(activeTab)) {
         return activeTab;
       }
       return brushCustomGroups.some((g) => g.id === activeTab) ? activeTab : 'all';
-    }, [activeTab, brushCustomGroups]);
+    }, [activeTab, brushCustomGroups, listKind, shownEntries, activePreset, customGroups, brushGroupOverrides, customBrushes]);
 
     const effectiveActiveDecorationTab = useMemo(() => {
       if (activeDecorationTab === 'all' || isDecorationCategory(activeDecorationTab)) {
@@ -1086,6 +1140,21 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
 
     const builtinGroupMemberIdsRef = useRef(builtinGroupMemberIds);
     builtinGroupMemberIdsRef.current = builtinGroupMemberIds;
+
+    const shownCustomGroups = shownEntries
+      ? brushCustomGroups.filter((g) => shownEntries.has(g.id))
+      : scopedCustomGroups;
+    const shownSections = listKind
+      ? BUILTIN_BRUSH_SECTIONS.filter((sec) => getSectionListKind(sec.id) === listKind)
+      : BUILTIN_BRUSH_SECTIONS;
+    // A dragged brush can also be dropped on the sections of the other list, except a real eraser
+    const canDropOnOtherList =
+      activeBrushDrag !== null &&
+      getFactoryGroupIdForBrush(activeBrushDrag.presetId, customBrushes) !== 'eraser';
+    const tabSections = canDropOnOtherList
+      ? [...shownSections, ...BUILTIN_BRUSH_SECTIONS.filter((s) => !shownSections.includes(s))]
+      : shownSections;
+    const tabCustomGroups = activeBrushDrag ? scopedCustomGroups : shownCustomGroups;
 
     const handleTogglePinToQuickPanel = (
       presetId: BrushPresetId,
@@ -1185,14 +1254,14 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
 
     const handleImportBrush = async (
       file: File,
-      explicitTargetGroup?: CustomSubToolGroup | null
+      explicitTargetGroup?: CustomSubToolGroup | null,
+      together?: File[]
     ) => {
       setIsImportingSut(true);
       try {
         if (isBrushPackFileName(file.name)) {
           // A pack always lands in its own group, whichever group the import started from.
-          const pack = await importBrushPack(file);
-          saveActivePresetId(pack.brushes[0].id);
+          const pack = await importBrushPack(file, together);
           uiStoreActions.showToast(describeBrushPackImport(pack));
           return;
         }
@@ -1221,28 +1290,34 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
             const key = `custom-group:${targetGroup.id}`;
             return prev[key] ? { ...prev, [key]: false } : prev;
           });
-          if (isDecorationCustomGroup(targetGroup)) {
-            saveActiveDecorationPresetId(parsedBrush.id);
-          } else {
-            saveActivePresetId(parsedBrush.id);
-          }
-        } else if (isDecorationMode) {
+        } else if (isDecorationMode && parsedBrush.category !== 'eraser') {
           const targetDecoGroup = isDecorationCategory(effectiveActiveDecorationTab)
             ? effectiveActiveDecorationTab
             : 'deco-effect';
           for (const b of parsedBrushes) {
-            subToolGroupStoreActions.moveBrushToGroup(b.id, targetDecoGroup);
+            if (b.category !== 'eraser') {
+              subToolGroupStoreActions.moveBrushToGroup(b.id, targetDecoGroup);
+            }
           }
+        } else if (parsedBrush.category !== 'eraser') {
+          // The Eraser shows its own tab while another one is open: only the open one is a choice
+          const targetTab = effectiveActiveTab === 'eraser' ? activeTab : effectiveActiveTab;
+          if (isBuiltinGroupTab(targetTab)) {
+            for (const b of parsedBrushes) {
+              if (b.category !== 'eraser') {
+                subToolGroupStoreActions.moveBrushToGroup(b.id, targetTab);
+              }
+            }
+          }
+        }
+        const placed = useSubToolGroupStore.getState();
+        const erases = isEraserSubTool(parsedBrush.id, placed.groups, placed.brushGroupOverrides, [
+          parsedBrush,
+        ]);
+        if (erases) {
+          activateSubToolPreset(parsedBrush.id, [parsedBrush, ...customBrushes]);
+        } else if (targetGroup ? isDecorationCustomGroup(targetGroup) : isDecorationMode) {
           saveActiveDecorationPresetId(parsedBrush.id);
-        } else if (isBuiltinGroupTab(effectiveActiveTab)) {
-          for (const b of parsedBrushes) {
-            subToolGroupStoreActions.moveBrushToGroup(b.id, effectiveActiveTab);
-          }
-          if (effectiveActiveTab === 'eraser') {
-            activateSubToolPreset(parsedBrush.id);
-          } else {
-            saveActivePresetId(parsedBrush.id);
-          }
         } else {
           saveActivePresetId(parsedBrush.id);
         }
@@ -1314,6 +1389,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
 
     /** Removes what still points to deleted brushes and picks another brush if one was in use. */
     const cleanUpDeletedBrushes = (presetIds: BrushPresetId[], remainingCustom: CspBrush[]) => {
+      deleteSavedBrushSettings(...presetIds);
       const pinned = new Set(useWorkspaceStore.getState().quickBrushPanel.brushIds);
       for (const id of presetIds) {
         if (pinned.has(id) || pinned.has(migrateLegacyPresetId(id))) {
@@ -1342,7 +1418,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
       if (!presetIds.some((id) => id === activePreset || migrateLegacyPresetId(id) === normalizedActive)) {
         return;
       }
-      const fallbackId = currentTool === 'eraser'
+      const fallbackId = paletteTool === 'eraser'
         ? getFallbackEraserPresetId(remainingCustom, normalizedActive)
         : isDecorationMode
         ? DECORATION_BRUSHES.find(
@@ -1405,7 +1481,6 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
         setCustomBrushes(remainingCustom);
       } else {
         deleteBuiltinBrush(presetId);
-        deleteSavedBrushSettings(presetId);
       }
 
       cleanUpDeletedBrushes([presetId], remainingCustom);
@@ -1452,10 +1527,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
       if (!confirmed) return;
       setPickedIds(null);
       const remaining = customIds.length > 0 ? await deleteBrushesTogether(customIds) : customBrushes;
-      for (const id of builtinIds) {
-        deleteBuiltinBrush(id);
-        deleteSavedBrushSettings(id);
-      }
+      for (const id of builtinIds) deleteBuiltinBrush(id);
       cleanUpDeletedBrushes([...customIds, ...builtinIds], remaining);
       uiStoreActions.showToast(t('Deleted brushes: {count}', { count }));
     };
@@ -1478,18 +1550,23 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
 
     const handleCreateNewBrush = async () => {
       const id = `inkb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      // A new brush made with the Eraser is an eraser
+      const openSection =
+        listKind === 'eraser'
+          ? 'eraser'
+          : isBuiltinGroupTab(effectiveActiveTab)
+            ? effectiveActiveTab
+            : null;
       const base = buildExportableBrush(
-        !isDecorationMode && effectiveActiveTab === 'eraser'
-          ? ERASER_PRESET_ID
-          : DEFAULT_BRUSH_PRESET_ID,
+        !isDecorationMode && openSection === 'eraser' ? ERASER_PRESET_ID : DEFAULT_BRUSH_PRESET_ID,
         customBrushes
       );
       const targetCategory: BrushCategory = isDecorationMode
         ? isDecorationCategory(effectiveActiveDecorationTab)
           ? effectiveActiveDecorationTab
           : 'deco-effect'
-        : isBuiltinGroupTab(effectiveActiveTab) && !isDecorationCategory(effectiveActiveTab)
-          ? effectiveActiveTab
+        : openSection && !isDecorationCategory(openSection)
+          ? openSection
           : 'pen';
       const newBrush: CspBrush = {
         ...base,
@@ -1508,8 +1585,8 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
         );
       } else if (activeCustomGroup) {
         subToolGroupStoreActions.moveBrushToGroup(newBrush.id, activeCustomGroup.id);
-      } else if (isBuiltinGroupTab(effectiveActiveTab)) {
-        subToolGroupStoreActions.moveBrushToGroup(newBrush.id, effectiveActiveTab);
+      } else if (openSection) {
+        subToolGroupStoreActions.moveBrushToGroup(newBrush.id, openSection);
       }
       activateSubToolPreset(newBrush.id, [newBrush, ...customBrushes]);
       uiStoreActions.setBrushStudioModalOpen(true);
@@ -1547,7 +1624,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
       const created = subToolGroupStoreActions.createGroup({
         name: newGroupName.trim() || t('Custom Group {n}', { n: scopedCustomGroups.length + 1 }),
         color: newGroupColor,
-        toolScope: isDecorationMode ? 'decoration' : 'brush',
+        toolScope: newGroupScope,
         selectTab: true,
       });
       setIsCreatingGroup(false);
@@ -1556,15 +1633,15 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
     };
 
     const handleCreateGroupFromBrush = useCallback((presetId: BrushPresetId, brushName: string) => {
-      const decoScope = useToolStore.getState().tool === 'decoration';
+      const toolScope = newGroupScopeRef.current;
       const existingCount = useSubToolGroupStore
         .getState()
-        .groups.filter((g) => (decoScope ? isDecorationCustomGroup(g) : !isDecorationCustomGroup(g)))
+        .groups.filter((g) => isDecorationCustomGroup(g) === (toolScope === 'decoration'))
         .length;
       const created = subToolGroupStoreActions.createGroup({
         name: t('Custom Group {n}', { n: existingCount + 1 }),
         color: SUBTOOL_GROUP_COLOR_SWATCHES[1]?.hex ?? null,
-        toolScope: decoScope ? 'decoration' : 'brush',
+        toolScope,
         initialBrushIds: [presetId],
         selectTab: true,
       });
@@ -1747,11 +1824,22 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
 
     // The tabs are one scrolling row: the active one stays in view. Nothing moves under a pressed
     // pointer, a click (a double-click must not hit the neighbour) or a group that was dropped.
-    const shownTab = isDecorationMode ? activeDecorationTab : activeTab;
-    // Brushes that are no longer shown must not be deleted along with the others
-    useEffect(() => setPickedIds(null), [shownTab, isDecorationMode]);
-    const hasImportedTab = builtinGroupMemberIds.custom.length > 0;
-    const customTabs = JSON.stringify(scopedCustomGroups.map((g) => [g.id, g.name]));
+    const shownTab = isDecorationMode ? activeDecorationTab : effectiveActiveTab;
+    // When other brushes are shown or the list is hidden: brushes that are no longer shown must not
+    // be deleted along with the others, and a menu must not be open when the list comes back
+    useEffect(
+      () => () => {
+        setPickedIds(null);
+        setBrushContextMenu(null);
+        setGroupContextMenu(null);
+        setSectionMenu(null);
+      },
+      [shownTab, isDecorationMode, listKind]
+    );
+    const hasImportedTab =
+      builtinGroupMemberIds.custom.length > 0 &&
+      (listKind !== 'eraser' || canDropOnOtherList);
+    const customTabs = JSON.stringify(shownCustomGroups.map((g) => [g.id, g.name]));
     const showActiveTab = useCallback(() => {
       const strip = tabStripRef.current;
       const tab = strip?.querySelector?.('[data-active-tab="true"]');
@@ -1760,7 +1848,31 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
       if (isStaying || strip?.matches?.(':active')) return;
       tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }, []);
-    useEffect(showActiveTab, [shownTab, isDecorationMode, hasImportedTab, customTabs, showActiveTab]);
+    useEffect(showActiveTab, [shownTab, isDecorationMode, listKind, hasImportedTab, customTabs, showActiveTab]);
+
+    // When this list is shown, not on each brush click: open and show the active brush. It comes from the
+    // stores, because a list that was hidden still has the values of its last render here
+    useEffect(() => {
+      if (!listKind) return;
+      const { activeEraserPresetId, activePresetId } = useToolStore.getState();
+      const { groups, brushGroupOverrides: overrides } = useSubToolGroupStore.getState();
+      const presetId = listKind === 'eraser' ? activeEraserPresetId : activePresetId;
+      const groupId = getEffectiveBrushGroupId(presetId, groups, overrides, customBrushesRef.current);
+      const key = groups.some((g) => g.id === groupId) ? `custom-group:${groupId}` : groupId;
+      setCollapsedSections((prev) => (prev[key] ? { ...prev, [key]: false } : prev));
+      const timer = setTimeout(() => {
+        const rows = scrollListRef.current?.querySelectorAll?.('[data-subtool-drop-row]') ?? [];
+        Array.from(rows)
+          .find(
+            (el) =>
+              el.getAttribute('data-subtool-drop-row') ===
+              `${groupId}|${migrateLegacyPresetId(presetId)}`
+          )
+          ?.scrollIntoView?.({ block: 'nearest' });
+      });
+      return () => clearTimeout(timer);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     useEffect(() => {
       const strip = tabStripRef.current;
       if (!strip || typeof ResizeObserver === 'undefined') return;
@@ -1946,6 +2058,16 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
         const updateTarget = () => {
           if (!isDragging) return;
           latestTarget = detectBrushDropTarget(pointerX, pointerY, presetId, rootRef.current);
+          // A real eraser only leaves its section for a custom group
+          if (
+            latestTarget &&
+            'groupId' in latestTarget &&
+            latestTarget.groupId !== 'eraser' &&
+            isBuiltinTargetGroupId(latestTarget.groupId) &&
+            getFactoryGroupIdForBrush(presetId, customBrushesRef.current) === 'eraser'
+          ) {
+            latestTarget = null;
+          }
           setActiveBrushDrag({
             presetId,
             name,
@@ -2291,7 +2413,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
       const name = custom ? custom.name : builtin ? builtin.name : presetId;
       const displayName = custom ? custom.name : builtin ? td(builtin.name, 'brushName') : td(presetId, 'brushName');
       const isSelected =
-        isBrushLikeTool(currentTool) &&
+        isBrushLikeTool(paletteTool) &&
         (activePreset === presetId ||
           (!activePreset &&
             presetId ===
@@ -2601,7 +2723,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
             onClick={(e) => handleBrushClick(e, presetId)}
             onContextMenu={(e) => openBrushMenu(e, presetId, name, custom)}
             title={rowTitle}
-            className={`relative group w-full flex items-center gap-1.5 ${listMetrics.compactRowClass} rounded-ui-xs border text-left transition-colors cursor-pointer select-none ${
+            className={`@container relative group w-full flex items-center gap-1.5 ${listMetrics.compactRowClass} rounded-ui-xs border text-left transition-colors cursor-pointer select-none ${
               isBeingDragged
                 ? 'opacity-40 bg-ui-control-hover border-transparent'
                 : isSelected
@@ -2630,7 +2752,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
               />
             )}
 
-            <span className="w-4 h-4 rounded-ui-xs bg-ui-input/45 flex items-center justify-center shrink-0">
+            <span className="w-4 h-4 rounded-ui-xs bg-ui-input/45 flex @max-[7rem]:hidden items-center justify-center shrink-0">
               {renderBrushTipIcon(builtin, custom, 'w-3 h-3')}
             </span>
 
@@ -2660,7 +2782,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
               </span>
             )}
 
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0 @max-[7rem]:absolute @max-[7rem]:right-0.5 @max-[7rem]:rounded-ui-xs @max-[7rem]:bg-ui-elevated @max-[7rem]:opacity-0 group-hover:opacity-100 focus-within:opacity-100">
               <button
                 type="button"
                 data-testid={`subtool-quick-pin-${presetId}`}
@@ -2749,7 +2871,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           {/* Miniature tip silhouette well */}
           {!isSimplified && (
             <span
-              className={`${listMetrics.tipWellClass} rounded-ui-xs bg-ui-input/55 flex items-center justify-center shrink-0 ${
+              className={`${listMetrics.tipWellClass} rounded-ui-xs bg-ui-input/55 flex @max-[8rem]:hidden items-center justify-center shrink-0 ${
                 isSelected ? 'text-ui-primary' : 'text-ui-icon-muted group-hover:text-ui-primary'
               }`}
             >
@@ -2826,7 +2948,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           {/* Crisp Theme-Adaptive Stroke Curve Preview */}
           <div
             className={`flex items-center justify-end relative ${
-              listMetrics.stacked ? 'w-full min-w-0' : 'shrink-0'
+              listMetrics.stacked ? 'w-full min-w-0' : 'shrink-0 @max-[9rem]:min-w-5'
             }`}
           >
             <BrushPreview
@@ -2837,7 +2959,9 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
               width={listMetrics.stacked ? undefined : listMetrics.strokeW}
               height={listMetrics.strokeH}
               lazy
-              className={isSelected ? 'opacity-100' : 'opacity-80 group-hover:opacity-100 transition-opacity'}
+              className={`${listMetrics.stacked ? '' : '@max-[9rem]:hidden'} ${
+                isSelected ? 'opacity-100' : 'opacity-80 group-hover:opacity-100 transition-opacity'
+              }`}
             />
 
             {/* Hover action pill overlaid cleanly over right edge (zero layout shift) */}
@@ -2898,7 +3022,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
         activeBrushDrag?.target?.kind === 'group-section' &&
         activeBrushDrag.target.groupId === group.id;
 
-      const resolvedMembers = group.brushIds
+      const resolvedMembers = (shownEntries?.get(group.id) ?? group.brushIds)
         .map((bid) => resolveMemberEntry(bid))
         .filter((x): x is NonNullable<typeof x> => x !== null);
 
@@ -3154,7 +3278,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
     const deletesPicked =
       pickedBrushes.length > 1 &&
       Boolean(brushContextMenu && pickedIds?.has(brushContextMenu.presetId));
-    const importedMemberIds = builtinGroupMemberIds.custom;
+    const importedMemberIds = listKind === 'eraser' ? [] : builtinGroupMemberIds.custom;
     const isCreateGroupDropActive = activeBrushDrag?.target?.kind === 'create-group';
     // The simplified design keeps groups and actions in a menu. They come out while a brush is
     // dragged, because they are where it can be dropped.
@@ -3162,6 +3286,11 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
     const shownGroupId = isDecorationMode ? effectiveActiveDecorationTab : effectiveActiveTab;
     const shownGroupLabel =
       shownGroupId === 'all' ? t('All') : td(getGroupDisplayLabel(shownGroupId, customGroups));
+    const toolLabel = listKind === 'eraser' && !isSimplified && headerSlot && (
+      <span data-testid="subtool-tool-label" className="truncate text-[11px] text-ui-muted">
+        {t(TOOL_DISPLAY_LABELS[paletteTool])}
+      </span>
+    );
     const groupMenuTrigger = isSimplified && (
       <button
         ref={groupMenuTriggerRef}
@@ -3171,7 +3300,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
         aria-expanded={isGroupMenuOpen}
         title={t('Brush groups and actions')}
         onClick={() => setIsGroupMenuOpen((open) => !open)}
-        className="h-7 max-w-full px-2 rounded-ui-sm flex items-center gap-1.5 text-[11px] text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover cursor-pointer"
+        className="h-7 min-w-0 max-w-full px-2 rounded-ui-sm flex items-center gap-1.5 text-[11px] text-ui-secondary hover:text-ui-primary hover:bg-ui-control-hover cursor-pointer"
       >
         <span className="truncate">{shownGroupLabel}</span>
         <ChevronDown className="w-3 h-3 shrink-0" />
@@ -3203,6 +3332,110 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
         'flex-1 min-w-0 pl-2 pr-4 scroll-px-4 flex items-center gap-0.5 overflow-x-auto overflow-y-hidden no-scrollbar [mask-image:linear-gradient(to_right,transparent,black_8px,black_calc(100%-16px),transparent)]',
     };
 
+    // Quiet panels keep the brush buttons below the list; the group menu has its own place for them
+    const isActionBarBelow = quietPanels && !isGroupMenu;
+    const actionBar = (
+      <div
+        data-subtool-actions
+        className={`px-1.5 flex flex-wrap items-center justify-between gap-0.5 shrink-0 bg-ui-header ${
+          isActionBarBelow ? 'py-0.5 border-t border-ui-subtle' : 'pt-0.5'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-0.5">
+          {!activeBrushDrag && (
+            <IconButton
+              size="xs"
+              onClick={handleCreateNewBrush}
+              title={t('Create New Brush in Brush Studio')}
+              icon={<Plus className="w-3 h-3" />}
+              label={t('New')}
+            />
+          )}
+          {/* Makes room for its label while a brush is dragged: it is a drop target too */}
+          <IconButton
+            size="xs"
+            data-testid="subtool-create-group-btn"
+            data-subtool-drop="create-group"
+            active={isCreatingGroup || isCreateGroupDropActive}
+            onClick={() => {
+              setIsCreatingGroup((v) => !v);
+              setNewGroupName('');
+            }}
+            title={t('Create Custom Sub Tool Group (click or Ctrl+drag any brush here)')}
+            aria-label={t('Create Custom Sub Tool Group')}
+            icon={<FolderPlus className="w-3 h-3" />}
+            label={activeBrushDrag ? t('New Group') : undefined}
+            className={activeBrushDrag ? 'border-dashed border-ui-accent-border' : undefined}
+          />
+          {!activeBrushDrag && (
+            <>
+              <IconButton
+                size="xs"
+                onClick={() => void handleDuplicateActiveBrush()}
+                title={t('Duplicate Active Brush')}
+                icon={<Copy className="w-2.5 h-2.5" />}
+              />
+              <IconButton
+                size="xs"
+                onClick={() => uiStoreActions.setBrushStudioModalOpen(true)}
+                title={t('Edit Active Brush in Brush Studio')}
+                icon={<Sliders className="w-2.5 h-2.5" />}
+              />
+            </>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-0.5">
+          {deletedBuiltinIds.length > 0 && (
+            <IconButton
+              size="xs"
+              data-testid="subtool-restore-defaults-btn"
+              onClick={() => void handleRestoreDefaultBrushes()}
+              title={t('Restore Default Brushes ({count} deleted)', {
+                count: deletedBuiltinIds.length,
+              })}
+              icon={<RotateCcw className="w-2.5 h-2.5" />}
+            />
+          )}
+          <IconButton
+            size="xs"
+            variant="warning"
+            data-testid="subtool-toggle-quick-brush-panel"
+            active={quickBrushVisible}
+            onClick={() => workspaceStoreActions.toggleQuickBrushPanelVisible()}
+            title={
+              quickBrushVisible
+                ? t('Hide Quick-Access Brush Panel (Shift+B)')
+                : t('Show Quick-Access Brush Panel (Shift+B)')
+            }
+            aria-pressed={quickBrushVisible}
+            icon={<Star className="w-2.5 h-2.5" fill={quickBrushVisible ? 'currentColor' : 'none'} />}
+          />
+          <IconButton
+            size="xs"
+            onClick={() => {
+              pendingImportTargetGroupRef.current = null;
+              sutInputRef.current?.click();
+            }}
+            title={t('Import Brush (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)')}
+            icon={<FolderDown className="w-2.5 h-2.5" />}
+          />
+          <IconButton
+            size="xs"
+            onClick={() =>
+              handleExportBrush(
+                activePreset ||
+                  (isDecorationMode
+                    ? DEFAULT_DECORATION_PRESET_ID || DEFAULT_BRUSH_PRESET_ID
+                    : DEFAULT_BRUSH_PRESET_ID)
+              )
+            }
+            title={t('Export Active Brush (.inkb)')}
+            icon={<Download className="w-2.5 h-2.5" />}
+          />
+        </div>
+      </div>
+    );
+
     return (
       <div
         ref={rootRef}
@@ -3214,12 +3447,18 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           isSimplified ? 'relative' : ''
         }`}
       >
-        {groupMenuTrigger &&
-          (headerSlot ? (
-            createPortal(groupMenuTrigger, headerSlot)
-          ) : (
-            <div className="px-1.5 pt-1 flex shrink-0">{groupMenuTrigger}</div>
-          ))}
+        {headerSlot
+          ? (toolLabel || groupMenuTrigger) &&
+            createPortal(
+              <div className="flex items-center gap-1 min-w-0">
+                {toolLabel}
+                {groupMenuTrigger}
+              </div>,
+              headerSlot
+            )
+          : groupMenuTrigger && (
+              <div className="px-1.5 pt-1 flex shrink-0">{groupMenuTrigger}</div>
+            )}
         <div
           ref={groupMenuRef}
           data-subtool-group-menu={isGroupMenu ? 'true' : undefined}
@@ -3235,101 +3474,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
                 : 'hidden'
           }
         >
-          {/* Top Action Bar */}
-          <div data-subtool-actions className="px-1.5 pt-0.5 flex items-center justify-between gap-0.5 shrink-0 bg-ui-header">
-            <div className="flex items-center gap-0.5">
-              {!activeBrushDrag && (
-                <IconButton
-                  size="xs"
-                  onClick={handleCreateNewBrush}
-                  title={t('Create New Brush in Brush Studio')}
-                  icon={<Plus className="w-3 h-3" />}
-                  label={t('New')}
-                />
-              )}
-              {/* Makes room for its label while a brush is dragged: it is a drop target too */}
-              <IconButton
-                size="xs"
-                data-testid="subtool-create-group-btn"
-                data-subtool-drop="create-group"
-                active={isCreatingGroup || isCreateGroupDropActive}
-                onClick={() => {
-                  setIsCreatingGroup((v) => !v);
-                  setNewGroupName('');
-                }}
-                title={t('Create Custom Sub Tool Group (click or Ctrl+drag any brush here)')}
-                aria-label={t('Create Custom Sub Tool Group')}
-                icon={<FolderPlus className="w-3 h-3" />}
-                label={activeBrushDrag ? t('New Group') : undefined}
-                className={activeBrushDrag ? 'border-dashed border-ui-accent-border' : undefined}
-              />
-              {!activeBrushDrag && (
-                <>
-                  <IconButton
-                    size="xs"
-                    onClick={() => void handleDuplicateActiveBrush()}
-                    title={t('Duplicate Active Brush')}
-                    icon={<Copy className="w-2.5 h-2.5" />}
-                  />
-                  <IconButton
-                    size="xs"
-                    onClick={() => uiStoreActions.setBrushStudioModalOpen(true)}
-                    title={t('Edit Active Brush in Brush Studio')}
-                    icon={<Sliders className="w-2.5 h-2.5" />}
-                  />
-                </>
-              )}
-            </div>
-            <div className="flex items-center gap-0.5">
-              {deletedBuiltinIds.length > 0 && (
-                <IconButton
-                  size="xs"
-                  data-testid="subtool-restore-defaults-btn"
-                  onClick={() => void handleRestoreDefaultBrushes()}
-                  title={t('Restore Default Brushes ({count} deleted)', {
-                    count: deletedBuiltinIds.length,
-                  })}
-                  icon={<RotateCcw className="w-2.5 h-2.5" />}
-                />
-              )}
-              <IconButton
-                size="xs"
-                variant="warning"
-                data-testid="subtool-toggle-quick-brush-panel"
-                active={quickBrushVisible}
-                onClick={() => workspaceStoreActions.toggleQuickBrushPanelVisible()}
-                title={
-                  quickBrushVisible
-                    ? t('Hide Quick-Access Brush Panel (Shift+B)')
-                    : t('Show Quick-Access Brush Panel (Shift+B)')
-                }
-                aria-pressed={quickBrushVisible}
-                icon={<Star className="w-2.5 h-2.5" fill={quickBrushVisible ? 'currentColor' : 'none'} />}
-              />
-              <IconButton
-                size="xs"
-                onClick={() => {
-                  pendingImportTargetGroupRef.current = null;
-                  sutInputRef.current?.click();
-                }}
-                title={t('Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)')}
-                icon={<FolderDown className="w-2.5 h-2.5" />}
-              />
-              <IconButton
-                size="xs"
-                onClick={() =>
-                  handleExportBrush(
-                    activePreset ||
-                      (isDecorationMode
-                        ? DEFAULT_DECORATION_PRESET_ID || DEFAULT_BRUSH_PRESET_ID
-                        : DEFAULT_BRUSH_PRESET_ID)
-                  )
-                }
-                title={t('Export Active Brush (.inkb)')}
-                icon={<Download className="w-2.5 h-2.5" />}
-              />
-            </div>
-          </div>
+          {!isActionBarBelow && actionBar}
 
           {/* CSP-Style Sub Tool Group Tabs on one scrolling row (scoped to Decoration when Decoration tool is active) */}
           {isDecorationMode ? (
@@ -3479,7 +3624,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
             </button>
 
             {/* User Custom SubTool Group Tabs */}
-            {brushCustomGroups.map((group, idx) => {
+            {tabCustomGroups.map((group, idx) => {
               const isTabActive = effectiveActiveTab === group.id;
               const grpShortcut = shortcuts[getSubToolGroupCommandId(group.id)];
               const isBrushDropOver =
@@ -3535,7 +3680,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
             })}
 
             {/* Built-in Category Tabs (now full drop targets so you can move ANY brush into ANY group!) */}
-            {BUILTIN_BRUSH_SECTIONS.map((sec) => {
+            {tabSections.map((sec) => {
               const isTabActive = effectiveActiveTab === sec.id;
               const isBrushDropOver =
                 activeBrushDrag?.target?.kind === 'group-tab' &&
@@ -3574,7 +3719,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
               );
             })}
 
-            {importedMemberIds.length > 0 && (
+            {hasImportedTab && (
               <button
                 type="button"
                 data-testid="subtool-group-tab-custom"
@@ -3678,7 +3823,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           type="file"
           ref={sutInputRef}
           data-testid="subtool-import-file-input"
-          accept=".inkb,.sut,.sutg,.mokobrushes,.abr"
+          accept=".inkb,.sut,.sutg,.abr,.kpp,.bundle,.gbr,.gih,.brush,.brushset,.mokobrushes,.myb,.tpl"
           multiple
           className="hidden"
           onChange={(e) => {
@@ -3687,8 +3832,8 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
             const files = Array.from(e.target.files ?? []);
             if (files.length > 0) {
               void (async () => {
-                for (const file of files) {
-                  await handleImportBrush(file, targetGroup);
+                for (const batch of brushImportBatches(files)) {
+                  await handleImportBrush(batch[0], targetGroup, batch);
                 }
               })();
             }
@@ -3725,7 +3870,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
               const files = Array.from(e.dataTransfer.files).filter((f) =>
                 isSupportedBrushFileName(f.name)
               );
-              for (const f of files) handleImportBrush(f);
+              for (const batch of brushImportBatches(files)) handleImportBrush(batch[0], null, batch);
             } else {
               setIsDraggingFileOver(false);
             }
@@ -3735,7 +3880,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           {isDraggingFileOver && (
             <div className="absolute inset-1 bg-ui-elevated/95 border border-ui-accent-border rounded-ui-sm flex flex-col items-center justify-center p-2 text-center z-30 pointer-events-none">
               <FolderDown className="w-4 h-4 text-ui-accent mb-1" />
-              <span className="text-[10px] text-ui-primary">{t('Drop .inkb / .sut / .sutg / .mokobrushes / .abr')}</span>
+              <span className="text-[10px] text-ui-primary">{t('Drop .inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl')}</span>
             </div>
           )}
 
@@ -3750,14 +3895,14 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           {activeCustomGroup &&
             renderCustomGroupSection(
               activeCustomGroup,
-              scopedCustomGroups.findIndex((g) => g.id === activeCustomGroup.id),
+              shownCustomGroups.findIndex((g) => g.id === activeCustomGroup.id),
               true
             )}
 
           {/* 'All' View: User Custom Groups at top (scoped to active tool mode) */}
           {((isDecorationMode && effectiveActiveDecorationTab === 'all') ||
             (!isDecorationMode && effectiveActiveTab === 'all')) &&
-            scopedCustomGroups.map((group, idx) => renderCustomGroupSection(group, idx, false))}
+            shownCustomGroups.map((group, idx) => renderCustomGroupSection(group, idx, false))}
 
           {/* Decoration Tool Group Sections (Background, Clothing, Effect — CSP-style) */}
           {isDecorationMode &&
@@ -3769,7 +3914,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
                 data-testid="subtool-decoration-empty-state"
                 className="px-2 py-4 text-[10px] text-ui-muted text-center border border-dashed border-ui-default rounded-ui-sm"
               >
-                {t('No decoration brushes. Import (.inkb / .sut / .sutg / .mokobrushes / .abr) or click New to add one.')}
+                {t('No decoration brushes. Import (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl) or click New to add one.')}
               </div>
             )}
 
@@ -3864,15 +4009,15 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           {/* Empty state when all brushes in Brush mode have been deleted */}
           {!isDecorationMode &&
             effectiveActiveTab === 'all' &&
-            brushCustomGroups.length === 0 &&
+            shownCustomGroups.length === 0 &&
             !activeBrushDrag &&
             importedMemberIds.length === 0 &&
-            BUILTIN_BRUSH_SECTIONS.every((sec) => builtinGroupMemberIds[sec.id].length === 0) && (
+            shownSections.every((sec) => builtinGroupMemberIds[sec.id].length === 0) && (
               <div
                 data-testid="subtool-brush-empty-state"
                 className="px-2 py-4 text-[10px] text-ui-muted text-center border border-dashed border-ui-default rounded-ui-sm space-y-2"
               >
-                <div>{t('No brushes available. Import (.inkb / .sut / .sutg / .mokobrushes / .abr), click New, or restore default brushes.')}</div>
+                <div>{t('No brushes available. Import (.inkb / .sut / .sutg / .abr / .kpp / .bundle / .gbr / .gih / .brush / .brushset / .mokobrushes / .myb / .tpl), click New, or restore default brushes.')}</div>
                 {deletedBuiltinIds.length > 0 && (
                   <button
                     type="button"
@@ -3889,7 +4034,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           {/* Built-in Sections (full drop targets for cross-group drag & reorder!) */}
           {!isDecorationMode &&
             (effectiveActiveTab === 'all' || isBuiltinGroupTab(effectiveActiveTab)) &&
-            BUILTIN_BRUSH_SECTIONS.filter(
+            shownSections.filter(
               (sec) => effectiveActiveTab === 'all' || sec.id === effectiveActiveTab
             ).map((section) => {
               const memberIds = builtinGroupMemberIds[section.id];
@@ -4070,6 +4215,8 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
           </div>
         )}
 
+        {isActionBarBelow && actionBar}
+
         {/* Portaled Floating Drag Ghost (Brush Move / Reorder / Create Group) */}
         {activeBrushDrag &&
           typeof document !== 'undefined' &&
@@ -4228,8 +4375,16 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
                       );
                     })}
 
-                    {(isDecorationMode ? DECORATION_BRUSH_SECTIONS : BUILTIN_BRUSH_SECTIONS).map(
-                      (sec) => {
+                    {(isDecorationMode
+                      ? DECORATION_BRUSH_SECTIONS
+                      : BUILTIN_BRUSH_SECTIONS.filter(
+                          // A real eraser belongs to no other built-in section
+                          (sec) =>
+                            sec.id === 'eraser' ||
+                            getFactoryGroupIdForBrush(brushContextMenu.presetId, customBrushes) !==
+                              'eraser'
+                        )
+                    ).map((sec) => {
                       const isMember = currentGroupId === sec.id;
                       const secLabel = td(sec.label);
                       return (
@@ -4538,7 +4693,7 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
                   pendingImportTargetGroupRef.current = grp;
                   sutInputRef.current?.click();
                 }}
-                title={t('Import Brush (.inkb, .sut, .sutg, .mokobrushes, .abr)')}
+                title={t('Import Brush (.inkb, .sut, .sutg, .abr, .kpp, .bundle, .gbr, .gih, .brush, .brushset, .mokobrushes, .myb, .tpl)')}
                 className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover cursor-pointer text-left"
               >
                 <FolderDown className="w-3 h-3 text-ui-accent shrink-0" />
@@ -4572,7 +4727,10 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
                 type="button"
                 disabled={groupContextMenu.index <= 0}
                 onClick={() => {
-                  subToolGroupStoreActions.moveGroup(groupContextMenu.group.id, -1);
+                  subToolGroupStoreActions.reorderGroup(
+                    groupContextMenu.group.id,
+                    shownCustomGroups[groupContextMenu.index - 1].id
+                  );
                   setGroupContextMenu(null);
                 }}
                 className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer text-left"
@@ -4583,9 +4741,12 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
 
               <button
                 type="button"
-                disabled={groupContextMenu.index >= scopedCustomGroups.length - 1}
+                disabled={groupContextMenu.index >= shownCustomGroups.length - 1}
                 onClick={() => {
-                  subToolGroupStoreActions.moveGroup(groupContextMenu.group.id, 1);
+                  subToolGroupStoreActions.reorderGroup(
+                    groupContextMenu.group.id,
+                    shownCustomGroups[groupContextMenu.index + 1].id
+                  );
                   setGroupContextMenu(null);
                 }}
                 className="w-full flex items-center gap-1.5 px-2 py-1 rounded-ui-sm hover:bg-ui-control-hover disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer text-left"
@@ -4718,4 +4879,20 @@ export const SubToolList: React.FC<SubToolListProps> = React.memo(
   }
 );
 
-SubToolList.displayName = 'SubToolList';
+SubToolListOfTool.displayName = 'SubToolListOfTool';
+
+export const SubToolList: React.FC<SubToolListProps> = (props) => {
+  // A tool held with a modifier key must not change the list under the pointer
+  // Deferred out here: a long list takes a while to draw, and must not hold up the keys
+  const tool = useDeferredValue(useToolStore(selectPaletteTool));
+  // The tools without brushes share the list of the Brush, which then also shows the erasers
+  const shownList = isBrushLikeTool(tool) ? tool : 'brush';
+  // Lists that were open stay, hidden: drawing hundreds of brushes again on each change is slow
+  const [openedLists, setOpenedLists] = useState<ToolType[]>([]);
+  if (!openedLists.includes(shownList)) setOpenedLists([...openedLists, shownList]);
+  return openedLists.map((list) => (
+    <Activity key={list} mode={list === shownList ? 'visible' : 'hidden'}>
+      <SubToolListOfTool {...props} tool={list === shownList ? tool : list} />
+    </Activity>
+  ));
+};

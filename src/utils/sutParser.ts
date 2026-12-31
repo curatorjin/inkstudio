@@ -3082,6 +3082,7 @@ export async function parseSutExtractedData(
   const cspBrush: CspBrush = {
     id: uniqueId,
     name: brushName,
+    category: extracted.category,
     badge: 'CSP',
     desc: tipPngEntries.length > 0 ? 'Clip Studio Paint Textured Brush' : 'Clip Studio Paint Brush',
     tipDataUrl,

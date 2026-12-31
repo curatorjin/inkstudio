@@ -4,10 +4,11 @@
 //! `Rgba16Float` costs 8 B/px per surface; `Rgba8Unorm` costs 4 B/px. Every live frame reads and
 //! writes several of these full-viewport surfaces, so on shared-memory integrated GPUs, software
 //! rasterizers and 4K+ displays the 8-bit format roughly halves both compositor VRAM and frame
-//! bandwidth. All compositor surfaces hold premultiplied colour, so an 8-bit surface adds at most
+//! bandwidth. These surfaces hold premultiplied colour, so an 8-bit surface adds at most
 //! ±0.5/255 per channel to the composited result: the same precision as the 8-bit tile atlas
 //! and the 8-bit swapchain the frame is shown on. The brush stroke pool stays 16-bit (low-flow
-//! accumulation needs it) and exports/thumbnails always composite in `Rgba16Float`.
+//! accumulation needs it), so do the pixel distances of the stroke style, and exports/thumbnails
+//! always composite in `Rgba16Float`.
 
 /// Viewport size from which 8-bit targets are used on any GPU (3840×2160).
 pub const UHD_PIXELS: u64 = 3840 * 2160;

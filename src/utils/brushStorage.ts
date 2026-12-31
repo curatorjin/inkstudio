@@ -244,6 +244,8 @@ function hasHeavyBrushAssets(brush: CspBrush): boolean {
     brush.tipDataUrl ||
     brush.secondaryTipDataUrl ||
     brush.paperTexture ||
+    brush.krita ||
+    brush.procreate ||
     (brush.subTips && brush.subTips.length > 0) ||
     (brush.dualSubTips && brush.dualSubTips.length > 0) ||
     brush.dualBrushConfig?.tipDataUrl ||
@@ -253,7 +255,8 @@ function hasHeavyBrushAssets(brush: CspBrush): boolean {
 }
 
 /**
- * Strips heavy base64 data URLs so only lightweight settings/IDs ever touch localStorage.
+ * Strips heavy base64 data URLs so only lightweight settings/IDs ever touch localStorage. Krita and
+ * Procreate settings hold pictures too and are never edited here, so they go as a whole.
  */
 function stripHeavyBrushAssets(brush: CspBrush): CspBrush {
   const {
@@ -262,6 +265,8 @@ function stripHeavyBrushAssets(brush: CspBrush): CspBrush {
     subTips: _subs,
     dualSubTips: _dualSubs,
     paperTexture: _tex,
+    krita: _krita,
+    procreate: _procreate,
     deferredAssetsId: _deferred,
     dualBrushConfig,
     ...lightweight
@@ -308,7 +313,7 @@ function withoutDeferredMarker(brush: CspBrush): CspBrush {
 }
 
 /** Lightweight in-memory form of a stored brush (metadata + preview, assets left in IDB). */
-function toDeferredBrush(brush: CspBrush): CspBrush {
+export function toDeferredBrush(brush: CspBrush): CspBrush {
   if (!hasHeavyBrushAssets(brush)) return withoutDeferredMarker(brush);
   return { ...stripHeavyBrushAssets(brush), deferredAssetsId: brush.deferredAssetsId ?? brush.id };
 }
@@ -329,6 +334,8 @@ function mergeDeferredAssets(brush: CspBrush, record: CspBrush): CspBrush {
   if (out.paperTexture === undefined && record.paperTexture !== undefined) {
     out.paperTexture = record.paperTexture;
   }
+  if (out.krita === undefined && record.krita !== undefined) out.krita = record.krita;
+  if (out.procreate === undefined && record.procreate !== undefined) out.procreate = record.procreate;
   if (out.previewTipDataUrl === undefined && record.previewTipDataUrl !== undefined) {
     out.previewTipDataUrl = record.previewTipDataUrl;
   }
@@ -475,6 +482,8 @@ export function pickBrushAssetSettings(prepared: Partial<BrushSettings>): Partia
     dualSubTipImages: prepared.dualSubTipImages,
     paperTexture: prepared.paperTexture,
     paperTextureImage: prepared.paperTextureImage,
+    krita: prepared.krita,
+    procreate: prepared.procreate,
   };
 }
 
@@ -1141,6 +1150,11 @@ export async function prepareBrushSettingsForCsp(
     brushDensity: brush.brushDensity,
     adjustDensityByGap: brush.adjustDensityByGap,
     cspRules: brush.cspRules,
+    photoshopRules: brush.photoshopRules,
+    tipNoise: brush.tipNoise,
+    krita: brush.krita,
+    procreate: brush.procreate,
+    mypaint: brush.mypaint,
     blendTipsMode: brush.blendTipsMode,
     brushCombineMode: brush.brushCombineMode,
     opacity: brush.opacity,

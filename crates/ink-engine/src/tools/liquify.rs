@@ -12,7 +12,7 @@
 //!    single-submit GPU-to-GPU CoW tile commit across single or multiple layers!
 
 use crate::gpu_texture::EngineTextures;
-use crate::document::{Document, LayerId};
+use crate::document::{Document, LayerId, LayerType};
 use crate::memory::{GpuTileKey, GpuTilePool, ScratchBackend};
 use crate::selection::GpuSelectionOverlay;
 use crate::tiles::{allocate_tile_version, CowTileDelta, RectI32, TileCoord, TileData, TILE_SIZE};
@@ -662,6 +662,12 @@ pub struct GpuLiquifyEngine {
     pub total_steps_dispatched: u64,
 }
 
+/// Lines of a vector layer are painted again after every edit, which would undo the warp.
+fn is_warpable(layer: &crate::document::LayerNode) -> bool {
+    let has_lines = layer.meta.layer_type == LayerType::Vector && layer.meta.vector_strokes.is_some();
+    layer.meta.layer_type.has_tiles() && !has_lines
+}
+
 impl GpuLiquifyEngine {
     pub fn new(_device: &wgpu::Device) -> Self {
         Self {
@@ -1185,14 +1191,14 @@ impl GpuLiquifyEngine {
         if let Some(ids) = explicit_layer_ids {
             for id in ids {
                 if let Some(l) = doc.layer(id) {
-                    if l.meta.layer_type.has_tiles() && !doc.is_layer_effectively_locked(&l.meta.id) {
+                    if is_warpable(l) && !doc.is_layer_effectively_locked(&l.meta.id) {
                         target_ids.push(l.meta.id.clone());
                     }
                 }
             }
         } else if multi_layer {
             for l in &doc.layers {
-                if l.meta.layer_type.has_tiles()
+                if is_warpable(l)
                     && !doc.is_layer_effectively_locked(&l.meta.id)
                     && doc.is_layer_effectively_visible(&l.meta.id)
                     && !Document::is_background_layer_id(&l.meta.id)
@@ -1202,7 +1208,7 @@ impl GpuLiquifyEngine {
             }
         } else if let Some(active_id) = doc.active_layer_id.as_deref() {
             if let Some(l) = doc.layer(active_id) {
-                if l.meta.layer_type.has_tiles() && !doc.is_layer_effectively_locked(&l.meta.id) {
+                if is_warpable(l) && !doc.is_layer_effectively_locked(&l.meta.id) {
                     target_ids.push(l.meta.id.clone());
                 }
             }

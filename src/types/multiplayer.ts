@@ -11,6 +11,7 @@ import {
 } from './editor';
 import { PerspectiveRuler, StraightRuler } from './perspective';
 import { ResizeCanvasOptions } from './settings';
+import type { StrokeListChange } from '../utils/vectorEngine';
 
 export type CollabRole = 'host' | 'editor' | 'viewer';
 
@@ -208,6 +209,7 @@ export type LayerClearableField =
   | 'vectorStrokes'
   | 'comicFrames'
   | 'textData'
+  | 'rulers'
   | 'ownerPeerId'
   | 'ownerPeerName'
   | 'reservedByPeerId'
@@ -468,6 +470,8 @@ export interface LayerUpdateMessage extends BaseMultiplayerMessage {
   layerId: string;
   patch: Partial<WireLayerItem>;
   clearedFields?: LayerClearableField[];
+  /** What changed in the lines of a vector layer. A list in `patch` is then for older versions. */
+  strokeChange?: StrokeListChange;
   lamport?: number;
 }
 
