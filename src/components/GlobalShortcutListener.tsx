@@ -22,7 +22,7 @@ import {
 } from '../utils/brushPresetManager';
 import {
   describeBrushPackImport,
-  importBrushFiles,
+  importBrushFile,
   importBrushPack,
   isBrushPackFileName,
   isSupportedBrushFileName,
@@ -1303,15 +1303,8 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
                 p.showToast(describeBrushPackImport(await importBrushPack(file)));
                 return;
               }
-              const importedBrushes = await importBrushFiles(file);
-              p.showToast(
-                importedBrushes.length > 1
-                  ? t('Imported {count} brushes from "{name}"', {
-                      count: importedBrushes.length,
-                      name: file.name,
-                    })
-                  : t('Imported brush "{name}"', { name: importedBrushes[0].name })
-              );
+              const parsedBrush = await importBrushFile(file);
+              p.showToast(t('Imported brush "{name}"', { name: parsedBrush.name }));
             } catch (err: unknown) {
               console.error('Failed to import brush:', err);
               const msg = err instanceof Error ? err.message : t('Failed to import brush file.');

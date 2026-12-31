@@ -1124,12 +1124,7 @@ export async function exportBrushToInkbFile(
 
 export function isSupportedBrushFileName(fileName: string): boolean {
   const lower = fileName.toLowerCase();
-  return (
-    lower.endsWith(INKB_EXTENSION) ||
-    lower.endsWith('.sut') ||
-    lower.endsWith('.abr') ||
-    isBrushPackFileName(lower)
-  );
+  return lower.endsWith(INKB_EXTENSION) || lower.endsWith('.sut') || isBrushPackFileName(lower);
 }
 
 /** Clip Studio tool groups (`.sutg`), Photoshop, Krita, Procreate, MyPaint and Moko files hold many brushes: use `importBrushPack`. */
@@ -1263,86 +1258,30 @@ export function describeBrushPackImport(result: BrushPackImportResult): string {
 }
 
 /**
- * Parses a brush file into one or more CspBrush presets without persisting anything.
- * `.inkb` and `.sut` yield a single brush; `.abr` may yield an entire Photoshop brush library.
- */
-export async function parseBrushFile(file: File): Promise<CspBrush[]> {
-  const lower = file.name.toLowerCase();
-  const buffer = await file.arrayBuffer();
-  if (lower.endsWith(INKB_EXTENSION)) {
-    return [parseInkbFile(buffer, file.name)];
-  }
-  if (lower.endsWith('.sut')) {
-    return [await (await import('./sutParser')).parseSutFile(buffer, file.name)];
-  }
-  if (lower.endsWith('.abr')) {
-    const { parseAbrFile } = await import('./abrParser');
-    const groups = await parseAbrFile(buffer, file.name);
-    return groups.flatMap((group) => group.brushes);
-  }
-  throw new Error('Unsupported brush file format');
-}
-
-function makeImportedBrushNamesUnique(brushes: CspBrush[], fileName: string): CspBrush[] {
-  const fallbackStem = fileName.replace(/\.[^.]+$/, '').trim() || 'Imported Brush';
-  const used = new Set<string>();
-  return brushes.map((brush, index) => {
-    let base = (brush.name || '').trim() || (index === 0 ? fallbackStem : `${fallbackStem} ${index + 1}`);
-    let candidate = base;
-    let suffix = 2;
-    while (used.has(candidate.toLowerCase())) {
-      candidate = `${base} (${suffix})`;
-      suffix++;
-    }
-    used.add(candidate.toLowerCase());
-    return candidate === brush.name ? brush : { ...brush, name: candidate };
-  });
-}
-
-/**
- * Unified brush importer supporting `.inkb` (Ink Studio Brush), `.sut` (CSP) and `.abr`
- * (Adobe Photoshop brush library, which may contain many brushes).
- * Returns every imported brush; the first one is made active.
- */
-export async function importBrushFiles(file: File): Promise<CspBrush[]> {
-  const parsedBrushes = makeImportedBrushNamesUnique(await parseBrushFile(file), file.name);
-  if (parsedBrushes.length === 0) {
-    throw new Error('No brushes found in file');
-  }
-
-  const existingList = await loadCustomBrushes();
-  for (const parsedBrush of parsedBrushes) {
-    const existing = existingList.filter(
-      (b) =>
-        b.name.toLowerCase() === parsedBrush.name.toLowerCase() || b.id === parsedBrush.id
-    );
-    for (const old of existing) {
-      await deleteCustomBrush(old.id).catch(() => {});
-    }
-    await saveCustomBrush(parsedBrush);
-  }
-
-  const primary = parsedBrushes[0];
-  for (const brush of parsedBrushes) {
-    if (brush.category === 'eraser') {
-      subToolGroupStoreActions.moveBrushToGroup(brush.id, 'eraser');
-    }
-  }
-  if (primary.category === 'eraser') {
-    toolStoreActions.selectEraserPreset(primary.id);
-    return parsedBrushes;
-  }
-  toolStoreActions.setToolRaw('brush');
-  const fullSettings = await prepareBrushSettingsForCsp(primary);
-  toolStoreActions.updateBrushSettings(fullSettings);
-  return parsedBrushes;
-}
-
-/**
- * Backwards-compatible single-brush importer. For `.abr` libraries, callers that need every
- * brush should use `importBrushFiles` instead.
+ * Unified brush importer supporting both `.inkb` (Ink Studio Brush) and `.sut` (CSP).
  */
 export async function importBrushFile(file: File): Promise<CspBrush> {
-  const brushes = await importBrushFiles(file);
-  return brushes[0];
+  const lower = file.name.toLowerCase();
+  const buffer = await file.arrayBuffer();
+  const parsedBrush = lower.endsWith(INKB_EXTENSION)
+    ? parseInkbFile(buffer, file.name)
+    : await (await import('./sutParser')).parseSutFile(buffer, file.name);
+
+  const existing = (await loadCustomBrushes()).filter(
+    (b) => b.name.toLowerCase() === parsedBrush.name.toLowerCase() || b.id === parsedBrush.id
+  );
+  for (const old of existing) {
+    await deleteCustomBrush(old.id).catch(() => {});
+  }
+
+  await saveCustomBrush(parsedBrush);
+  if (parsedBrush.category === 'eraser') {
+    subToolGroupStoreActions.moveBrushToGroup(parsedBrush.id, 'eraser');
+    toolStoreActions.selectEraserPreset(parsedBrush.id);
+    return parsedBrush;
+  }
+  toolStoreActions.setToolRaw('brush');
+  const fullSettings = await prepareBrushSettingsForCsp(parsedBrush);
+  toolStoreActions.updateBrushSettings(fullSettings);
+  return parsedBrush;
 }

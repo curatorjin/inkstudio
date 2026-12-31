@@ -62,7 +62,7 @@ import {
   buildExportableBrush,
   exportBrushToInkbFile,
   describeBrushPackImport,
-  importBrushFiles,
+  importBrushFile,
   brushImportBatches,
   importBrushPack,
   isBrushPackFileName,
@@ -1265,27 +1265,21 @@ const SubToolListOfTool: React.FC<SubToolListProps & { tool: ToolType }> = React
           uiStoreActions.showToast(describeBrushPackImport(pack));
           return;
         }
-        const parsedBrushes = await importBrushFiles(file);
-        const parsedBrush = parsedBrushes[0];
-        setCustomBrushes((prev) => {
-          const importedIds = new Set(parsedBrushes.map((b) => b.id));
-          const importedNames = new Set(parsedBrushes.map((b) => b.name.toLowerCase()));
-          return [
-            ...parsedBrushes,
-            ...prev.filter(
-              (b) => !importedIds.has(b.id) && !importedNames.has(b.name.toLowerCase())
-            ),
-          ];
-        });
+        const parsedBrush = await importBrushFile(file);
+        setCustomBrushes((prev) => [
+          parsedBrush,
+          ...prev.filter(
+            (b) =>
+              b.name.toLowerCase() !== parsedBrush.name.toLowerCase() && b.id !== parsedBrush.id
+          ),
+        ]);
         const targetGroup = explicitTargetGroup
           ? (useSubToolGroupStore
               .getState()
               .groups.find((g) => g.id === explicitTargetGroup.id) ?? null)
           : activeCustomGroup;
         if (targetGroup) {
-          for (const b of parsedBrushes) {
-            subToolGroupStoreActions.moveBrushToGroup(b.id, targetGroup.id);
-          }
+          subToolGroupStoreActions.moveBrushToGroup(parsedBrush.id, targetGroup.id);
           setCollapsedSections((prev) => {
             const key = `custom-group:${targetGroup.id}`;
             return prev[key] ? { ...prev, [key]: false } : prev;
@@ -1294,20 +1288,12 @@ const SubToolListOfTool: React.FC<SubToolListProps & { tool: ToolType }> = React
           const targetDecoGroup = isDecorationCategory(effectiveActiveDecorationTab)
             ? effectiveActiveDecorationTab
             : 'deco-effect';
-          for (const b of parsedBrushes) {
-            if (b.category !== 'eraser') {
-              subToolGroupStoreActions.moveBrushToGroup(b.id, targetDecoGroup);
-            }
-          }
+          subToolGroupStoreActions.moveBrushToGroup(parsedBrush.id, targetDecoGroup);
         } else if (parsedBrush.category !== 'eraser') {
           // The Eraser shows its own tab while another one is open: only the open one is a choice
           const targetTab = effectiveActiveTab === 'eraser' ? activeTab : effectiveActiveTab;
           if (isBuiltinGroupTab(targetTab)) {
-            for (const b of parsedBrushes) {
-              if (b.category !== 'eraser') {
-                subToolGroupStoreActions.moveBrushToGroup(b.id, targetTab);
-              }
-            }
+            subToolGroupStoreActions.moveBrushToGroup(parsedBrush.id, targetTab);
           }
         }
         const placed = useSubToolGroupStore.getState();
@@ -1321,20 +1307,7 @@ const SubToolListOfTool: React.FC<SubToolListProps & { tool: ToolType }> = React
         } else {
           saveActivePresetId(parsedBrush.id);
         }
-        if (parsedBrushes.length > 1) {
-          uiStoreActions.showToast(
-            targetGroup
-              ? t('Imported {count} brushes from "{name}" into "{group}"', {
-                  count: parsedBrushes.length,
-                  name: file.name,
-                  group: targetGroup.name,
-                })
-              : t('Imported {count} brushes from "{name}"', {
-                  count: parsedBrushes.length,
-                  name: file.name,
-                })
-          );
-        } else if (parsedBrush.importWarnings && parsedBrush.importWarnings.length > 0) {
+        if (parsedBrush.importWarnings && parsedBrush.importWarnings.length > 0) {
           const count = parsedBrush.importWarnings.length;
           const first = localizeCspImportWarning(parsedBrush.importWarnings[0]);
           uiStoreActions.showToast(

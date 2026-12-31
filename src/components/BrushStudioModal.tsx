@@ -44,7 +44,7 @@ import {
   buildExportableBrush,
   exportBrushToInkbFile,
   describeBrushPackImport,
-  importBrushFiles,
+  importBrushFile,
   importBrushPack,
   isBrushPackFileName,
 } from '../utils/inkbBrushFormat';
@@ -265,17 +265,9 @@ export const BrushStudioModal: React.FC<BrushStudioModalProps> = ({
         showToast?.(describeBrushPackImport(pack));
         return;
       }
-      const imported = await importBrushFiles(file);
-      const parsed = imported[0];
+      const parsed = await importBrushFile(file);
       saveActivePresetId(parsed.id);
-      if (imported.length > 1) {
-        showToast?.(
-          t('Imported {count} brushes from "{name}"', {
-            count: imported.length,
-            name: file.name,
-          })
-        );
-      } else if (parsed.importWarnings && parsed.importWarnings.length > 0) {
+      if (parsed.importWarnings && parsed.importWarnings.length > 0) {
         const count = parsed.importWarnings.length;
         showToast?.(
           count === 1

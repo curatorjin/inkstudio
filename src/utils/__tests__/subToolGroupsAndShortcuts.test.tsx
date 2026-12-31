@@ -1847,8 +1847,8 @@ describe('UI & GlobalShortcutListener Integration for Custom Groups, SubTool Sho
     };
 
     const importSpy = vi
-      .spyOn(inkbBrushFormat, 'importBrushFiles')
-      .mockResolvedValue([importedBrush]);
+      .spyOn(inkbBrushFormat, 'importBrushFile')
+      .mockResolvedValue(importedBrush);
     const exportSpy = vi
       .spyOn(inkbBrushFormat, 'exportBrushToInkbFile')
       .mockResolvedValue({ exported: true, fileName: 'Ink Nib.inkb' });

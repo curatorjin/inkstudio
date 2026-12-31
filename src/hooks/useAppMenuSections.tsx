@@ -44,7 +44,7 @@ import {
   buildExportableBrush,
   exportBrushToInkbFile,
   describeBrushPackImport,
-  importBrushFiles,
+  importBrushFile,
   importBrushPack,
   isBrushPackFileName,
 } from '../utils/inkbBrushFormat';
@@ -420,15 +420,8 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
                       showToast(describeBrushPackImport(await importBrushPack(file)));
                       return;
                     }
-                    const importedBrushes = await importBrushFiles(file);
-                    showToast(
-                      importedBrushes.length > 1
-                        ? t('Imported {count} brushes from "{name}"', {
-                            count: importedBrushes.length,
-                            name: file.name,
-                          })
-                        : t('Imported brush "{name}"', { name: importedBrushes[0].name })
-                    );
+                    const parsedBrush = await importBrushFile(file);
+                    showToast(t('Imported brush "{name}"', { name: parsedBrush.name }));
                   } catch (err: unknown) {
                     const msg =
                       err instanceof Error ? err.message : t('Failed to import brush file.');
